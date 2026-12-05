@@ -111,6 +111,16 @@ func settingsPage(m *Model) ggui.Widget {
 		return ChannelRelease
 	}, m.SetChannel)
 	noTray := ggui.Map(m.Settings, func(s storeSettings) bool { return s.NoTray })
+	// Linux has no tray to keep the app in when its window closes; the app
+	// can keep running in the background instead.
+	trayed := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+	var keepRunningRow ggui.Widget
+	if !trayed {
+		keepRunning := flag(func(s storeSettings) bool { return s.KeepRunning }, func(s *storeSettings, v bool) { s.KeepRunning = v })
+		keepRunningRow = settingRow(tr("Keep running when the window closes"),
+			tr("Closing the window leaves the app and its sandboxes running in the background. Open GVX Desktop again to show the window, or press Ctrl+Q in it to quit. A start at login then opens no window."),
+			ui.Switch(keepRunning, "").Name(tr("Keep running when the window closes")))
+	}
 
 	general := []ggui.Widget{
 		settingsGroup(lucide.Palette, tr("General"),
@@ -124,9 +134,10 @@ func settingsPage(m *Model) ggui.Widget {
 			settingRow(tr("Start at login"),
 				tr("Starts the app when you log in, in the tray without its window when the tray icon is shown. Sandboxes set to start with the app start then."),
 				ui.Switch(ggui.Bind(m.Autostart.Get, m.SetAutostart), "").Name(tr("Start at login"))),
+			keepRunningRow,
 		),
 	}
-	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+	if trayed {
 		trayTitle := tr("Show GVX Desktop in the %s", trayPlace())
 		general = append(general, settingsGroup(lucide.PanelTop, tr("Tray"),
 			settingRow(trayTitle,

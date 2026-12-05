@@ -141,7 +141,7 @@ yay -S gvx-desktop-bin                          # AUR 헬퍼 사용
 git clone https://aur.archlinux.org/gvx-desktop-bin.git && cd gvx-desktop-bin && makepkg -si   # 헬퍼 없이
 ```
 
-패키지는 응용 프로그램 메뉴에 **GVX Desktop**을 추가하고 `gvx-desktop` 명령과 번들 Docker CLI(`docker`, `buildx`, `compose`)를 `/usr/lib/gvx-desktop/` 아래에 설치합니다. Linux에는 트레이 아이콘이 없어 창을 닫으면 앱이 종료됩니다.
+패키지는 응용 프로그램 메뉴에 **GVX Desktop**을 추가하고 `gvx-desktop` 명령과 번들 Docker CLI(`docker`, `buildx`, `compose`)를 `/usr/lib/gvx-desktop/` 아래에 설치합니다. Linux에는 트레이 아이콘이 없어 창을 닫으면 앱이 종료됩니다. **설정 → 일반**에서 **창을 닫아도 계속 실행**을 켜면 창을 닫아도 앱과 샌드박스가 계속 실행되고, 앱을 다시 열면 창이 나타나며, `Ctrl+Q`로 종료합니다.
 
 <details>
 <summary>다른 Linux 배포판</summary>

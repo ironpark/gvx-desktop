@@ -81,8 +81,9 @@ func run(st store.Store, dir string, hidden bool) error {
 	dispose := ggui.Root(func() {
 		m = ui.NewModel(st, dir)
 		// A start at login stays out of the way, in the tray, when there
-		// is one to open the window from.
-		hidden = hidden && trayAvailable() && !ggui.Peek(m.Settings).NoTray
+		// is one to open the window from, or without a window when the app
+		// keeps running in the background with its window closed.
+		hidden = hidden && hidesOnClose(ggui.Peek(m.Settings))
 		cfg := ggui.Config{
 			Hidden:         hidden,
 			Title:          "GVX Desktop",
@@ -131,8 +132,7 @@ func run(st store.Store, dir string, hidden bool) error {
 		app.OnCloseRequest(func() bool {
 			quitting := quitAsked
 			quitAsked = false
-			set := ggui.Peek(m.Settings)
-			if !quitting && set.HideOnClose && !set.NoTray && trayAvailable() {
+			if !quitting && hidesOnClose(ggui.Peek(m.Settings)) {
 				app.HideToTray()
 				return false
 			}
@@ -207,6 +207,17 @@ func quit(app *ggui.App, m *ui.Model) {
 
 func trayAvailable() bool { return runtime.GOOS == "darwin" || runtime.GOOS == "windows" }
 
+// hidesOnClose reports whether closing the window hides it and leaves the
+// app running: behind the tray icon where there is a tray, and on Linux,
+// which has none, in the background, where opening the app again brings
+// the window back.
+func hidesOnClose(set store.Settings) bool {
+	if trayAvailable() {
+		return set.HideOnClose && !set.NoTray
+	}
+	return set.KeepRunning
+}
+
 func bindTheme(m *ui.Model) {
 	darkTheme, lightTheme := ui.Themes()
 	dark := ggui.Combine(m.Settings, ggui.SystemDark(), func(s store.Settings, system bool) bool {
@@ -240,6 +251,11 @@ func installShortcuts(app *ggui.App, m *ui.Model) {
 		app.Shortcut(fmt.Sprintf("cmd+%d", i+1), open)
 	}
 	app.Shortcut("cmd+k", func() { m.PaletteQuery.Set(""); m.PaletteOpen.Set(true) })
+	// Without a tray, and so without its Quit item, Ctrl+Q quits the app
+	// when its window no longer does.
+	if !trayAvailable() {
+		app.Shortcut("cmd+q", func() { quit(app, m) })
+	}
 }
 
 // showScope opens the Sandboxes page on a source's rows while its engine
