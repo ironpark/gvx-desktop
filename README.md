@@ -134,7 +134,7 @@ sudo apt install ./gvx-desktop_*_amd64.deb      # Debian, Ubuntu
 sudo dnf install ./gvx-desktop-*.x86_64.rpm     # Fedora, RHEL
 ```
 
-The packages add **GVX Desktop** to the application menu, install the `gvx-desktop` command, and bundle the Docker CLI (`docker`, `buildx`, `compose`) under `/usr/lib/gvx-desktop/`. Linux has no tray icon, so closing the window quits the app.
+The packages add **GVX Desktop** to the application menu, install the `gvx-desktop` command, and bundle the Docker CLI (`docker`, `buildx`, `compose`) under `/usr/lib/gvx-desktop/`. Linux has no tray icon, so closing the window quits the app, unless **Keep running when the window closes** is on in **Settings → General**: then the window hides while the app and its sandboxes keep running, opening the app again shows it, and `Ctrl+Q` quits.
 
 <details>
 <summary>Other Linux distributions</summary>

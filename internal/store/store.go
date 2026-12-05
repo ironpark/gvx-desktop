@@ -48,6 +48,7 @@ type Settings struct {
 	Overview       string `json:"overview,omitempty"`       // the Overview page's tiles and their widths; empty: the default
 	HideOverview   bool   `json:"hideOverview,omitempty"`   // hide the Overview page from navigation and make Sandboxes the main page
 	NoTray         bool   `json:"noTray,omitempty"`         // keep out of the menu bar or notification area
+	KeepRunning    bool   `json:"keepRunning,omitempty"`    // with no tray (Linux), closing the window leaves the app running without it
 	SearchRegistry string `json:"searchRegistry,omitempty"` // the registry the pull dialog searches: hub (default), quay
 	DockerPath     string `json:"dockerPath,omitempty"`     // the docker command; empty: find it
 	DockerEndpoint string `json:"dockerEndpoint,omitempty"` // how the app serves the Docker API: socket, tcp; empty: the system's default
