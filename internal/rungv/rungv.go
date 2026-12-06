@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -753,6 +754,8 @@ func (c *Client) Login(ctx context.Context, server, user, password string) error
 func Diagnose(msg string, exitCode int) string {
 	m := strings.ToLower(msg)
 	switch {
+	case strings.Contains(m, "fs.image_volume."):
+		return imageVolumeAdvice(msg)
 	case strings.Contains(m, "address already in use"):
 		return "A published host port is already used by another program. Pick a free port or stop the program holding it."
 	case strings.Contains(m, "in use") && strings.Contains(m, "volume"):
@@ -775,6 +778,37 @@ func Diagnose(msg string, exitCode int) string {
 		return "The guest was killed (exit 137): it passed its memory limit or the engine stopped it."
 	}
 	return ""
+}
+
+var (
+	imageVolumePathRe = regexp.MustCompile(`prepare image volume (\S+?):`)
+	imageVolumeTuneRe = regexp.MustCompile(`raise (fs\.image_volume\.[a-z_]+)`)
+)
+
+// imageVolumeAdvice says what to do when rungvx could not copy what an
+// image keeps at a path it declares a volume: rungvx mounts memory there
+// when nothing else is, and copies the image's files into it up to a limit.
+func imageVolumeAdvice(msg string) string {
+	tune := "fs.image_volume.max_copy_bytes"
+	if m := imageVolumeTuneRe.FindStringSubmatch(msg); m != nil {
+		tune = m[1]
+	}
+	value := map[string]string{
+		"fs.image_volume.max_copy_bytes":   "4GiB",
+		"fs.image_volume.max_copy_entries": "1000000",
+		"fs.image_volume.max_count":        "256",
+	}[tune]
+	if value == "" {
+		value = "VALUE"
+	}
+	where := "the paths the image declares as volumes"
+	if m := imageVolumePathRe.FindStringSubmatch(msg); m != nil {
+		where = m[1]
+	}
+	if tune == "fs.image_volume.max_count" {
+		return "The image declares more volumes than rungvx mounts memory for at a start; the disk is not full. Raise the limit in the sandbox's Extra rungvx flags: --tune " + tune + "=" + value
+	}
+	return "The image keeps more at " + where + " than rungvx copies into memory at a start; the disk is not full. Raise the limit in the sandbox's Extra rungvx flags: --tune " + tune + "=" + value + " (the copy also stays within half of the memory limit). Or mount a volume at " + where + ", if the image does not need what it keeps there: a volume starts empty."
 }
 
 // FormatArgs quotes args for display as one shell command line.
