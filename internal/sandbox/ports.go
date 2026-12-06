@@ -17,7 +17,11 @@ import (
 // What rungv writes of the ports it publishes: -p as it starts, and
 // -auto-publish as the guest listens on a port and lets it go.
 var (
-	publishRe     = regexp.MustCompile(`^rungvx?: publishing (\S+) -> (\d+)/(\w+)`)
+	// The host side may be a socket's path, which may have spaces.
+	publishRe = regexp.MustCompile(`^rungvx?: publishing (.+?) -> (\d+)/(\w+)`)
+	// publishUnixRe is a port that leads to a Unix socket of the guest's:
+	// rungvx names the host side as an address or as unix:PATH.
+	publishUnixRe = regexp.MustCompile(`^rungvx?: publishing (.+?) -> unix:(\S+)`)
 	autoPublishRe = regexp.MustCompile(`^gvx: auto-published (\S+) -> (\d+)/(\w+)`)
 	unpublishRe   = regexp.MustCompile(`^gvx: unpublished (\S+) -> (\d+)/(\w+)`)
 	// busyRe is what -auto-publish says of a port the guest listens on
@@ -91,15 +95,23 @@ func (st *State) portLine(line string) (busy string, ok bool) {
 		}
 		return "", true
 	}
-	add := func(m []string, source string) {
-		guest, _ := strconv.Atoi(m[2])
-		p := PublishedPort{Host: m[1], Guest: guest, Proto: m[3], Source: source}
+	put := func(p PublishedPort) {
 		st.Ports = append(slices.DeleteFunc(st.Ports, p.sameHost), p)
 		sortPorts(st.Ports)
 		st.Busy = slices.DeleteFunc(st.Busy, p.sameHost)
 	}
+	add := func(m []string, source string) {
+		guest, _ := strconv.Atoi(m[2])
+		put(PublishedPort{Host: m[1], Guest: guest, Proto: m[3], Source: source})
+	}
 	if m := publishRe.FindStringSubmatch(line); m != nil {
+		// A host socket is written unix:PATH, and kept as its path.
+		m[1] = strings.TrimPrefix(m[1], "unix:")
 		add(m, "static")
+		return "", true
+	}
+	if m := publishUnixRe.FindStringSubmatch(line); m != nil {
+		put(PublishedPort{Host: strings.TrimPrefix(m[1], "unix:"), GuestSocket: m[2], Proto: "unix", Source: "static"})
 		return "", true
 	}
 	if m := autoPublishRe.FindStringSubmatch(line); m != nil {
@@ -144,7 +156,7 @@ func portsFromRules(rules []rungv.PortRule) []PublishedPort {
 		if host == "" {
 			host = net.JoinHostPort(r.HostIP, strconv.Itoa(int(r.HostPort)))
 		}
-		out = append(out, PublishedPort{Host: host, Guest: int(r.GuestPort), Proto: r.Proto, Source: r.Source})
+		out = append(out, PublishedPort{Host: host, Guest: int(r.GuestPort), GuestSocket: r.GuestSocket, Proto: r.Proto, Source: r.Source})
 	}
 	sortPorts(out)
 	return out

@@ -2,10 +2,13 @@ package ui
 
 import (
 	"fmt"
+	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/icons/lucide"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	uitheme "github.com/ironpark/ggui/ui/theme"
@@ -30,7 +33,11 @@ func portsSummary(r Row) string {
 				parts = append(parts, fmt.Sprintf("+%d", len(r.State.Ports)-3))
 				break
 			}
-			parts = append(parts, fmt.Sprintf("%s→%d", shortHost(p.Host), p.Guest))
+			guest := strconv.Itoa(p.Guest)
+			if p.GuestSocket != "" {
+				guest = shortHost(p.GuestSocket)
+			}
+			parts = append(parts, shortHost(p.Host)+"→"+guest)
 		}
 		return strings.Join(parts, ", ")
 	}
@@ -337,12 +344,16 @@ func connectView(m *Model, r Row) ggui.Widget {
 	parts = append(parts, sectionTitle(tr("Published ports"), note))
 	if r.State.Status.Active() && (len(r.State.Ports) > 0 || len(r.State.Busy) > 0) {
 		for _, p := range r.State.Ports {
-			label := fmt.Sprintf("%s → %d/%s", p.Host, p.Guest, p.Proto)
+			label := p.Host + " → " + p.Target()
 			if src := portSourceLabel(p.Source); src != "" {
 				label += " · " + src
 			}
 			var act ggui.Widget = widget.Box()
-			if url := p.URL(); url != "" {
+			if dh := p.DockerHost(); dh != "" {
+				// A Docker engine in the guest: what a docker CLI here needs to reach it.
+				line := dockerHostLine(dh)
+				act = ui.Button(tr("Copy DOCKER_HOST"), func() { m.Copy(line, line) }).Outline().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.Copy, 12))
+			} else if url := p.URL(); url != "" {
 				act = widget.Row(
 					ui.Button(tr("Open"), func() { m.Open(url) }).Outline().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.ExternalLink, 12)),
 					iconButton(lucide.Copy, tr("Copy address"), func() { m.Copy(url, url) }),
@@ -442,6 +453,12 @@ func configView(m *Model, s sandbox.Spec) ggui.Widget {
 			if mt.Symlinks != "" {
 				opts = append(opts, "symlinks="+mt.Symlinks)
 			}
+			if mt.Perms != "" {
+				opts = append(opts, "perms="+mt.Perms)
+			}
+			if mt.Upper != "" {
+				opts = append(opts, "upper="+mt.Upper)
+			}
 			suffix := ""
 			if len(opts) > 0 {
 				suffix = " (" + strings.Join(opts, ", ") + ")"
@@ -453,7 +470,10 @@ func configView(m *Model, s sandbox.Spec) ggui.Widget {
 			mounts = append(mounts, fmt.Sprintf("%s %s → %s%s", mt.Type, src, mt.Target, suffix))
 		}
 	}
-	if s.Workspace != "" {
+	switch {
+	case s.Workspace != "" && s.WorkspaceOverlay:
+		mounts = append(mounts, tr("workspace %s → /workspace (changes kept in memory)", s.Workspace))
+	case s.Workspace != "":
 		mounts = append(mounts, tr("workspace %s → /workspace", s.Workspace))
 	}
 	if s.RootfsVolume != "" {
@@ -516,6 +536,7 @@ func configView(m *Model, s sandbox.Spec) ggui.Widget {
 				kvText(tr("Security"), sec),
 				kvText(tr("Snapshots"), snapSummary),
 				kvText(tr("Start with app"), startsWithApp(s)),
+				kvText(tr("Start again"), restartPolicyLabel(s.Restart)),
 				kvText(tr("Ready when log has"), s.ReadyPattern),
 			).Gap(8).Stretch(),
 		).Gap(14).Stretch(), 8, 0)
@@ -589,6 +610,9 @@ func snapshotListWithSelection(m *Model, snaps ggui.Readable[[]sandbox.Snapshot]
 			s := row.Initial()
 			title := s.Time.Format(tr("Jan 2, 15:04:05"))
 			desc := formatBytes(s.Size)
+			if s.CPUProfile != "" {
+				desc += " · " + tr("CPU profile %s", s.CPUProfile)
+			}
 			if showSandbox {
 				if name, ok := specNames[s.SandboxID]; ok {
 					title = name + " · " + title
@@ -609,6 +633,7 @@ func snapshotListWithSelection(m *Model, snaps ggui.Readable[[]sandbox.Snapshot]
 				Media(media).
 				Action(widget.Row(
 					ui.Button(tr("Restore"), func() { m.Restore(s) }).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.RotateCcw, 14)),
+					tip(iconButton(lucide.Upload, tr("Export snapshot"), func() { exportSnapshot(m, s) }), tr("Export to a file, for another computer")),
 					tip(iconButton(lucide.FolderOpen, tr("Reveal"), func() { m.Open(s.Dir) }), tr("Reveal in file manager")),
 					tip(iconButton(lucide.Trash, tr("Delete snapshot"), func() { m.DeleteSnapshot(s) }), tr("Delete snapshot")),
 				).Gap(4).Align(widget.AlignCenter)).Outline().Small()
@@ -629,6 +654,36 @@ func snapshotListWithSelection(m *Model, snaps ggui.Readable[[]sandbox.Snapshot]
 	return ggui.View(names, render)
 }
 
+// snapshotFiles is what a file dialog shows for snapshot files.
+func snapshotFiles() []platform.FileFilter {
+	return []platform.FileFilter{{Name: tr("GVX Desktop snapshots"), Extensions: []string{strings.TrimPrefix(sandbox.SnapshotFileExt, ".")}}}
+}
+
+// exportSnapshot asks where to write a snapshot's file, and writes it.
+func exportSnapshot(m *Model, s sandbox.Snapshot) {
+	host := ggui.CurrentHost()
+	name := m.SnapshotFileName(s)
+	ggui.Async(func() (string, error) {
+		return host.Dialogs().SaveFile(platform.FileDialog{Title: tr("Export snapshot"), FileName: name, Filters: snapshotFiles()})
+	}, func(path string, err error) {
+		if err == nil && path != "" {
+			m.ExportSnapshot(s, path)
+		}
+	})
+}
+
+// importSnapshot asks for a snapshot file, and asks before importing it.
+func importSnapshot(m *Model) {
+	host := ggui.CurrentHost()
+	ggui.Async(func() (string, error) {
+		return host.Dialogs().OpenFile(platform.FileDialog{Title: tr("Import snapshot"), Filters: snapshotFiles()})
+	}, func(path string, err error) {
+		if err == nil && path != "" {
+			m.AskImportSnapshot(path)
+		}
+	})
+}
+
 // sandboxTerminal is a shell in the chosen sandbox, as rungv exec -it runs one.
 func sandboxTerminal(m *Model) ggui.Widget {
 	return terminalTab(m, m.sandboxShell(), tr("A shell in the sandbox, as rungvx exec -it runs one."))
@@ -644,4 +699,19 @@ func portSourceLabel(source string) string {
 		return tr("added")
 	}
 	return ""
+}
+
+// dockerHostLine is the line that sets DOCKER_HOST to value in the shell
+// people use on this computer: PowerShell's on Windows, and elsewhere a
+// POSIX shell's, quoted when the value has more than a URL's plain letters.
+func dockerHostLine(value string) string {
+	if runtime.GOOS == "windows" {
+		return "$env:DOCKER_HOST = '" + strings.ReplaceAll(value, "'", "''") + "'"
+	}
+	if strings.ContainsFunc(value, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/:._-[]@%+,", r))
+	}) {
+		value = "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+	}
+	return "export DOCKER_HOST=" + value
 }

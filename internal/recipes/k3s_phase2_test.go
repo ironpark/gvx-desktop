@@ -74,8 +74,19 @@ func TestK3sVersionsFromTagsAndMerge(t *testing.T) {
 	}
 
 	merged := MergeK3sVersions(got, []string{"docker.io/rancher/k3s:v1.34.2-k3s1", "nginx:alpine"}, "rancher/k3s:v1.30.0-k3s1")
-	if len(merged) != 7 { // 4 remote + 1 local + 1 current + 1 default K3sImage
-		t.Fatalf("MergeK3sVersions len = %d: %+v", len(merged), merged)
+	// The remote releases, the local one, the current one and the default
+	// K3sImage, each once.
+	want = append(want, "rancher/k3s:v1.34.2-k3s1", "rancher/k3s:v1.30.0-k3s1")
+	if !slices.Contains(want, K3sImage) {
+		want = append(want, K3sImage)
+	}
+	if len(merged) != len(want) {
+		t.Fatalf("MergeK3sVersions len = %d, want %d: %+v", len(merged), len(want), merged)
+	}
+	for _, img := range want {
+		if !slices.ContainsFunc(merged, func(v K3sVersion) bool { return v.Image == img }) {
+			t.Errorf("MergeK3sVersions lacks %s: %+v", img, merged)
+		}
 	}
 	if merged[0].Image != "rancher/k3s:v1.37.3-k3s2" || merged[len(merged)-1].Image != "rancher/k3s:v1.30.0-k3s1" {
 		t.Fatalf("unexpected order: %+v", merged)

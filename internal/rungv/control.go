@@ -91,6 +91,23 @@ type Features struct {
 	// CheckpointStream: checkpoint takes -o (gvx-ctrl/2 streamed snapshots
 	// without a pre-opened -checkpoint-dir).
 	CheckpointStream bool
+	// UnixGuestPorts: -p takes a guest Unix socket to publish, as
+	// [IP:]PORT:unix:GUEST_SOCK or unix:HOST_SOCK:unix:GUEST_SOCK
+	// (rungvx v0.30+).
+	UnixGuestPorts bool
+	// HostPerms: --mount type=bind supports perms=host, which applies modes
+	// and groups to the host's files in place of .gvx_meta (rungvx v0.32+).
+	HostPerms bool
+	// HostOverlay: --mount type=overlay takes a host directory as its
+	// read-only lower layer (rungvx v0.32+). The usage text says nothing
+	// of it; perms=, which came with the same release, stands for it.
+	HostOverlay bool
+	// Umask: run takes --umask (rungvx v0.32+).
+	Umask bool
+	// CPUProfile: run takes --cpu-profile, which keeps the guest to CPU
+	// features a checkpoint can be restored with on another computer
+	// (rungvx v0.34+).
+	CPUProfile bool
 }
 
 // Features reports what this rungv binary can do. A zero Features (v0.19,
@@ -121,6 +138,11 @@ func (c *Client) Features(ctx context.Context) Features {
 		NATPolicy:        hasRunFlag("nat-policy-file"),
 		VolumeDirFlag:    hasRunFlag("volume-dir"),
 		BindSymlinks:     strings.Contains(runUsage, "symlinks="),
+		UnixGuestPorts:   strings.Contains(runUsage, "unix:GUEST_SOCK"),
+		HostPerms:        strings.Contains(runUsage, "perms="),
+		HostOverlay:      strings.Contains(runUsage, "perms="),
+		Umask:            hasRunFlag("umask"),
+		CPUProfile:       hasRunFlag("cpu-profile"),
 	}
 	if f.Control && f.KeepBlobs {
 		if restoreUsage, ok := commandUsage(ctx, &restoreFlags, "restore", c.Path); ok {
@@ -619,7 +641,10 @@ type PortRule struct {
 	HostSocket string `json:"host_socket,omitempty"`
 	GuestIP    string `json:"guest_ip"`
 	GuestPort  uint16 `json:"guest_port"`
-	Source     string `json:"source"` // static, auto, dynamic
+	// GuestSocket is the guest's Unix socket the rule leads to, in place
+	// of GuestPort, when Proto is unix (rungvx v0.30+).
+	GuestSocket string `json:"guest_socket,omitempty"`
+	Source      string `json:"source"` // static, auto, dynamic
 }
 
 // Ports lists the host ports the sandbox has now, whatever published

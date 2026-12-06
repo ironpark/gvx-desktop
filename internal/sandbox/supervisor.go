@@ -1,14 +1,17 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -56,10 +59,22 @@ func (s Status) Active() bool { return s == Starting || s == Running || s == Sto
 type PublishedPort struct {
 	Host  string // 127.0.0.1:8080, or a socket path
 	Guest int
-	Proto string // tcp, udp
+	// GuestSocket is the Unix socket of the guest's the endpoint leads to,
+	// in place of the port Guest, when Proto is unix (rungvx v0.30+).
+	GuestSocket string
+	Proto       string // tcp, udp, unix
 	// Source is what published it: static (-p at start), auto (rungv's
 	// -auto-publish, as the guest listened on it), or dynamic (port add).
 	Source string
+}
+
+// Target names what the endpoint leads to in the guest: its port with the
+// protocol, as 80/tcp, or its Unix socket, as unix:/run/app.sock.
+func (p PublishedPort) Target() string {
+	if p.GuestSocket != "" {
+		return "unix:" + p.GuestSocket
+	}
+	return strconv.Itoa(p.Guest) + "/" + cmp.Or(p.Proto, "tcp")
 }
 
 // URL is an address a browser can open, or "" for a socket or UDP port.
@@ -72,6 +87,26 @@ func (p PublishedPort) URL() string {
 		host = "127.0.0.1:" + after
 	}
 	return "http://" + host
+}
+
+// DockerHost is the DOCKER_HOST that reaches the Docker engine in the
+// guest through this port, "" of a port that does not lead to a
+// docker.sock of the guest's.
+func (p PublishedPort) DockerHost() string {
+	if path.Base(p.GuestSocket) != "docker.sock" {
+		return ""
+	}
+	if filepath.IsAbs(p.Host) {
+		return "unix://" + filepath.ToSlash(p.Host)
+	}
+	host := p.Host
+	if after, ok := strings.CutPrefix(host, "0.0.0.0:"); ok {
+		host = "127.0.0.1:" + after
+	}
+	if _, _, err := net.SplitHostPort(host); err != nil {
+		return ""
+	}
+	return "tcp://" + host
 }
 
 // State is a snapshot of a sandbox's runtime state.
@@ -190,7 +225,9 @@ type Supervisor struct {
 	mu       sync.Mutex
 	procs    map[string]*proc
 	starting map[string]Spec
-	logs     map[string]*LogBuffer
+	// held counts, by volume, the holds of HoldVolumes not released yet.
+	held map[string]int
+	logs map[string]*LogBuffer
 }
 
 type proc struct {
@@ -198,6 +235,7 @@ type proc struct {
 	client        *rungv.Client
 	state         State
 	spec          Spec
+	runName       string // the name rungvx runs it under, the spec's unless restored
 	paths         Paths
 	socketIsTCP   bool
 	done          chan struct{}
@@ -449,7 +487,10 @@ func (s *Supervisor) Restore(spec Spec, dir string) error {
 	return s.launch(spec, dir)
 }
 
-func checkSpecFeatures(spec Spec, feat rungv.Features) error {
+// CheckFeatures reports the first thing spec asks for that a rungvx with
+// feat does not take, naming the release that does: what a start checks,
+// and what the editor says before one.
+func CheckFeatures(spec Spec, feat rungv.Features) error {
 	if len(spec.UnixForwards) > 0 && !feat.UnixForward {
 		return errors.New("Unix socket forwarding (--unix-forward) requires rungvx v0.21 or later.")
 	}
@@ -467,6 +508,21 @@ func checkSpecFeatures(spec Spec, feat rungv.Features) error {
 	}
 	if spec.UsesBindSymlinks() && !feat.BindSymlinks {
 		return errors.New("Host symbolic links in bind mounts (symlinks=contained) require rungvx v0.26 or later.")
+	}
+	if spec.UsesUnixGuestPorts() && !feat.UnixGuestPorts {
+		return errors.New("Published ports that lead to a Unix socket of the guest's (HOST:unix:/guest.sock) require rungvx v0.30 or later.")
+	}
+	if spec.UsesPerms() && !feat.HostPerms {
+		return errors.New("Host permissions on bind mounts (perms=host) require rungvx v0.32 or later.")
+	}
+	if spec.UsesHostOverlay() && !feat.HostOverlay {
+		return errors.New("Copy-on-write mounts over a host folder require rungvx v0.32 or later.")
+	}
+	if strings.TrimSpace(spec.Umask) != "" && !feat.Umask {
+		return errors.New("A umask for the guest (--umask) requires rungvx v0.32 or later.")
+	}
+	if spec.UsesCPUProfile() && !feat.CPUProfile {
+		return errors.New("CPU profiles (--cpu-profile) require rungvx v0.34 or later.")
 	}
 	if spec.UsesVolumeOptions() && !feat.VolumeOptions {
 		return errors.New("Volume size limits and ephemeral volumes require rungvx v0.22 or later.")
@@ -504,6 +560,12 @@ func (s *Supervisor) launch(spec Spec, restoreDir string) error {
 		s.mu.Unlock()
 		return fmt.Errorf("a volume of %s is in use by the running sandbox %s", spec.Name, other)
 	}
+	for v := range spec.VolumeUses() {
+		if s.held[v] > 0 {
+			s.mu.Unlock()
+			return fmt.Errorf("the volume %s of %s is being written to a snapshot file: start it when that is done", v, spec.Name)
+		}
+	}
 	if s.starting == nil {
 		s.starting = map[string]Spec{}
 	}
@@ -524,7 +586,7 @@ func (s *Supervisor) launch(spec Spec, restoreDir string) error {
 		}
 	}
 	feat := client.Features(context.Background())
-	if err := checkSpecFeatures(spec, feat); err != nil {
+	if err := CheckFeatures(spec, feat); err != nil {
 		return err
 	}
 	paths, err := s.pathsFor(spec, feat)
@@ -584,6 +646,13 @@ func (s *Supervisor) launch(spec Spec, restoreDir string) error {
 		if paths.CheckpointDir != "" {
 			_ = os.Remove(paths.CheckpointDir)
 			paths.CheckpointDir = restoreDir
+		}
+		// rungvx keeps a bundle's host mounts by the name the sandbox ran
+		// under, and restores it under no other: the sandbox may have been
+		// renamed since, or come from another computer where a sandbox of
+		// its name is already.
+		if note, ok := ReadSnapshotNote(restoreDir); ok {
+			run.Name = note.RunName()
 		}
 		args = run.RestoreArgs(restoreDir, paths)
 	} else {
@@ -669,6 +738,7 @@ func (s *Supervisor) launch(spec Spec, restoreDir string) error {
 		cmd:          cmd,
 		client:       client,
 		spec:         spec.Clone(),
+		runName:      run.Name,
 		paths:        paths,
 		socketIsTCP:  paths.ControlSocket == "127.0.0.1:0",
 		done:         make(chan struct{}),
@@ -724,34 +794,71 @@ func (s *Supervisor) launch(spec Spec, restoreDir string) error {
 
 // volumeHolderLocked names a running sandbox that mounts a volume of spec.
 func (s *Supervisor) volumeHolderLocked(spec Spec) string {
-	want := map[string]bool{}
-	for _, v := range spec.Volumes() {
-		want[v] = true
-	}
+	want := spec.VolumeUses()
 	if len(want) == 0 {
 		return ""
 	}
-	for id, p := range s.procs {
-		if id == spec.ID || !p.state.Status.Active() {
-			continue
-		}
-		for _, v := range p.spec.Volumes() {
-			if want[v] {
-				return p.spec.Name
+	// Two sandboxes that only read a volume share it: one of them writing
+	// it is what the other cannot have.
+	clash := func(other Spec) bool {
+		for v, writes := range other.VolumeUses() {
+			if mine, ok := want[v]; ok && (mine || writes) {
+				return true
 			}
+		}
+		return false
+	}
+	for id, p := range s.procs {
+		if id != spec.ID && p.state.Status.Active() && clash(p.spec) {
+			return p.spec.Name
 		}
 	}
 	for id, st := range s.starting {
-		if id == spec.ID {
-			continue
-		}
-		for _, v := range st.Volumes() {
-			if want[v] {
-				return st.Name
-			}
+		if id != spec.ID && clash(st) {
+			return st.Name
 		}
 	}
 	return ""
+}
+
+// HoldVolumes keeps every sandbox that mounts one of the volumes names
+// from starting until release is called, as while their images are copied.
+// It fails, holding nothing, when a sandbox that runs or starts mounts one.
+func (s *Supervisor) HoldVolumes(names []string) (release func(), err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	uses := func(spec Spec) bool {
+		u := spec.VolumeUses()
+		return slices.ContainsFunc(names, func(v string) bool { _, ok := u[v]; return ok })
+	}
+	for _, p := range s.procs {
+		if p.state.Status.Active() && uses(p.spec) {
+			return nil, fmt.Errorf("the sandbox %s has a volume of it open", p.spec.Name)
+		}
+	}
+	for _, st := range s.starting {
+		if uses(st) {
+			return nil, fmt.Errorf("the sandbox %s has a volume of it open", st.Name)
+		}
+	}
+	if s.held == nil {
+		s.held = map[string]int{}
+	}
+	for _, v := range names {
+		s.held[v]++
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			for _, v := range names {
+				if s.held[v]--; s.held[v] <= 0 {
+					delete(s.held, v)
+				}
+			}
+		})
+	}, nil
 }
 
 func (s *Supervisor) pump(id string, p *proc, r io.Reader, stream Stream, wg *sync.WaitGroup) {
@@ -1018,6 +1125,7 @@ func (s *Supervisor) Checkpoint(ctx context.Context, id string, leaveRunning boo
 		return "", errors.New("Resume the sandbox first")
 	}
 	paths := p.paths
+	note := SnapshotNote{Spec: p.spec.Clone(), Name: p.runName}
 	canStream := p.state.CheckpointStream
 	done := p.done
 	p.checkpointing = true
@@ -1098,6 +1206,10 @@ func (s *Supervisor) Checkpoint(ctx context.Context, id string, leaveRunning boo
 	s.mu.Lock()
 	p.checkpointing = false
 	s.mu.Unlock()
+	// What the sandbox was goes with the bundle: it leaves the computer as
+	// that, and restores under the name it had. A bundle without the note
+	// still restores, under the name the sandbox has then.
+	_ = WriteSnapshotNote(destDir, note)
 	s.Logs(id).Add(System, "── Snapshot written")
 	s.notify(Event{ID: id, Kind: EventChanged, State: s.State(id)})
 	return destDir, nil
@@ -1185,6 +1297,9 @@ type Snapshot struct {
 	Name      string
 	Time      time.Time
 	Size      int64
+	// CPUProfile is the CPU profile the sandbox ran with when the bundle
+	// was taken, where the app noted it: "" is unknown or the host's own.
+	CPUProfile string
 }
 
 // Snapshots lists the complete bundles of a sandbox, newest first.
@@ -1221,6 +1336,9 @@ func (s *Supervisor) Snapshots(id string) []Snapshot {
 			if info, err := f.Info(); err == nil {
 				snap.Size += info.Size()
 			}
+		}
+		if note, ok := ReadSnapshotNote(dir); ok && note.Spec.UsesCPUProfile() {
+			snap.CPUProfile = strings.TrimSpace(note.Spec.CPUProfile)
 		}
 		out = append(out, snap)
 	}

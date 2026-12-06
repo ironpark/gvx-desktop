@@ -16,6 +16,8 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -30,7 +32,37 @@ const (
 	MountVolume MountType = "volume" // a named ext4lite volume, or an .ext4 file at a path
 	MountBind   MountType = "bind"   // a host directory or file
 	MountTmpfs  MountType = "tmpfs"  // memory-backed
+	// MountOverlay is a read-only base, a host directory or a named volume,
+	// under a layer that takes the writes: the guest changes what it sees
+	// and the base stays as it was. A host directory as the base needs
+	// rungvx v0.32+.
+	MountOverlay MountType = "overlay"
 )
+
+// PermsHost is the Mount.Perms of a bind mount that keeps modes and groups
+// in the host's own files (rungvx v0.32+, macOS and Linux). The default
+// keeps them beside the files, in .gvx_meta.
+const PermsHost = "host"
+
+// CPUProfiles are the values of Spec.CPUProfile, rungvx's --cpu-profile:
+// the host's own features, the baseline every CPU of the architecture
+// has, and the generations between.
+var CPUProfiles = []string{CPUProfileHost, "portable", "x86-64-v2", "x86-64-v3", "armv8.0", "armv8.1", "armv8.2"}
+
+// The values of Spec.Restart: what the app does with a sandbox whose guest
+// ended by itself. A sandbox the user stopped stays stopped under each.
+const (
+	RestartNo        = "no"         // nothing; an empty Spec.Restart is this
+	RestartOnFailure = "on-failure" // starts it again after it ended with an error
+	RestartAlways    = "always"     // starts it again however it ended
+)
+
+// RestartPolicies are the values of Spec.Restart, in the order to offer them.
+var RestartPolicies = []string{RestartNo, RestartOnFailure, RestartAlways}
+
+// CPUProfileHost is the CPU profile that hides nothing: rungvx's default,
+// as an empty Spec.CPUProfile is.
+const CPUProfileHost = "host"
 
 // SymlinkMode values for hostfs directory bind mounts (rungvx v0.26+).
 const (
@@ -47,6 +79,17 @@ type Mount struct {
 	Size      string    `json:"size,omitempty"`      // tmpfs or ext4lite volume size cap, such as 64m or 2g
 	Ephemeral bool      `json:"ephemeral,omitempty"` // volume mounts only: scratch ext4lite image discarded at exit (rungvx v0.22+)
 	Symlinks  string    `json:"symlinks,omitempty"`  // bind mounts only: "", "virtual", or "contained" (rungvx v0.26+)
+	Perms     string    `json:"perms,omitempty"`     // bind mounts only: "", "virtual", or "host" (rungvx v0.32+)
+	// Upper is the named volume that keeps what the guest writes over an
+	// overlay mount's base. Empty keeps it in memory, gone when the
+	// sandbox stops; Size then caps it.
+	Upper string `json:"upper,omitempty"`
+}
+
+// HostBase reports whether an overlay mount's base is a host directory
+// rather than a named volume: a path, as a bind mount's source is.
+func (m Mount) HostBase() bool {
+	return m.Type == MountOverlay && (strings.ContainsAny(m.Source, `/\`) || strings.HasPrefix(m.Source, "~"))
 }
 
 // Spec is everything a sandbox starts with. Because a gvx sandbox locks its
@@ -73,8 +116,13 @@ type Spec struct {
 	Workspace         string  `json:"workspace,omitempty"`
 	WorkspaceRO       bool    `json:"workspaceRO,omitempty"`
 	WorkspaceSymlinks string  `json:"workspaceSymlinks,omitempty"` // "", "virtual", or "contained" (rungvx v0.26+)
-	RootfsVolume      string  `json:"rootfsVolume,omitempty"`
-	ReadOnlyRoot      bool    `json:"readOnlyRoot,omitempty"` // --read-only (incompatible with RootfsVolume)
+	// WorkspaceOverlay mounts the workspace as the read-only base of an
+	// overlay whose writes stay in memory: the guest works in /workspace
+	// as if it could write there, and the folder is left as it was
+	// (rungvx v0.32+).
+	WorkspaceOverlay bool   `json:"workspaceOverlay,omitempty"`
+	RootfsVolume     string `json:"rootfsVolume,omitempty"`
+	ReadOnlyRoot     bool   `json:"readOnlyRoot,omitempty"` // --read-only (incompatible with RootfsVolume)
 
 	Memory         string `json:"memory,omitempty"`         // 512m, 2g
 	CPUs           string `json:"cpus,omitempty"`           // 1.5
@@ -100,6 +148,16 @@ type Spec struct {
 	Hostname string `json:"hostname,omitempty"`
 	User     string `json:"user,omitempty"`
 	Workdir  string `json:"workdir,omitempty"`
+	// Umask is the guest's initial umask, in octal such as 0002, or "host"
+	// for this computer's own (rungvx v0.32+). Empty leaves rungvx's.
+	Umask string `json:"umask,omitempty"`
+	// CPUProfile keeps the guest to a set of CPU features, one of
+	// CPUProfiles, so that a snapshot of it restores on another computer
+	// of the same architecture (rungvx v0.34+). Empty is the host's own.
+	CPUProfile string `json:"cpuProfile,omitempty"`
+	// Restart is one of RestartPolicies: whether the app starts the
+	// sandbox again when its guest ends by itself. Empty is RestartNo.
+	Restart string `json:"restart,omitempty"`
 
 	// Unprivileged turns --privileged off. rungv keeps it on by default,
 	// because its privileges stay inside the sandbox.
@@ -225,8 +283,27 @@ func (s Spec) Validate() error {
 			return errors.New("Workspace path cannot contain a comma when host symbolic links are enabled.")
 		}
 	}
+	if s.Workspace != "" && s.WorkspaceOverlay {
+		switch {
+		case s.WorkspaceRO:
+			return errors.New("A workspace that keeps its changes in memory cannot also be read-only.")
+		case s.WorkspaceSymlinks == SymlinksContained:
+			return errors.New("A workspace that keeps its changes in memory creates no host symbolic links.")
+		case strings.Contains(rungv.ExpandHome(s.Workspace), ","):
+			return errors.New("Workspace path cannot contain a comma when its changes are kept in memory.")
+		}
+	}
+	if u := strings.TrimSpace(s.Umask); u != "" && u != "host" && !umaskRe.MatchString(u) {
+		return errors.New("Write the umask in octal, such as 0022 or 0002, or as host.")
+	}
+	if r := strings.TrimSpace(s.Restart); r != "" && !slices.Contains(RestartPolicies, r) {
+		return fmt.Errorf("Restart policy %q: use one of %s.", r, strings.Join(RestartPolicies, ", "))
+	}
+	if c := strings.TrimSpace(s.CPUProfile); c != "" && !slices.Contains(CPUProfiles, c) {
+		return fmt.Errorf("CPU profile %q: use one of %s.", c, strings.Join(CPUProfiles, ", "))
+	}
 	for _, m := range s.Mounts {
-		if err := m.validate(); err != nil {
+		if err := m.Validate(); err != nil {
 			return err
 		}
 		target := path.Clean(strings.TrimSpace(m.Target))
@@ -243,6 +320,16 @@ func (s Spec) Validate() error {
 			if m.Type == MountVolume && !m.Ephemeral && m.Source == s.RootfsVolume {
 				return errors.New("The root file system volume cannot also be mounted as a data volume.")
 			}
+		}
+	}
+	// The volume that keeps an overlay's writes is that overlay's alone.
+	used := map[string]int{}
+	for _, v := range s.Volumes() {
+		used[v]++
+	}
+	for _, m := range s.Mounts {
+		if m.Type == MountOverlay && m.Upper != "" && used[m.Upper] > 1 {
+			return fmt.Errorf("Overlay at %s: the volume %s keeps its writes, and cannot be mounted anywhere else in the sandbox.", m.Target, m.Upper)
 		}
 	}
 	if s.Memory != "" && !memoryRe.MatchString(s.Memory) {
@@ -283,7 +370,9 @@ func (s Spec) Validate() error {
 	isNAT := s.Network == "" || s.Network == "nat"
 	if !isNAT {
 		for _, p := range s.Ports {
-			if !strings.HasPrefix(strings.TrimSpace(p), "unix:") {
+			// A host socket, and a port that leads to a socket of the
+			// guest's, go through no network of the guest's.
+			if _, _, toSocket := cutUnixGuest(strings.TrimSpace(p)); !toSocket && !strings.HasPrefix(strings.TrimSpace(p), "unix:") {
 				return errors.New("Published ports need the NAT network.")
 			}
 		}
@@ -428,6 +517,51 @@ func (s Spec) UsesBindSymlinks() bool {
 	return false
 }
 
+// UsesHostPerms reports whether a bind mount keeps its modes in the host's
+// own files (perms=host, rungvx v0.32+).
+func (s Spec) UsesHostPerms() bool {
+	return slices.ContainsFunc(s.Mounts, func(m Mount) bool { return m.Type == MountBind && m.Perms == PermsHost })
+}
+
+// UsesPerms reports whether a bind mount names a perms mode at all, the
+// default one included: a rungvx before v0.32 refuses the option itself.
+func (s Spec) UsesPerms() bool {
+	return slices.ContainsFunc(s.Mounts, func(m Mount) bool { return m.Type == MountBind && m.Perms != "" })
+}
+
+// UsesHostOverlay reports whether an overlay has a host directory as its
+// base, the workspace's or a mount's (rungvx v0.32+).
+func (s Spec) UsesHostOverlay() bool {
+	return s.Workspace != "" && s.WorkspaceOverlay || slices.ContainsFunc(s.Mounts, Mount.HostBase)
+}
+
+// RestartsAfter reports whether the sandbox's policy starts it again after
+// a run that ended in status: one that failed under on-failure, and one
+// that failed or ended with code 0 under always. A run the user stopped
+// ends Stopped, which no policy starts again.
+func (s Spec) RestartsAfter(status Status) bool {
+	switch strings.TrimSpace(s.Restart) {
+	case RestartOnFailure:
+		return status == Failed
+	case RestartAlways:
+		return status == Failed || status == Exited
+	}
+	return false
+}
+
+// UsesCPUProfile reports whether the guest is kept to a CPU profile other
+// than the host's own (rungvx v0.34+).
+func (s Spec) UsesCPUProfile() bool {
+	c := strings.TrimSpace(s.CPUProfile)
+	return c != "" && c != CPUProfileHost
+}
+
+// UsesUnixGuestPorts reports whether a published port leads to a Unix
+// socket of the guest's (rungvx v0.30+).
+func (s Spec) UsesUnixGuestPorts() bool {
+	return slices.ContainsFunc(s.Ports, func(p string) bool { _, _, ok := cutUnixGuest(strings.TrimSpace(p)); return ok })
+}
+
 // UsesVolumeOptions reports whether the spec configures ext4lite volume
 // mount options (size= or ephemeral) that require rungvx v0.22+.
 func (s Spec) UsesVolumeOptions() bool {
@@ -445,7 +579,9 @@ func (s Spec) UsesGPU() bool {
 	return mode != "" && mode != "off"
 }
 
-func (m Mount) validate() error {
+// Validate reports what is wrong with the mount by itself, in words for
+// the user: Spec.Validate adds what is wrong among a sandbox's mounts.
+func (m Mount) Validate() error {
 	rawTarget := strings.TrimSpace(m.Target)
 	if !strings.HasPrefix(rawTarget, "/") {
 		return fmt.Errorf("Mount target %q must be an absolute guest path other than /.", m.Target)
@@ -467,6 +603,23 @@ func (m Mount) validate() error {
 	}
 	if m.Ephemeral && m.Type != MountVolume {
 		return fmt.Errorf("Mount at %s: ephemeral applies to volume mounts only.", m.Target)
+	}
+	switch m.Perms {
+	case "", SymlinksVirtual, PermsHost:
+	default:
+		return fmt.Errorf("Mount at %s: unsupported perms mode %q (use %q or %q).", m.Target, m.Perms, SymlinksVirtual, PermsHost)
+	}
+	if m.Perms != "" && m.Type != MountBind {
+		return fmt.Errorf("Mount at %s: perms applies to bind mounts only.", m.Target)
+	}
+	if m.Perms == PermsHost && runtime.GOOS == "windows" {
+		return fmt.Errorf("Mount at %s: perms=host applies on macOS and Linux only.", m.Target)
+	}
+	if m.Perms == PermsHost && m.Symlinks == SymlinksVirtual {
+		return fmt.Errorf("Mount at %s: perms=host keeps symbolic links in the host folder too, and cannot be combined with symlinks=virtual.", m.Target)
+	}
+	if m.Upper != "" && m.Type != MountOverlay {
+		return fmt.Errorf("Mount at %s: upper applies to overlay mounts only.", m.Target)
 	}
 	switch m.Type {
 	case MountVolume:
@@ -490,8 +643,33 @@ func (m Mount) validate() error {
 		if m.Source == "" {
 			return fmt.Errorf("The bind mount at %s needs a host path.", m.Target)
 		}
-		if m.Symlinks != "" && (strings.Contains(rungv.ExpandHome(m.Source), ",") || strings.Contains(m.Target, ",")) {
-			return fmt.Errorf("Bind mount at %s: paths cannot contain a comma when symlinks mode is set.", m.Target)
+		if (m.Symlinks != "" || m.Perms != "") && (strings.Contains(rungv.ExpandHome(m.Source), ",") || strings.Contains(m.Target, ",")) {
+			return fmt.Errorf("Bind mount at %s: paths cannot contain a comma when symlinks or perms mode is set.", m.Target)
+		}
+	case MountOverlay:
+		if m.Source == "" {
+			return fmt.Errorf("The overlay at %s needs a base: a host folder or a volume name.", m.Target)
+		}
+		if !m.HostBase() && !volumeRe.MatchString(m.Source) {
+			return fmt.Errorf("Volume name %q: use letters, digits, '-', '_' and '.'.", m.Source)
+		}
+		if m.Upper != "" && !volumeRe.MatchString(m.Upper) {
+			return fmt.Errorf("Volume name %q: use letters, digits, '-', '_' and '.'.", m.Upper)
+		}
+		if m.Upper != "" && m.Upper == m.Source {
+			return fmt.Errorf("Overlay at %s: the volume that keeps the writes cannot be the base.", m.Target)
+		}
+		if m.Size != "" && m.Upper != "" {
+			return fmt.Errorf("Overlay at %s: a size caps writes kept in memory, not those kept in a volume.", m.Target)
+		}
+		if m.Size != "" && !memoryRe.MatchString(m.Size) {
+			return fmt.Errorf("Overlay at %s: write size as a number with a unit, such as 512m or 2g.", m.Target)
+		}
+		if m.ReadOnly {
+			return fmt.Errorf("Overlay at %s: an overlay is there to be written to; mount the base read-only as a bind mount or a volume.", m.Target)
+		}
+		if strings.Contains(rungv.ExpandHome(m.Source), ",") || strings.Contains(m.Target, ",") {
+			return fmt.Errorf("Overlay at %s: paths cannot contain a comma.", m.Target)
 		}
 	case MountTmpfs:
 		if m.Size != "" && !memoryRe.MatchString(m.Size) {
@@ -503,11 +681,55 @@ func (m Mount) validate() error {
 	return nil
 }
 
-var portRe = regexp.MustCompile(`^(?:(\[[0-9a-fA-F:.]+\]|\d{1,3}(?:\.\d{1,3}){3}):)?(?:(\d+(?:-\d+)?):)?(\d+(?:-\d+)?)(?:/(tcp|udp))?$`)
+// portIP is the address a published port may name: IPv6 in brackets, or
+// IPv4.
+const portIP = `\[[0-9a-fA-F:.]+\]|\d{1,3}(?:\.\d{1,3}){3}`
+
+var portRe = regexp.MustCompile(`^(?:(` + portIP + `):)?(?:(\d+(?:-\d+)?):)?(\d+(?:-\d+)?)(?:/(tcp|udp))?$`)
+
+// hostPortRe is the host side of a port that leads to a guest socket: one
+// port, on every address or on one.
+var hostPortRe = regexp.MustCompile(`^(?:(?:` + portIP + `):)?(\d+)$`)
+
+var umaskRe = regexp.MustCompile(`^0?[0-7]{1,3}$`)
+
+// cutUnixGuest splits a -p specification that leads to a Unix socket of
+// the guest's, HOST:unix:GUEST_SOCK (rungvx v0.30+), into its host side, a
+// port with or without an address or unix:HOST_SOCK, and the socket.
+func cutUnixGuest(p string) (host, guest string, ok bool) {
+	i := strings.LastIndex(p, ":unix:")
+	if i <= 0 {
+		return "", "", false
+	}
+	return p[:i], p[i+len(":unix:"):], true
+}
 
 // ValidatePort checks a -p specification.
 func ValidatePort(p string) error {
 	p = strings.TrimSpace(p)
+	if host, guest, ok := cutUnixGuest(p); ok {
+		// To a Unix socket of the guest's, from a host socket or a host port.
+		if !strings.HasPrefix(guest, "/") || path.Clean(guest) == "/" {
+			return fmt.Errorf("Port %q: the guest socket must be an absolute path.", p)
+		}
+		if strings.Contains(p, ",") {
+			return fmt.Errorf("Port %q: a socket path cannot contain a comma.", p)
+		}
+		if sock, isSock := strings.CutPrefix(host, "unix:"); isSock {
+			if sock == "" {
+				return fmt.Errorf("Port %q: write unix:HOST_SOCKET:unix:/guest.sock.", p)
+			}
+			return nil
+		}
+		m := hostPortRe.FindStringSubmatch(host)
+		if m == nil {
+			return fmt.Errorf("Port %q: write [IP:]HOST_PORT:unix:/guest.sock or unix:HOST_SOCKET:unix:/guest.sock.", p)
+		}
+		if _, err := rangeLen(m[1]); err != nil {
+			return fmt.Errorf("Port %q: %v", p, err)
+		}
+		return nil
+	}
 	if after, ok := strings.CutPrefix(p, "unix:"); ok {
 		rest := after
 		i := strings.LastIndexByte(rest, ':')
@@ -617,6 +839,40 @@ type restoreManifestMount struct {
 	SingleFile bool   `json:"single_file,omitempty"`
 }
 
+// BundleAttaches lists the host paths a restore of the bundle at dir
+// attaches on the manifest's word, whatever the sandbox's mounts say: the
+// folders that were attached to it or served to it while it ran.
+func BundleAttaches(dir string) []string {
+	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil || len(data) > maxRestoreManifestBytes {
+		return nil
+	}
+	return manifestAttaches(data)
+}
+
+// manifestAttaches is BundleAttaches of a manifest's bytes.
+func manifestAttaches(data []byte) []string {
+	var m restoreManifest
+	if json.Unmarshal(data, &m) != nil {
+		return nil
+	}
+	var out []string
+	for _, mm := range m.Mounts {
+		label := strings.TrimSpace(mm.Label)
+		switch strings.ToLower(strings.TrimSpace(mm.Type)) {
+		case "bind":
+			if mm.Dynamic && label != "" {
+				out = append(out, label)
+			}
+		case "rpcfs":
+			if label != "" {
+				out = append(out, label)
+			}
+		}
+	}
+	return out
+}
+
 // restoreLiveMountFlags reads <dir>/manifest.json and returns guest paths that
 // must be omitted from -v/-workspace along with the --attach-bind and --serve
 // values required to reattach checkpointed dynamic bind and rpcfs mounts.
@@ -636,7 +892,7 @@ func (s Spec) restoreLiveMountFlags(dir string) (skipTargets map[string]bool, at
 	}
 
 	specBinds := make(map[string]string, len(s.Mounts)+1)
-	if ws := strings.TrimSpace(s.Workspace); ws != "" {
+	if ws := strings.TrimSpace(s.Workspace); ws != "" && !s.WorkspaceOverlay {
 		specBinds["/workspace"] = rungv.ExpandHome(ws)
 	}
 	for _, sm := range s.Mounts {
@@ -781,6 +1037,9 @@ func (s Spec) flags(p Paths, restore bool, skipMounts map[string]bool) []string 
 		if s.Pull != "" && s.Pull != "missing" {
 			add("--pull", s.Pull)
 		}
+		if s.UsesCPUProfile() {
+			add("--cpu-profile", strings.TrimSpace(s.CPUProfile))
+		}
 		if s.Interactive {
 			add("-i")
 		}
@@ -790,6 +1049,9 @@ func (s Spec) flags(p Paths, restore bool, skipMounts map[string]bool) []string 
 	}
 	if s.Workdir != "" {
 		add("--workdir", s.Workdir)
+	}
+	if u := strings.TrimSpace(s.Umask); u != "" {
+		add("--umask", u)
 	}
 	switch s.Network {
 	case "", "nat":
@@ -836,8 +1098,10 @@ func (s Spec) flags(p Paths, restore bool, skipMounts map[string]bool) []string 
 		}
 	}
 	if s.Workspace != "" && !skipMounts["/workspace"] {
-		if s.WorkspaceSymlinks == SymlinksContained {
-			add(bindMountArgs(rungv.ExpandHome(s.Workspace), "/workspace", s.WorkspaceRO, s.WorkspaceSymlinks)...)
+		if s.WorkspaceOverlay {
+			add(Mount{Type: MountOverlay, Source: s.Workspace, Target: "/workspace"}.overlayArgs(true)...)
+		} else if s.WorkspaceSymlinks == SymlinksContained {
+			add(bindMountArgs(rungv.ExpandHome(s.Workspace), "/workspace", s.WorkspaceRO, s.WorkspaceSymlinks, "")...)
 		} else {
 			add("-workspace", rungv.ExpandHome(s.Workspace))
 			if s.WorkspaceRO {
@@ -916,22 +1180,47 @@ func (m Mount) args() []string {
 			return []string{"--mount", v}
 		}
 		return []string{"-v", volumeSpec(m.Source, m.Target, m.ReadOnly)}
+	case MountOverlay:
+		return m.overlayArgs(m.HostBase())
 	default:
 		src := rungv.ExpandHome(m.Source)
-		if m.Symlinks != "" {
-			return bindMountArgs(src, m.Target, m.ReadOnly, m.Symlinks)
+		if m.Symlinks != "" || m.Perms != "" {
+			return bindMountArgs(src, m.Target, m.ReadOnly, m.Symlinks, m.Perms)
 		}
 		return []string{"-v", volumeSpec(src, m.Target, m.ReadOnly)}
 	}
 }
 
-func bindMountArgs(src, dst string, ro bool, symlinks string) []string {
+// overlayArgs is the --mount of an overlay: its base read-only, a host
+// directory when hostBase says so and a named volume otherwise, under the
+// volume Upper, or under memory that Size caps.
+func (m Mount) overlayArgs(hostBase bool) []string {
+	src := m.Source
+	if hostBase {
+		src = rungv.ExpandHome(src)
+	}
+	v := "type=overlay,src=" + src + ",dst=" + m.Target
+	if hostBase {
+		v += ",driver=hostfs"
+	}
+	if m.Upper != "" {
+		v += ",upper=" + m.Upper
+	} else if m.Size != "" {
+		v += ",tmpfs-size=" + m.Size
+	}
+	return []string{"--mount", v}
+}
+
+func bindMountArgs(src, dst string, ro bool, symlinks, perms string) []string {
 	v := "type=bind,src=" + src + ",dst=" + dst
 	if ro {
 		v += ",readonly"
 	}
 	if symlinks != "" {
 		v += ",symlinks=" + symlinks
+	}
+	if perms != "" {
+		v += ",perms=" + perms
 	}
 	return []string{"--mount", v}
 }
@@ -954,18 +1243,19 @@ func (s Spec) CommandLine(p Paths) string {
 // the parent of each published Unix socket. rungv creates missing bind
 // directories and volume images itself.
 func (s Spec) Prepare() error {
-	for _, port := range s.Ports {
-		if !strings.HasPrefix(port, "unix:") {
-			continue
-		}
-		rest := strings.TrimPrefix(port, "unix:")
-		i := strings.LastIndexByte(rest, ':')
-		if i <= 0 {
-			continue
-		}
-		dir := filepath.Dir(rungv.ExpandHome(rest[:i]))
-		if err := os.MkdirAll(dir, 0o700); err != nil {
+	for _, sock := range s.UnixSockets() {
+		if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
 			return err
+		}
+	}
+	// rungvx keeps the host's permissions for a folder, not for one file
+	// mounted by itself: said here, in the words of the mount.
+	for _, m := range s.Mounts {
+		if m.Type != MountBind || m.Perms != PermsHost {
+			continue
+		}
+		if info, err := os.Stat(rungv.ExpandHome(m.Source)); err == nil && !info.IsDir() {
+			return fmt.Errorf("Mount at %s: perms=host applies to a folder, and %s is a file.", m.Target, m.Source)
 		}
 	}
 	return nil
@@ -982,21 +1272,70 @@ func (s Spec) Volumes() []string {
 		if m.Type == MountVolume && !m.Ephemeral && m.Source != "" && !strings.ContainsAny(m.Source, `/\`) {
 			out = append(out, m.Source)
 		}
+		if m.Type == MountOverlay {
+			// The volume under an overlay, and the one that keeps its writes.
+			if m.Source != "" && !m.HostBase() {
+				out = append(out, m.Source)
+			}
+			if m.Upper != "" {
+				out = append(out, m.Upper)
+			}
+		}
 	}
 	return out
+}
+
+// VolumeUses is how the spec uses each named volume it mounts: true of one
+// it writes, false of one it only reads, under an overlay or mounted
+// read-only. rungvx lets sandboxes share a volume that none of them
+// writes, and gives a volume that one writes to that one alone.
+func (s Spec) VolumeUses() map[string]bool {
+	uses := map[string]bool{}
+	use := func(name string, writes bool) { uses[name] = uses[name] || writes }
+	if s.RootfsVolume != "" && !strings.ContainsAny(s.RootfsVolume, `/\`) {
+		use(s.RootfsVolume, true)
+	}
+	for _, m := range s.Mounts {
+		if m.Type == MountVolume && !m.Ephemeral && m.Source != "" && !strings.ContainsAny(m.Source, `/\`) {
+			use(m.Source, !m.ReadOnly)
+		}
+		if m.Type == MountOverlay {
+			if m.Source != "" && !m.HostBase() {
+				use(m.Source, false)
+			}
+			if m.Upper != "" {
+				use(m.Upper, true)
+			}
+		}
+	}
+	return uses
 }
 
 // UnixSockets lists the expanded host socket paths the spec publishes.
 func (s Spec) UnixSockets() []string {
 	var out []string
 	for _, port := range s.Ports {
-		if rest, ok := strings.CutPrefix(port, "unix:"); ok {
-			if i := strings.LastIndexByte(rest, ':'); i > 0 {
-				out = append(out, rungv.ExpandHome(rest[:i]))
-			}
+		if sock := hostSocket(port); sock != "" {
+			out = append(out, rungv.ExpandHome(sock))
 		}
 	}
 	return out
+}
+
+// hostSocket is the host Unix socket a published port listens on, or ""
+// for one that listens on an address: unix:HOST_SOCK:GUEST_PORT, and
+// unix:HOST_SOCK:unix:GUEST_SOCK.
+func hostSocket(port string) string {
+	port = strings.TrimSpace(port)
+	host, _, ok := cutUnixGuest(port)
+	if !ok {
+		host = port[:max(strings.LastIndexByte(port, ':'), 0)]
+	}
+	sock, _ := strings.CutPrefix(host, "unix:")
+	if sock == host {
+		return "" // an address, not a socket
+	}
+	return sock
 }
 
 // Clone returns a deep copy of the spec.

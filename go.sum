@@ -119,5 +119,5 @@ gvisor.dev/gvisor v0.0.0-20250503011706-39ed1f5ac29c h1:m/r7OM+Y2Ty1sgBQ7Qb27VgI
 gvisor.dev/gvisor v0.0.0-20250503011706-39ed1f5ac29c/go.mod h1:3r5CMtNQMKIvBlrmM9xWUNamjKBYPOWyXOjmg5Kts3g=
 sigs.k8s.io/yaml v1.4.0 h1:Mk1wCc2gy/F0THH0TAp1QYyJNzRm2KCLy3o5ASXVI5E=
 sigs.k8s.io/yaml v1.4.0/go.mod h1:Ejl7/uTz7PSA4eKMyQCUTnhZYNmLIl+5c2lQPGR2BPY=
-z.gfire.dev/gvx v0.30.10032026113000 h1:EiUq2KQhkvPpc2F5O18JJmv7V+beVE51Ee0GexxYcAU=
-z.gfire.dev/gvx v0.30.10032026113000/go.mod h1:Ae6snxR/fDObKxZiqh/kWXBbS/9iFKmC4WTqtd218h4=
+z.gfire.dev/gvx v0.34.10002026113000 h1:sl4rS09m+D+h2tZ+NRoNaL7p994jB8RKufYvJIH+2JY=
+z.gfire.dev/gvx v0.34.10002026113000/go.mod h1:Ae6snxR/fDObKxZiqh/kWXBbS/9iFKmC4WTqtd218h4=

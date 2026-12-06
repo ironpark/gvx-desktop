@@ -141,7 +141,15 @@ type Model struct {
 	// readmitted is when the server was last made to forget each agent's
 	// password; see readmitNode. forgetNodePassword stands in for the
 	// cluster's API in tests.
-	readmitted         map[string]time.Time
+	readmitted map[string]time.Time
+	// nodeRestarted is when the app last started each node again that
+	// ended over its address.
+	nodeRestarted map[string]time.Time
+	// restarts is where each sandbox with a restart policy stands; after
+	// waits before a restart, time.AfterFunc onto the UI thread outside
+	// tests.
+	restarts           map[string]*restartState
+	after              func(time.Duration, func())
 	forgetNodePassword func(ctx context.Context, node string) error
 	host               ggui.Host
 	appMenu            func() []ggui.MenuItem
@@ -427,6 +435,8 @@ type Model struct {
 	DockerSSHAgent *ggui.StateValue[bool]
 	// DockerBindSymlinks mirrors Settings.DockerBindSymlinks for reactive UI bindings.
 	DockerBindSymlinks *ggui.StateValue[bool]
+	// DockerBindHostPerms mirrors Settings.DockerBindHostPerms for reactive UI bindings.
+	DockerBindHostPerms *ggui.StateValue[bool]
 	// DockerLink and KubeLink are the contexts docker and kubectl on this
 	// machine reach the recipes' engines through.
 	DockerLink, KubeLink *Link
@@ -447,11 +457,19 @@ type Model struct {
 	// Editor
 	EditorOpen    *ggui.StateValue[bool]
 	EditorTouched *ggui.StateValue[bool]
+	// MountForm is the editor's form of one mount, while it is open, and
+	// MountsAsText whether the editor shows the mounts as their lines.
+	MountForm     *ggui.StateValue[MountForm]
+	MountsAsText  *ggui.StateValue[bool]
 	editorInitial Draft
 	Draft         *ggui.StateValue[Draft]
 	DraftError    *ggui.DerivedValue[string]
-	DraftLine     *ggui.DerivedValue[string]
-	DraftAction   *ggui.DerivedValue[editorAction]
+	// DraftWarning is what the draft asks for that the rungvx in use does
+	// not take, which a start would refuse: "" for nothing, and while the
+	// draft has an error or no rungvx has answered.
+	DraftWarning *ggui.DerivedValue[string]
+	DraftLine    *ggui.DerivedValue[string]
+	DraftAction  *ggui.DerivedValue[editorAction]
 
 	// Dialogs
 	ConfirmOpen   *ggui.StateValue[bool]
@@ -587,6 +605,7 @@ type Model struct {
 	dockerExposeLAN                  atomic.Bool
 	dockerSSHAgent                   atomic.Bool
 	dockerBindSymlinks               atomic.Bool
+	dockerBindHostPerms              atomic.Bool
 	sandboxEngine                    sandboxEngine // in-app Docker Engine API (*engine.Engine); tests may replace
 	sandboxEngineGen                 int
 	amd64Gen                         int
@@ -742,6 +761,7 @@ func NewModel(st store.Store, dataDir string) *Model {
 		DockerExposeLAN:     ggui.State(settings.DockerExposeLAN),
 		DockerSSHAgent:      ggui.State(settings.DockerSSHAgent),
 		DockerBindSymlinks:  ggui.State(settings.DockerBindSymlinks),
+		DockerBindHostPerms: ggui.State(settings.DockerBindHostPerms),
 		BundledDocker:       ggui.State(BundledDockerState{}).WithEqual(BundledDockerState.Equal),
 		RungvPath:           ggui.State(RungvPathState{}).WithEqual(RungvPathState.Equal),
 		SelectedContainer:   ggui.State(""),
@@ -868,6 +888,8 @@ func NewModel(st store.Store, dataDir string) *Model {
 
 		EditorOpen:    ggui.State(false),
 		EditorTouched: ggui.State(false),
+		MountForm:     ggui.State(MountForm{}),
+		MountsAsText:  ggui.State(false),
 		Draft:         ggui.State(Draft{}),
 
 		ConfirmOpen:       ggui.State(false),
@@ -944,6 +966,7 @@ func NewModel(st store.Store, dataDir string) *Model {
 	m.dockerExposeLAN.Store(settings.DockerExposeLAN)
 	m.dockerSSHAgent.Store(settings.DockerSSHAgent)
 	m.dockerBindSymlinks.Store(settings.DockerBindSymlinks)
+	m.dockerBindHostPerms.Store(settings.DockerBindHostPerms)
 	m.developerMode.Store(settings.DeveloperMode)
 	m.updateHostInfoSnapshot(settings, Engine{}, false)
 	m.watchAmd64Check()
@@ -1055,6 +1078,20 @@ func NewModel(st store.Store, dataDir string) *Model {
 			if s.Name == spec.Name && s.ID != spec.ID {
 				return tr("another sandbox is called %s", spec.Name)
 			}
+		}
+		return ""
+	})
+	m.DraftWarning = ggui.Derived(func() string {
+		feat := m.RungvFeatures.Get()
+		if m.DraftError.Get() != "" || !m.Engine.Get().Ready() {
+			return ""
+		}
+		spec, err := m.Draft.Get().Spec()
+		if err != nil {
+			return ""
+		}
+		if err := sandbox.CheckFeatures(spec, feat); err != nil {
+			return err.Error()
 		}
 		return ""
 	})
@@ -1179,12 +1216,7 @@ func (m *Model) post(fn func()) {
 
 // async runs work on a goroutine and done with its error on the UI thread.
 func (m *Model) async(work func(ctx context.Context) error, done func(error)) {
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-		defer cancel()
-		err := work(ctx)
-		m.post(func() { done(err) })
-	}()
+	m.asyncFor(10*time.Minute, work, done)
 }
 
 func (m *Model) toastError(title string, err error) {
@@ -1507,6 +1539,15 @@ func (m *Model) announce(e sandbox.Event) {
 			m.CheckLink(m.KubeLink) // it has written its kubeconfig now
 		}
 	case sandbox.EventExited:
+		if m.restartNodeOverAddress(spec) {
+			return
+		}
+		again, gaveUp := m.restartByPolicy(spec, e.State)
+		if again {
+			m.LoadVolumes()
+			m.LoadSnapshots()
+			return
+		}
 		// An engine that ended before it was ever ready is not started again
 		// with the app, to fail there again; one that ended after it was up
 		// is, as the user left it running: it may have been ended with the
@@ -1520,9 +1561,17 @@ func (m *Model) announce(e sandbox.Event) {
 			if st.Advice != "" {
 				desc = st.Advice + "\n" + st.Error
 			}
+			if gaveUp {
+				desc = tr("It ended %d times in a row soon after it started, and is not started again.", restartMaxTries) + "\n" + desc
+			}
 			m.Toasts.Push(ui.Toast(fmt.Sprintf(tr("%s failed (exit %d)"), spec.Name, st.ExitCode), desc).Error().Duration(10*time.Second).
 				Action(tr("Logs"), func() { m.ShowSandbox(e.ID, 0) }))
 		case sandbox.Exited:
+			if gaveUp {
+				m.Toasts.Push(ui.Toast(tr("%s exited", spec.Name), tr("It ended %d times in a row soon after it started, and is not started again.", restartMaxTries)).Warning().Duration(10*time.Second).
+					Action(tr("Logs"), func() { m.ShowSandbox(e.ID, 0) }))
+				break
+			}
 			m.Toasts.Push(ui.Toast(tr("%s exited", spec.Name), tr("The guest command finished with code 0.")).Info())
 		}
 		m.LoadVolumes()
@@ -1608,7 +1657,10 @@ func (m *Model) saveSpecs(specs []sandbox.Spec) {
 }
 
 // StartSandbox starts a saved sandbox.
-func (m *Model) StartSandbox(id string) { m.startSandbox(id, true) }
+func (m *Model) StartSandbox(id string) {
+	m.forgetRestart(id)
+	m.startSandbox(id, true)
+}
 
 // startSandbox is StartSandbox, the cluster's server with its agents when
 // whole says so: alone, they are started when they can join it.
@@ -1691,6 +1743,7 @@ func engineProblem(e Engine) string {
 // StopSandbox stops a running sandbox, as the user asked: a recipe
 // sandbox is not started again with the app.
 func (m *Model) StopSandbox(id string) {
+	m.forgetRestart(id)
 	m.setResume(id, false)
 	timeout := time.Duration(ggui.Peek(m.Settings).StopTimeout) * time.Second
 	go func() { _ = m.sup.Stop(id, timeout) }()
@@ -1855,6 +1908,9 @@ func (m *Model) AskDelete(id string) {
 	}
 	m.Confirm(tr("Delete %s?", spec.Name), text, tr("Delete sandbox"), func() {
 		timeout := time.Duration(ggui.Peek(m.Settings).StopTimeout) * time.Second
+		for _, g := range gone {
+			m.forgetRestart(g)
+		}
 		m.async(func(context.Context) error {
 			var errs []error
 			for _, g := range gone {
@@ -1929,6 +1985,8 @@ func (m *Model) OpenEditor(spec sandbox.Spec) {
 	d := DraftFrom(spec)
 	m.editorInitial = d
 	m.EditorTouched.Set(false)
+	m.MountForm.Set(MountForm{})
+	m.MountsAsText.Set(false)
 	m.Draft.Set(d)
 	m.EditorOpen.Set(true)
 }
@@ -2083,9 +2141,7 @@ func (m *Model) CreateFromRecipe(key string) {
 			spec = recipes.WithTraefik(spec, true)
 		}
 		spec = m.onFreeWebPorts(spec)
-		if set.K3sImage != "" {
-			spec = recipes.WithK3sImage(spec, set.K3sImage)
-		}
+		spec = recipes.WithK3sImage(spec, m.DefaultK3sImage())
 	case recipes.Registry:
 		spec = recipes.ImageRegistry()
 	default:
@@ -2214,7 +2270,9 @@ func (m *Model) Checkpoint(id string, leaveRunning bool) {
 	var dir string
 	m.async(func(ctx context.Context) error {
 		var err error
-		dir, err = m.sup.Checkpoint(ctx, id, leaveRunning)
+		if dir, err = m.sup.Checkpoint(ctx, id, leaveRunning); err == nil {
+			noteImageDigest(ctx, m.Client(), dir)
+		}
 		return err
 	}, func(err error) {
 		if err != nil {
@@ -2262,6 +2320,7 @@ func (m *Model) Restore(snap sandbox.Snapshot) {
 		m.toastError(tr("Cannot restore"), errors.New(tr("stop %s first", spec.Name)))
 		return
 	}
+	m.forgetRestart(spec.ID)
 	if err := m.sup.Restore(spec, snap.Dir); err != nil {
 		m.toastError(tr("Could not restore %s", spec.Name), err)
 		return

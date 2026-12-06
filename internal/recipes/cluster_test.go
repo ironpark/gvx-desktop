@@ -71,7 +71,7 @@ nodes:
 - role: worker
 - role: worker
 `
-	res, err := ParseKindConfig(raw)
+	res, err := ParseKindConfig(raw, "", false)
 	if err != nil {
 		t.Fatalf("ParseKindConfig: %v", err)
 	}

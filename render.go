@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"image/png"
@@ -8,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -338,6 +340,46 @@ func renderAll(tmp, out, lang string) error {
 			m.Go(ui.PageHelm)
 			m.OpenHelmUpgrade(demoHelm(now)[0])
 		}},
+		// Snapshots as the list has them: one kept to a CPU profile, which
+		// restores on another computer, and one of this computer's own.
+		{"snapshots-list", func(m *ui.Model) {
+			m.Snapshots.Set([]sandbox.Snapshot{
+				{SandboxID: demoIDs[3], Dir: "/Users/me/.gvx/desktop/snapshots/postgres/20261207-101500", Name: "20261207-101500", Time: now.Add(-2 * time.Hour), Size: 412 << 20, CPUProfile: "portable"},
+				{SandboxID: demoIDs[3], Dir: "/Users/me/.gvx/desktop/snapshots/postgres/20261206-183000", Name: "20261206-183000", Time: now.Add(-18 * time.Hour), Size: 398 << 20},
+			})
+			m.SnapshotsLoaded.Set(true)
+			m.Page.Set(ui.PageSnapshots)
+		}},
+		// What is asked before a snapshot file is imported: a file written
+		// here as an export writes it, of a sandbox that reaches folders,
+		// a variable and flags of the computer.
+		{"snapshot-import-confirm", func(m *ui.Model) {
+			dir, err := os.MkdirTemp("", "gvx-render-snapshot")
+			if err != nil {
+				return
+			}
+			defer os.RemoveAll(dir) // the question is asked of what was read
+			manifest := `{"version":1,"goos":"` + runtime.GOOS + `","goarch":"` + runtime.GOARCH + `","mounts":[{"type":"bind","guest_path":"/live","dynamic":true,"label":"/Users/me/notes"}]}`
+			_ = os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifest), 0o600)
+			_ = os.WriteFile(filepath.Join(dir, "state.img"), make([]byte, 1<<20), 0o600)
+			vol := filepath.Join(dir, "volumes", "pgdata-team.ext4")
+			_ = os.MkdirAll(filepath.Dir(vol), 0o700)
+			_ = os.WriteFile(vol, make([]byte, 4<<20), 0o600)
+			head := sandbox.SnapshotHead{Name: "20261207-101500", Taken: now.Add(-2 * time.Hour), GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
+				Spec: sandbox.Spec{Name: "postgres-team", Image: "postgres:17", Env: []string{"POSTGRES_DB=app", "PGPASSWORD"}, EnvFiles: []string{"/Users/me/project/.env"},
+					Ports: []string{"5432:5432"}, ExtraArgs: "--tune fs.image_volume.max_copy_bytes=4GiB",
+					Mounts: []sandbox.Mount{
+						{Type: sandbox.MountVolume, Source: "pgdata-team", Target: "/var/lib/postgresql/data"},
+						{Type: sandbox.MountBind, Source: "/Users/me/project/sql", Target: "/docker-entrypoint-initdb.d", ReadOnly: true},
+					}}}
+			file := filepath.Join(dir, "postgres-team"+sandbox.SnapshotFileExt)
+			if err := sandbox.ExportSnapshot(context.Background(), file, head, dir, map[string]string{"pgdata-team": vol}); err != nil {
+				return
+			}
+			m.Engine.Update(func(e ui.Engine) ui.Engine { e.Info.VolumeDir = filepath.Join(dir, "here"); return e })
+			m.Page.Set(ui.PageSnapshots)
+			m.AskImportSnapshot(file)
+		}},
 		{"snapshots-empty", func(m *ui.Model) {
 			m.Snapshots.Set(nil)
 			m.SnapshotsLoaded.Set(true)
@@ -440,6 +482,24 @@ func renderAll(tmp, out, lang string) error {
 				return d
 			})
 		}},
+		// The mounts as rows, the form of one, and what a rungvx that
+		// lacks an option says before a start does.
+		{"editor-mounts-whole", func(m *ui.Model) { demoMountsEditor(m) }},
+		{"editor-mount-form-whole", func(m *ui.Model) {
+			demoMountsEditor(m)
+			m.AddMount(sandbox.MountOverlay)
+			m.MountForm.Update(func(f ui.MountForm) ui.MountForm {
+				f.Source, f.Target, f.Upper = "~/project", "/work", "branch"
+				return f
+			})
+		}},
+		{"editor-mounts-text-whole", func(m *ui.Model) { demoMountsEditor(m); m.MountsAsText.Set(true) }},
+		{"editor-warning", func(m *ui.Model) {
+			m.Page.Set(ui.PageSandboxes)
+			m.NewSandbox("postgres:17-alpine")
+			m.Draft.Update(func(d ui.Draft) ui.Draft { d.Name, d.Umask = "pg-dev", "0002"; return d })
+			m.EditorTouched.Set(true)
+		}},
 		{"pull-search", func(m *ui.Model) {
 			m.Page.Set(ui.PageImages)
 			m.OpenPull("nginx")
@@ -462,8 +522,8 @@ func renderAll(tmp, out, lang string) error {
 		}},
 		{"yaml-apply-empty", func(m *ui.Model) { m.GoKube(ui.KubeWorkloads); m.OpenApplyYAML() }},
 		{"cluster-version", func(m *ui.Model) { demoClusterVersion(m, now, "") }},
-		{"cluster-version-minor", func(m *ui.Model) { demoClusterVersion(m, now, "rancher/k3s:v1.34.13-k3s1") }},
-		{"cluster-version-skip", func(m *ui.Model) { demoClusterVersion(m, now, "rancher/k3s:v1.36.7-k3s1") }},
+		{"cluster-version-minor", func(m *ui.Model) { demoClusterVersion(m, now, "rancher/k3s:v1.36.7-k3s1") }},
+		{"cluster-version-skip", func(m *ui.Model) { demoClusterVersion(m, now, "rancher/k3s:v1.37.3-k3s1") }},
 		{"cluster-version-older", func(m *ui.Model) { demoClusterVersion(m, now, "rancher/k3s:v1.31.4-k3s1") }},
 		{"cluster-new", func(m *ui.Model) { m.Page.Set(ui.PageKubernetes); demoK3sVersions(m); m.OpenNewCluster() }},
 		{"helm-detail", func(m *ui.Model) { demoHelmDetail(m, now, 0, ui.HelmTabOverview) }},
@@ -629,6 +689,9 @@ func demoSpecs() []sandbox.Spec {
 	// The recipe as it is bare, as the demo's pods and services are: a new
 	// cluster has its load balancer and Traefik on.
 	k3s := recipes.KubernetesNode()
+	// A cluster made a while ago: the version dialog has a step up, a
+	// skip and a step down to show from it.
+	k3s.Image = demoK3sImage
 	k3s.ID, k3s.CreatedAt = demoIDs[2], t.Add(2*time.Hour)
 	pg := sandbox.Spec{ID: demoIDs[3], Name: "postgres", Image: "postgres:17-alpine", Ports: []string{"5432:5432"},
 		Env:    []string{"POSTGRES_PASSWORD=secret"},
@@ -668,7 +731,7 @@ func demoNodes(m *ui.Model, now time.Time) {
 			st = "True"
 		}
 		n.Status.Conditions = []kubeapi.Condition{{Type: "Ready", Status: st}}
-		n.Status.NodeInfo.KubeletVersion = "v1.33.1+k3s1"
+		n.Status.NodeInfo.KubeletVersion = strings.Replace(recipes.K3sTagOf(demoK3sImage), "-", "+", 1)
 		return n
 	}
 	m.KubeNodes.Set([]kubeapi.Node{node("k3s", true, true), node(a1.Name, true, false)})
@@ -678,10 +741,10 @@ func demoState(m *ui.Model, now time.Time) {
 	m.SetBuilds(demoBuilds(now))
 	// The uptimes read the model's clock, which starts at the real time.
 	m.Now.Set(now)
-	m.Update.Set(ui.Update{Tag: "v0.17.10002026110900", Page: rungv.ReleasesURL})
+	m.Update.Set(ui.Update{Tag: "v0.34.10002026113000", Page: rungv.ReleasesURL})
 	m.Engine.Set(ui.Engine{
 		Path:    "/Users/me/.gvx/bin/rungvx",
-		Version: rungv.Version{Version: "v0.16.10022026110900", Commit: "a9bfd06", Go: "go1.27.4 darwin/arm64"},
+		Version: rungv.Version{Version: "v0.33.10002026113000", Commit: "a9bfd06", Go: "go1.27.4 darwin/arm64"},
 		Info: rungv.Info{OS: "darwin", Architecture: "arm64", NumCPU: 10, DefaultBackend: "hvf",
 			AvailableBackends: []string{"hvf"}, HostLockdown: "seatbelt",
 			LayerCacheDir: "/Users/me/Library/Caches/gvx/layers", VolumeDir: "/Users/me/Library/Application Support/gvx/volumes",
@@ -729,7 +792,7 @@ func demoState(m *ui.Model, now time.Time) {
 	m.Images.Set(ui.Listing[rungv.Image]{Loaded: true, Items: []rungv.Image{
 		{Repository: "nginx", Tag: "alpine", ID: "4a3c0f9e2b11", CreatedSince: "2 weeks ago", Size: "21.4MB"},
 		{Repository: "nats", Tag: "2-alpine", ID: "9b2e77d1c0aa", CreatedSince: "5 days ago", Size: "18.6MB"},
-		{Repository: "rancher/k3s", Tag: "v1.33.1-k3s1", ID: "e81f3a5c9d02", CreatedSince: "6 months ago", Size: "71.2MB"},
+		{Repository: recipes.K3sImageRepo, Tag: recipes.K3sTagOf(demoK3sImage), ID: "e81f3a5c9d02", CreatedSince: "6 months ago", Size: "71.2MB"},
 		{Repository: "postgres", Tag: "17-alpine", ID: "1d0c9a8b7e66", CreatedSince: "3 weeks ago", Size: "104MB"},
 		{Repository: "alpine", Tag: "3.20", ID: "ab3fe4defd29", CreatedSince: "7 months ago", Size: "9.155MB"},
 	}})
@@ -981,10 +1044,13 @@ func demoExtensions(m *ui.Model) {
 	})
 }
 
+// demoK3sImage is the release the demo's cluster runs.
+const demoK3sImage = "rancher/k3s:v1.35.11-k3s1"
+
 // demoK3sVersions are the releases the version pickers offer in the demo.
 func demoK3sVersions(m *ui.Model) {
 	var vs []recipes.K3sVersion
-	for _, t := range []string{"v1.36.7-k3s1", "v1.35.11-k3s1", "v1.34.13-k3s1", "v1.33.1-k3s1", "v1.32.9-k3s1", "v1.31.4-k3s1"} {
+	for _, t := range []string{"v1.37.3-k3s1", "v1.36.7-k3s1", "v1.35.11-k3s1", "v1.34.13-k3s1", "v1.33.1-k3s1", "v1.32.9-k3s1", "v1.31.4-k3s1"} {
 		vs = append(vs, recipes.K3sVersion{Label: t, Image: recipes.K3sImageRepo + ":" + t})
 	}
 	m.K3sVersions.Set(vs)
@@ -1514,3 +1580,21 @@ data:
     }
   motd: ~
 `
+
+// demoMountsEditor opens the editor on a new sandbox with a mount of each
+// kind, one of them a line that does not read, and an option the demo's
+// rungvx is too old for.
+func demoMountsEditor(m *ui.Model) {
+	m.Page.Set(ui.PageSandboxes)
+	m.NewSandbox("postgres:17-alpine")
+	m.Draft.Update(func(d ui.Draft) ui.Draft {
+		d.Name = "postgres"
+		d.Volumes = "pgdata:/var/lib/postgresql/data:size=8g\n/scratch:ephemeral,size=1g"
+		d.Binds = "~/src/app:/src:ro,perms=host\n~/app.conf:/etc/app.conf:ro"
+		d.Overlays = "~/datasets:/data\nbase:/seed:upper=seed-branch\nseed"
+		d.Tmpfs = "/tmp:size=256m"
+		d.Restart = sandbox.RestartOnFailure
+		return d
+	})
+	m.EditorTouched.Set(true)
+}

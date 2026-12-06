@@ -802,6 +802,7 @@ func dockerSettings(m *Model) ggui.Widget {
 	exposeLAN := ggui.Bind(m.DockerExposeLAN.Get, m.SetDockerExposeLAN)
 	sshAgent := ggui.Bind(m.DockerSSHAgent.Get, m.SetDockerSSHAgent)
 	bindSymlinks := ggui.Bind(m.DockerBindSymlinks.Get, m.SetDockerBindSymlinks)
+	bindHostPerms := ggui.Bind(m.DockerBindHostPerms.Get, m.SetDockerBindHostPerms)
 
 	apiRows := []ggui.Widget{
 		widget.Row(
@@ -855,6 +856,13 @@ func dockerSettings(m *Model) ggui.Widget {
 			rows = append(rows, bundledRow)
 		}
 		rows = append(rows, apiCol, lanRow, sshRow, symlinkRow)
+		if runtime.GOOS != "windows" {
+			rows = append(rows, settingRow(
+				tr("Keep permissions in the host's own files"),
+				tr("Mounts the folders that new containers bind with perms=host: a chmod in a container changes the file on this computer, no .gvx_meta is written into the folder, and a symbolic link made there is a link on this computer too. A container can then not chown what it binds, so an image that does at its start, as postgres does with its data folder, fails there: keep such data in a volume. Requires rungvx v0.32+."),
+				ui.Switch(bindHostPerms, "").Name(tr("Keep permissions in the host's own files")),
+			))
+		}
 		return settingsGroup(dockerIcon, "Docker", rows...)
 	})
 }
@@ -1399,8 +1407,11 @@ func kubeSettings(m *Model) ggui.Widget {
 		m.Rows.Get()
 		return m.Traefik()
 	}, m.SetTraefik)
+	// The recipe's default follows the rungvx in use, by its version alone.
+	rungvxVersion := ggui.Map(m.Engine, func(e Engine) string { return e.Version.Version })
 	k3sImg := ggui.Bind(func() string {
 		m.Settings.Get()
+		rungvxVersion.Get()
 		return m.DefaultK3sImage()
 	}, m.SetDefaultK3sImage)
 	ggui.Effect(func() ggui.Cleanup {

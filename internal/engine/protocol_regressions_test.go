@@ -1012,3 +1012,40 @@ func TestWS3PlanMountsPurityAndUnixForwardDelimiters(t *testing.T) {
 		}
 	}
 }
+
+// With host permissions on for the engine, a folder a container binds is
+// mounted perms=host, and what cannot take the mode is left without it.
+func TestPlanMountsHostPerms(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "src")
+	file := filepath.Join(base, "app.conf")
+	comma := filepath.Join(base, "a,b")
+	for _, d := range []string{dir, comma} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hc := HostConfig{Binds: []string{dir + ":/src", file + ":/etc/app.conf:ro", comma + ":/c"}}
+	for _, on := range []bool{true, false} {
+		planned, err := planMountsWithOptions(hc, ContainerConfig{}, mountPlanOptions{bindHostPerms: on})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, pm := range planned {
+			got[pm.spec.Target] = pm.spec.Perms
+		}
+		want := map[string]string{"/src": "", "/etc/app.conf": "", "/c": ""}
+		if on {
+			want["/src"] = sandbox.PermsHost
+		}
+		for target, w := range want {
+			if got[target] != w {
+				t.Errorf("host perms %v: perms of %s = %q, want %q", on, target, got[target], w)
+			}
+		}
+	}
+}

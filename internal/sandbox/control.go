@@ -447,6 +447,7 @@ func LiveUpdate(running, edited Spec) (u rungv.Update, live bool) {
 	a.NetTXBPS, b.NetTXBPS = 0, 0
 	a.NetRXBPS, b.NetRXBPS = 0, 0
 	a.AutoStart, b.AutoStart = false, false
+	a.Restart, b.Restart = "", "" // the app's own, like AutoStart: no flag of a run
 	a.CreatedAt, b.CreatedAt = time.Time{}, time.Time{}
 	if !a.Equal(b) {
 		return rungv.Update{}, false
@@ -530,6 +531,7 @@ func ComputeLiveDiff(running, edited Spec, st State) (LiveDiff, bool) {
 	a.Ports, b.Ports = nil, nil
 	a.Mounts, b.Mounts = nil, nil
 	a.AutoStart, b.AutoStart = false, false
+	a.Restart, b.Restart = "", "" // the app's own, like AutoStart: no flag of a run
 	a.CreatedAt, b.CreatedAt = time.Time{}, time.Time{}
 	if !a.Equal(b) {
 		return LiveDiff{}, false
@@ -624,7 +626,7 @@ func ComputeLiveDiff(running, edited Spec, st State) (LiveDiff, bool) {
 		case MountTmpfs:
 			return st.Control
 		case MountBind:
-			return st.Control && (st.BindAttach || st.LiveMounts) && m.Symlinks == ""
+			return st.Control && (st.BindAttach || st.LiveMounts) && m.Symlinks == "" && m.Perms == ""
 		case MountVolume:
 			return st.Control && st.VolumeAttach && !m.Ephemeral && m.Size == ""
 		default:
@@ -663,10 +665,11 @@ func ComputeLiveDiff(running, edited Spec, st State) (LiveDiff, bool) {
 }
 
 func mountsEqual(a, b Mount) bool {
-	if a.Type != b.Type || a.Target != b.Target || a.ReadOnly != b.ReadOnly || a.Size != b.Size || a.Ephemeral != b.Ephemeral || a.Symlinks != b.Symlinks {
+	if a.Type != b.Type || a.Target != b.Target || a.ReadOnly != b.ReadOnly || a.Size != b.Size || a.Ephemeral != b.Ephemeral || a.Symlinks != b.Symlinks ||
+		a.Perms != b.Perms || a.Upper != b.Upper {
 		return false
 	}
-	if a.Type == MountBind {
+	if a.Type == MountBind || a.HostBase() || b.HostBase() {
 		return rungv.ExpandHome(a.Source) == rungv.ExpandHome(b.Source)
 	}
 	return a.Source == b.Source
@@ -1021,7 +1024,7 @@ func (s *Supervisor) startServeMount(ctx context.Context, id string, p *proc, cl
 }
 
 func (s *Supervisor) attachMount(ctx context.Context, id string, p *proc, client *rungv.Client, target rungv.Target, m Mount) error {
-	if err := m.validate(); err != nil {
+	if err := m.Validate(); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -1132,7 +1135,7 @@ func (s *Supervisor) Mounts(ctx context.Context, id string) ([]rungv.MountInfo, 
 // AddMount attaches m inside the active run of id, updates ActiveSpec, and
 // emits EventChanged.
 func (s *Supervisor) AddMount(ctx context.Context, id string, m Mount) error {
-	if err := m.validate(); err != nil {
+	if err := m.Validate(); err != nil {
 		return err
 	}
 	p, client, target, err := s.controlTarget(id)

@@ -26,7 +26,11 @@ import (
 // fakeNodeRungv writes a rungv v0.20 that runs no sandbox: a run says
 // k3s's ready lines, a server's and an agent's, notes its arguments in
 // args, and waits for its interrupt.
-func fakeNodeRungv(t *testing.T) (path, args string) {
+func fakeNodeRungv(t *testing.T) (path, args string) { return fakeNodeRungvThat(t, "") }
+
+// fakeNodeRungvThat is fakeNodeRungv whose run does also, once the server
+// has said it is up, what the shell lines in then say.
+func fakeNodeRungvThat(t *testing.T, then string) (path, args string) {
 	t.Helper()
 	dir := t.TempDir()
 	path, args = filepath.Join(dir, "rungv"), filepath.Join(dir, "args")
@@ -40,6 +44,7 @@ fi
 [ "$1" = "run" ] || exit 0
 printf '%s\n' "$*" >> "` + args + `"
 echo 'k3s is up and running' >&2
+` + then + `
 echo 'Annotations and labels have been set successfully on node: n' >&2
 trap 'exit 0' INT TERM
 while true; do sleep 0.05; done
@@ -218,4 +223,56 @@ func TestAddNode(t *testing.T) {
 	until(t, p, "the cluster to go", func() bool {
 		return !slices.ContainsFunc(ggui.Peek(m.Specs), recipes.IsKubernetesNode)
 	})
+}
+
+// A server of Kubernetes v1.34 or later ends once as it moves onto the
+// nodes' network: kube-proxy ends the process over the node's address,
+// which is not the one its Node had. The app starts it again, and the
+// node is added as if it had stayed up.
+func TestAddNodeRestartsServerOverItsAddress(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	moved := filepath.Join(t.TempDir(), "moved")
+	// The first run on the nodes' network ends as kube-proxy ends it.
+	path, args := fakeNodeRungvThat(t, `case "$*" in
+*"server --node-ip=10.88.0.2"*)
+  if [ ! -e "`+moved+`" ]; then
+    : > "`+moved+`"
+    echo 'I1206 19:20:06.828336      34 node.go:209] "NodeIPs changed for the node" node="gvx" newNodeIPs=["10.88.0.2"] oldNodeIPs=["10.0.2.15"]' >&2
+    exit 1
+  fi;;
+esac`)
+	st := store.Store{Dir: t.TempDir()}
+	m, p := launch(t, st, path)
+	m.sup.StopGrace = nil // the stand-in ends at its interrupt
+	m.controlOf = func(string) (sandbox.Control, bool) { return tokenControl{token: "K10cafe::server:secret"}, true }
+
+	m.CreateFromRecipe(recipes.Kubernetes)
+	server, _ := m.RecipeSandbox(ggui.Peek(m.Rows), recipes.Kubernetes)
+	id := server.Spec.ID
+	until(t, p, "the server to be up, as the model shows it", func() bool { return AddNodeBlocked(ggui.Peek(m.Rows)) == "" })
+
+	m.AddNode()
+	m.RunConfirmed()
+	until(t, p, "the server to be up again and the agent with it", func() bool {
+		agents := recipes.Agents(ggui.Peek(m.Specs))
+		if len(agents) != 1 || m.sup.State(agents[0].ID).Status != sandbox.Running {
+			return false
+		}
+		runs, _ := os.ReadFile(args)
+		return m.sup.State(id).Status == sandbox.Running && strings.Count(string(runs), "server --node-ip=10.88.0.2") == 2
+	})
+	runs, _ := os.ReadFile(args)
+	if n := strings.Count(strings.TrimSpace(string(runs)), "\n") + 1; n != 4 {
+		t.Errorf("%d runs, want the server three times and the agent:\n%s", n, runs)
+	}
+
+	// A server the user stops stays stopped, whatever its log says.
+	m.StopSandbox(id)
+	until(t, p, "the server to stop", func() bool { return !m.sup.State(id).Status.Active() })
+	for range 5 {
+		p.Frame()
+	}
+	if st := m.sup.State(id).Status; st.Active() {
+		t.Errorf("a server the user stopped was started again: %v", st)
+	}
 }

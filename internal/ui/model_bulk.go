@@ -424,6 +424,9 @@ func (m *Model) AskDeleteSandboxes(ids []string, onDone func()) {
 		tr("Delete sandboxes"),
 		func() {
 			timeout := time.Duration(ggui.Peek(m.Settings).StopTimeout) * time.Second
+			for _, g := range gone {
+				m.forgetRestart(g)
+			}
 			m.async(func(context.Context) error {
 				var errs []error
 				for _, g := range gone {

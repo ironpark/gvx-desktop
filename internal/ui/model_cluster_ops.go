@@ -19,7 +19,6 @@ import (
 
 	"github.com/ironpark/gvx-desktop/internal/recipes"
 	"github.com/ironpark/gvx-desktop/internal/sandbox"
-	"github.com/ironpark/gvx-desktop/internal/store"
 )
 
 // clusterParts is a cluster as its sandboxes make it: its name, its
@@ -99,14 +98,43 @@ func activeClusterRowOf(m *Model) ggui.Readable[Row] {
 }
 
 // nextMinorImage is the newest release in versions of the minor version
-// after from's, the one step Kubernetes upgrades by, or "" with none.
-func nextMinorImage(versions []recipes.K3sVersion, from string) string {
+// after from's, the one step Kubernetes upgrades by, or "" with none. On
+// an old rungvx (recipes.OldRungvxForK3s) it is the newest that one runs.
+func nextMinorImage(versions []recipes.K3sVersion, from string, oldRungvx bool) string {
 	for _, v := range versions { // newest first
-		if recipes.K3sChangeOf(from, v.Image) == recipes.K3sMinor {
+		if recipes.K3sChangeOf(from, v.Image) == recipes.K3sMinor && !(oldRungvx && recipes.K3sNeedsRungvx(v.Image)) {
 			return v.Image
 		}
 	}
 	return ""
+}
+
+// ClusterUpgrade is the way from a cluster's release to the one new
+// clusters are made with: To is that release, and Next the step to take
+// now, which is To itself unless minor versions lie between. The zero
+// value is a cluster with nothing newer to go to.
+type ClusterUpgrade struct{ To, Next string }
+
+// clusterUpgradeOf is the ClusterUpgrade of a cluster on from when new
+// clusters are made with to, with versions the releases there are, on a
+// rungvx that is old for k3s or not.
+func clusterUpgradeOf(from, to string, versions []recipes.K3sVersion, oldRungvx bool) ClusterUpgrade {
+	switch recipes.K3sChangeOf(from, to) {
+	case recipes.K3sPatch, recipes.K3sMinor:
+		return ClusterUpgrade{To: to, Next: to}
+	case recipes.K3sSkip:
+		if next := nextMinorImage(recipes.MergeK3sVersions(versions, nil, from), from, oldRungvx); next != "" {
+			return ClusterUpgrade{To: to, Next: next}
+		}
+	}
+	return ClusterUpgrade{}
+}
+
+// UpgradeCluster opens the version dialog of the cluster the page shows
+// on the release img, for the user to see what the step does and take it.
+func (m *Model) UpgradeCluster(img string) {
+	m.OpenClusterVersion()
+	m.PickClusterVersion(img)
 }
 
 // clusterRunning reports whether any node of the cluster is up.
@@ -227,7 +255,7 @@ func (m *Model) ChangeClusterVersion(name, img string, reset bool) {
 	m.saveSpecs(specs)
 	if c.Name == recipes.DefaultClusterName {
 		// The next cluster is made with what this one was moved to.
-		m.UpdateSettings(func(s *store.Settings) { s.K3sImage = img })
+		m.SetDefaultK3sImage(img)
 	}
 	tag := recipes.K3sTagOf(img)
 	switch {

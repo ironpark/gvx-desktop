@@ -32,7 +32,7 @@ Docker Desktop and OrbStack boot a long-lived Linux VM and run every container o
 ## Highlights
 
 - **Docker & Compose, without `dockerd`** — Drop-in Docker Engine API with bundled `docker`, `buildx`, and `compose` CLIs, BuildKit builds with waterfall traces, overlay networking, healthchecks, bind mounts, and SSH agent forwarding.
-- **Sandboxes & millisecond snapshots** — Create standalone `rungvx` sandboxes with live CPU, memory, and network charts, firewall and QoS policies, live port/mount updates, and on-demand gVisor checkpoint/restore.
+- **Sandboxes & millisecond snapshots** — Create standalone `rungvx` sandboxes with live CPU, memory, and network charts, firewall and QoS policies, live port/mount updates, restart policies, and on-demand gVisor checkpoint/restore. A snapshot exports to one file, with its volumes, to restore on another computer of the same OS and architecture.
 - **Kubernetes & Helm** — Launch single- or multi-node `k3s` clusters with ServiceLB and Traefik, load cached images directly into the cluster, forward ports without `kubectl`, and manage Artifact Hub Helm releases.
 - **Shared zero-copy cache & local registry** — One EROFS layer cache shared across sandboxes, Docker, and micro-VMs, an image layer/file browser, and a built-in OCI registry on `127.0.0.1:5001`.
 - **Local HTTPS & AI agent MCP (Labs)** — Automatic `*.localhost` TLS routing via a local dev CA (no `/etc/hosts` edits) and an authenticated MCP server exposing sandbox, snapshot, container, and Kubernetes tools to Claude Code and other agents.
@@ -134,13 +134,6 @@ sudo apt install ./gvx-desktop_*_amd64.deb      # Debian, Ubuntu
 sudo dnf install ./gvx-desktop-*.x86_64.rpm     # Fedora, RHEL
 ```
 
-On Arch Linux and distributions based on it, install [`gvx-desktop-bin`](https://aur.archlinux.org/packages/gvx-desktop-bin) from the AUR with an AUR helper, or with `makepkg`. It installs the release's tarball, checked against its SHA-256, and the AUR helper updates it with the rest of the system:
-
-```sh
-yay -S gvx-desktop-bin                          # with an AUR helper
-git clone https://aur.archlinux.org/gvx-desktop-bin.git && cd gvx-desktop-bin && makepkg -si   # without one
-```
-
 The packages add **GVX Desktop** to the application menu, install the `gvx-desktop` command, and bundle the Docker CLI (`docker`, `buildx`, `compose`) under `/usr/lib/gvx-desktop/`. Linux has no tray icon, so closing the window quits the app, unless **Keep running when the window closes** is on in **Settings → General**: then the window hides while the app and its sandboxes keep running, opening the app again shows it, and `Ctrl+Q` quits.
 
 <details>
@@ -178,7 +171,7 @@ gh attestation verify "gvx-desktop-$V-macos-arm64.dmg" \
 
 Because the default engine runs containers inside gVisor's user-space kernel (`rungvx`) rather than a full Linux VM, not every Docker workload works out of the box:
 
-- **Kernel-level features in `gvx`** — Workloads that require kernel modules, `eBPF`, `io_uring`, `FUSE`, `iptables`/`nftables`, nested mounts (`overlayfs`, Docker-in-Docker), `systemd`, or unimplemented Linux syscalls cannot run in the default `gvx` runtime (`--privileged` grants capabilities only inside the sandboxed user-space kernel, never on the host).
+- **Kernel-level features in `gvx`** — Workloads that require kernel modules, `eBPF`, `io_uring`, `FUSE`, `nftables`, `systemd`, or unimplemented Linux syscalls cannot run in the default `gvx` runtime (`--privileged` grants capabilities only inside the sandboxed user-space kernel, never on the host). Legacy `iptables`, nested `overlayfs` mounts, and Docker-in-Docker (`docker:dind` with its default `overlayfs` storage driver) do run on rungvx v0.32 or later.
   - *Workaround (macOS)*: Enable **Labs → Cross-architecture & micro-VMs** and run affected containers with `--runtime=microvm` (`runtime: microvm` in Compose, or a per-image routing rule) to boot a dedicated Linux kernel micro-VM per container. Windows and Linux do not yet have a micro-VM fallback.
 - **Bind-mount and syscall-heavy I/O** — User-space syscall interception and mediated host bind mounts carry higher overhead than native Linux or a shared-kernel VM. Keep databases, package caches, and write-heavy paths on named `ext4lite` volumes rather than host bind mounts.
 - **Cross-architecture images** — `rungvx` executes native-architecture Linux binaries only. Building and running `linux/amd64` images on `arm64` is supported on **Apple silicon macOS** via Rosetta (**Labs**); Windows and Linux run native-architecture images only.

@@ -131,6 +131,7 @@ func (m *Model) initDockerProxy(dataDir string) {
 		AllowLANPorts:    m.dockerExposeLAN.Load,
 		SSHAuthSock:      m.sandboxSSHAuthSock,
 		BindSymlinks:     m.dockerBindSymlinks.Load,
+		BindHostPerms:    m.dockerBindHostPerms.Load,
 	})
 	ggui.OnCleanup(m.CloseDockerProxy)
 }

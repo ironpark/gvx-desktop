@@ -571,11 +571,12 @@ const (
 )
 
 type mountPlanOptions struct {
-	unixForward  bool
-	dockerSocket string
-	sshAuthSock  string
-	bindSymlinks bool
-	volumesFrom  []plannedMount
+	unixForward   bool
+	dockerSocket  string
+	sshAuthSock   string
+	bindSymlinks  bool
+	bindHostPerms bool
+	volumesFrom   []plannedMount
 }
 
 // bindSymlinkMode returns sandbox.SymlinksContained for existing (or planned
@@ -583,17 +584,33 @@ type mountPlanOptions struct {
 // enabled. Regular files, missing paths without CreateMountpoint, and paths
 // containing commas stay on the default mode so rungvx never rejects them.
 func bindSymlinkMode(src, dst string, opts mountPlanOptions, willBeDir bool) string {
-	if !opts.bindSymlinks || strings.Contains(src, ",") || strings.Contains(dst, ",") {
-		return ""
-	}
-	if willBeDir {
+	if opts.bindSymlinks && bindsDirectory(src, dst, willBeDir) {
 		return sandbox.SymlinksContained
 	}
-	fi, err := os.Stat(src)
-	if err != nil || !fi.IsDir() {
-		return ""
+	return ""
+}
+
+// bindPermsMode returns sandbox.PermsHost for the bind mounts
+// bindSymlinkMode sets a mode of, when opts.bindHostPerms is enabled.
+func bindPermsMode(src, dst string, opts mountPlanOptions, willBeDir bool) string {
+	if opts.bindHostPerms && bindsDirectory(src, dst, willBeDir) {
+		return sandbox.PermsHost
 	}
-	return sandbox.SymlinksContained
+	return ""
+}
+
+// bindsDirectory reports whether a bind mount of src at dst is one a
+// symlinks or perms mode can be set on: a host directory that is there, or
+// will be made, with no comma in either path.
+func bindsDirectory(src, dst string, willBeDir bool) bool {
+	if strings.Contains(src, ",") || strings.Contains(dst, ",") {
+		return false
+	}
+	if willBeDir {
+		return true
+	}
+	fi, err := os.Stat(src)
+	return err == nil && fi.IsDir()
 }
 
 // resolveVolumesFrom resolves HostConfig.VolumesFrom entries ("<container>[:ro|:rw]")
@@ -661,6 +678,7 @@ func resolveVolumesFrom(specs []string, lookup func(string) (Container, error), 
 						Target:   dst,
 						ReadOnly: ro,
 						Symlinks: bindSymlinkMode(mp.Source, dst, opts, false),
+						Perms:    bindPermsMode(mp.Source, dst, opts, false),
 					}
 				}
 				out = append(out, pm)
@@ -832,6 +850,7 @@ func planMountsWithOptions(hc HostConfig, cfg ContainerConfig, opts mountPlanOpt
 					Target:   dst,
 					ReadOnly: ro,
 					Symlinks: bindSymlinkMode(src, dst, opts, false),
+					Perms:    bindPermsMode(src, dst, opts, false),
 				}
 			}
 			planned = append(planned, pm)
@@ -934,6 +953,7 @@ func planMountsWithOptions(hc HostConfig, cfg ContainerConfig, opts mountPlanOpt
 					Target:   dst,
 					ReadOnly: m.ReadOnly,
 					Symlinks: bindSymlinkMode(m.Source, dst, opts, willBeDir),
+					Perms:    bindPermsMode(m.Source, dst, opts, willBeDir),
 				}
 			}
 			planned = append(planned, pm)

@@ -84,6 +84,11 @@ type Config struct {
 	// symlinks=contained on existing host directory bind mounts so safe
 	// relative symlinks created by containers appear on macOS and Linux hosts.
 	BindSymlinks func() bool
+	// BindHostPerms, when set and returning true, mounts existing host
+	// directories that containers bind with rungvx v0.32+ perms=host:
+	// modes and groups live in the host's own files, not in .gvx_meta,
+	// and a chown to another user fails as it does for whoever runs the app.
+	BindHostPerms func() bool
 	// Logf, when set, traces every request and what the engine does.
 	Logf func(format string, args ...any)
 }
@@ -354,6 +359,10 @@ func (e *Engine) allowLANPorts() bool {
 
 func (e *Engine) bindSymlinks() bool {
 	return e.cfg.BindSymlinks != nil && e.cfg.BindSymlinks()
+}
+
+func (e *Engine) bindHostPerms() bool {
+	return e.cfg.BindHostPerms != nil && e.cfg.BindHostPerms()
 }
 
 func (e *Engine) sshAuthSock() string {

@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -753,10 +754,21 @@ func (c *Client) Login(ctx context.Context, server, user, password string) error
 func Diagnose(msg string, exitCode int) string {
 	m := strings.ToLower(msg)
 	switch {
+	case strings.Contains(m, "fs.image_volume."):
+		return imageVolumeAdvice(msg)
+	case strings.Contains(m, "image volume") && strings.Contains(m, "capped by --memory"):
+		// The copy is kept to half the guest's memory, whatever the limit says.
+		where := "the paths the image declares as volumes"
+		if m := imageVolumePathRe.FindStringSubmatch(msg); m != nil {
+			where = m[1]
+		}
+		return "The image keeps more at " + where + " than rungvx copies into memory at a start, which is at most half the guest's memory; the disk is not full. Raise the memory limit in the sandbox settings, or mount a volume there if the image does not need what it keeps there: a volume starts empty."
+	case strings.Contains(m, "journal sequence mismatch"):
+		return "A volume of the sandbox was written after this snapshot was taken, and a snapshot restores only over its volumes as they were then."
 	case strings.Contains(m, "address already in use"):
 		return "A published host port is already used by another program. Pick a free port or stop the program holding it."
 	case strings.Contains(m, "in use") && strings.Contains(m, "volume"):
-		return "The volume is mounted by another running sandbox. A volume can be used by one sandbox at a time."
+		return "The volume is mounted by another running sandbox. A volume that one sandbox writes can be used by no other at the same time."
 	case strings.Contains(m, "entitlement") || strings.Contains(m, "hypervisor") && runtime.GOOS == "darwin":
 		return "rungvx must be signed with the com.apple.security.hypervisor entitlement. Use Settings → Sign rungvx."
 	case strings.Contains(m, "windows hypervisor platform") || strings.Contains(m, "whpx"):
@@ -775,6 +787,37 @@ func Diagnose(msg string, exitCode int) string {
 		return "The guest was killed (exit 137): it passed its memory limit or the engine stopped it."
 	}
 	return ""
+}
+
+var (
+	imageVolumePathRe = regexp.MustCompile(`prepare image volume (\S+?):`)
+	imageVolumeTuneRe = regexp.MustCompile(`raise (fs\.image_volume\.[a-z_]+)`)
+)
+
+// imageVolumeAdvice says what to do when rungvx could not copy what an
+// image keeps at a path it declares a volume: rungvx mounts memory there
+// when nothing else is, and copies the image's files into it up to a limit.
+func imageVolumeAdvice(msg string) string {
+	tune := "fs.image_volume.max_copy_bytes"
+	if m := imageVolumeTuneRe.FindStringSubmatch(msg); m != nil {
+		tune = m[1]
+	}
+	value := map[string]string{
+		"fs.image_volume.max_copy_bytes":   "4GiB",
+		"fs.image_volume.max_copy_entries": "1000000",
+		"fs.image_volume.max_count":        "256",
+	}[tune]
+	if value == "" {
+		value = "VALUE"
+	}
+	where := "the paths the image declares as volumes"
+	if m := imageVolumePathRe.FindStringSubmatch(msg); m != nil {
+		where = m[1]
+	}
+	if tune == "fs.image_volume.max_count" {
+		return "The image declares more volumes than rungvx mounts memory for at a start; the disk is not full. Raise the limit in the sandbox's Extra rungvx flags: --tune " + tune + "=" + value
+	}
+	return "The image keeps more at " + where + " than rungvx copies into memory at a start; the disk is not full. Raise the limit in the sandbox's Extra rungvx flags: --tune " + tune + "=" + value + " (the copy also stays within half of the memory limit). Or mount a volume at " + where + ", if the image does not need what it keeps there: a volume starts empty."
 }
 
 // FormatArgs quotes args for display as one shell command line.

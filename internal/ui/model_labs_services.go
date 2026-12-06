@@ -1109,12 +1109,8 @@ func sandboxInfoFrom(spec sandbox.Spec, st sandbox.State, snap mcpSnapshot) mcps
 	if len(st.Ports) > 0 {
 		ports = make([]string, 0, len(st.Ports))
 		for _, p := range st.Ports {
-			proto := p.Proto
-			if proto == "" {
-				proto = "tcp"
-			}
-			if p.Guest > 0 {
-				ports = append(ports, fmt.Sprintf("%s->%d/%s", p.Host, p.Guest, proto))
+			if p.GuestSocket != "" || p.Guest > 0 {
+				ports = append(ports, p.Host+"->"+p.Target())
 			} else {
 				ports = append(ports, p.Host)
 			}

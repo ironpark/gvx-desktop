@@ -727,6 +727,16 @@ func clusterView(m *Model) ggui.Widget {
 			}
 			return recipes.K3sTagOf(r.Spec.Image)
 		})
+		// The step up from a cluster made with an older release than new
+		// ones are: Kubernetes takes one minor version at a time.
+		upgrade := ggui.Derived(func() ClusterUpgrade {
+			r := row.Get()
+			version := m.Engine.Get().Version.Version
+			if r.Spec.ID == "" || r.Spec.Image == "" {
+				return ClusterUpgrade{}
+			}
+			return clusterUpgradeOf(r.Spec.Image, m.recipeK3sImage(), m.K3sVersions.Get(), recipes.OldRungvxForK3s(version))
+		})
 		apiAddr := ggui.Map(row, func(r Row) string {
 			return "127.0.0.1:" + itoa(recipes.ClusterAPIPort(r.Spec))
 		})
@@ -798,6 +808,20 @@ func clusterView(m *Model) ggui.Widget {
 					widget.Expanded(ui.MonoOf(version).Size(12).NoWrap().Ellipsis()),
 					ui.Button(tr("Change…"), m.OpenClusterVersion).Outline().Size(ui.ButtonExtraSmall).Name(tr("Change Kubernetes version")),
 				).Gap(12).Align(widget.AlignCenter)).Height(35)).Stretch()
+			}),
+			ggui.View(upgrade, func(u ClusterUpgrade) ggui.Widget {
+				if u.Next == "" {
+					return ggui.Empty()
+				}
+				text := tr("A newer Kubernetes is ready: %s.", recipes.K3sTagOf(u.To))
+				if u.Next != u.To {
+					text = tr("A newer Kubernetes is ready: %s. An upgrade goes one minor version at a time: the next step is %s.", recipes.K3sTagOf(u.To), recipes.K3sTagOf(u.Next))
+				}
+				return widget.Box(widget.Row(
+					widget.Box().Width(132),
+					widget.Expanded(ui.Caption(text).Size(12)),
+					ui.Button(tr("Upgrade to %s", recipes.K3sTagOf(u.Next)), func() { m.UpgradeCluster(u.Next) }).Outline().Size(ui.ButtonExtraSmall),
+				).Gap(12).Align(widget.AlignCenter)).Pad(0, 0, 8, 0)
 			}),
 			factRow(tr("API server"), ui.MonoOf(apiAddr).Size(12).NoWrap().Ellipsis(), ""),
 			factRow("NodePorts", ui.MonoOf(nodePorts).Size(12).NoWrap().Ellipsis(), tr("on this computer")),

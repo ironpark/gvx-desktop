@@ -292,3 +292,36 @@ func TestReleasesFiltersToThisSystemsBuilds(t *testing.T) {
 		t.Fatalf("Releases() = %+v", got)
 	}
 }
+
+// The advice for an image volume too large to copy names the path and the
+// tunable rungvx names, from the messages rungvx v0.34 prints.
+func TestDiagnoseImageVolumeLimits(t *testing.T) {
+	for msg, want := range map[string][]string{
+		`rungvx run: gvx: prepare image volume /etc: populate volume contents: copy file /apk/keys/a.pub: image volume copied size exceeds limit (1024 bytes; raise fs.image_volume.max_copy_bytes): no space left on device`: {"/etc", "--tune fs.image_volume.max_copy_bytes=4GiB", "starts empty"},
+		`rungvx run: gvx: prepare image volume /var/lib/data: populate volume contents: image volume entry count exceeds limit (5; raise fs.image_volume.max_copy_entries): no space left on device`:                          {"/var/lib/data", "--tune fs.image_volume.max_copy_entries=1000000"},
+		`rungvx run: gvx: image declares more than 1 volumes (raise fs.image_volume.max_count): no space left on device`:                                                                                                      {"more volumes", "--tune fs.image_volume.max_count=256"},
+	} {
+		got := Diagnose(msg, 1)
+		for _, w := range want {
+			if !strings.Contains(got, w) {
+				t.Errorf("advice for %q lacks %q:\n%s", msg[:60], w, got)
+			}
+		}
+	}
+	if got := Diagnose("write /data/x: no space left on device", 1); strings.Contains(got, "image") {
+		t.Errorf("a full disk was taken for an image volume: %s", got)
+	}
+}
+
+// rungvx names no limit when the copy is kept to half the guest's memory,
+// and a snapshot over a volume that moved on fails in the journal's words.
+func TestDiagnoseWhatRungvxSaysOtherwise(t *testing.T) {
+	capped := "rungvx run: gvx: prepare image volume /data: populate volume contents: copy file /data/a: image volume copied size exceeds limit (134217728 bytes, capped by --memory; raise --memory): no space left on device"
+	if got := Diagnose(capped, 1); !strings.Contains(got, "/data") || !strings.Contains(got, "memory limit") || strings.Contains(got, "--tune") {
+		t.Errorf("advice for a copy capped by memory = %q", got)
+	}
+	journal := `rungvx restore: restore failed due to external file system state in corruption: vfs.CompleteRestore() failed: failed to complete restore for filesystem type "ext4": ext4lite: journal sequence mismatch`
+	if got := Diagnose(journal, 1); !strings.Contains(got, "after this snapshot was taken") {
+		t.Errorf("advice for a volume that moved on = %q", got)
+	}
+}

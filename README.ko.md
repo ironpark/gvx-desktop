@@ -32,7 +32,7 @@ Docker Desktop과 OrbStack은 상주형 Linux VM 하나를 띄우고 모든 컨�
 ## 주요 기능
 
 - **`dockerd` 없는 Docker 및 Compose** — 내장 Docker Engine API와 번들 `docker`·`buildx`·`compose` CLI, 워터폴 트레이스를 볼 수 있는 BuildKit 빌드, 오버레이 네트워크, 헬스체크, 바인드 마운트, SSH 에이전트 포워딩을 지원합니다.
-- **샌드박스 및 밀리초 스냅샷** — 독립 `rungvx` 샌드박스의 실시간 CPU·메모리·네트워크 차트, 방화벽 및 QoS 정책, 실행 중 포트·마운트 변경, 온디맨드 gVisor 체크포인트 스냅샷과 복원을 제공합니다.
+- **샌드박스 및 밀리초 스냅샷** — 독립 `rungvx` 샌드박스의 실시간 CPU·메모리·네트워크 차트, 방화벽 및 QoS 정책, 실행 중 포트·마운트 변경, 재시작 정책, 온디맨드 gVisor 체크포인트 스냅샷과 복원을 제공합니다. 스냅샷은 볼륨과 함께 파일 하나로 내보내, 같은 OS와 아키텍처의 다른 컴퓨터에서 복원할 수 있습니다.
 - **Kubernetes 및 Helm** — ServiceLB와 Traefik이 포함된 단일·멀티 노드 `k3s` 클러스터 구동, 캐시 이미지 즉시 로드, `kubectl` 없는 포트 포워딩, Artifact Hub Helm 차트 설치·관리를 지원합니다.
 - **제로카피 공유 캐시 및 내장 레지스트리** — 샌드박스·Docker·마이크로 VM이 함께 쓰는 EROFS 레이어 캐시, 이미지 파일·레이어 탐색기, 별도 컨테이너 없이 동작하는 내장 로컬 OCI 레지스트리(`127.0.0.1:5001`)를 제공합니다.
 - **로컬 HTTPS 및 AI 에이전트 MCP (실험실)** — `/etc/hosts` 수정 없이 로컬 개발 CA로 동작하는 `*.localhost` TLS 라우팅과, Claude Code 등 에이전트에서 샌드박스·스냅샷·컨테이너·Kubernetes를 다루는 인증 기반 MCP 서버를 내장합니다.
@@ -134,13 +134,6 @@ sudo apt install ./gvx-desktop_*_amd64.deb      # Debian, Ubuntu
 sudo dnf install ./gvx-desktop-*.x86_64.rpm     # Fedora, RHEL
 ```
 
-Arch Linux와 그 기반 배포판에서는 AUR의 [`gvx-desktop-bin`](https://aur.archlinux.org/packages/gvx-desktop-bin) 패키지를 AUR 헬퍼나 `makepkg`로 설치합니다. 릴리스의 tarball을 SHA-256으로 확인해 설치하며, 업데이트는 AUR 헬퍼가 시스템의 다른 패키지와 함께 처리합니다.
-
-```sh
-yay -S gvx-desktop-bin                          # AUR 헬퍼 사용
-git clone https://aur.archlinux.org/gvx-desktop-bin.git && cd gvx-desktop-bin && makepkg -si   # 헬퍼 없이
-```
-
 패키지는 응용 프로그램 메뉴에 **GVX Desktop**을 추가하고 `gvx-desktop` 명령과 번들 Docker CLI(`docker`, `buildx`, `compose`)를 `/usr/lib/gvx-desktop/` 아래에 설치합니다. Linux에는 트레이 아이콘이 없어 창을 닫으면 앱이 종료됩니다. **설정 → 일반**에서 **창을 닫아도 계속 실행**을 켜면 창을 닫아도 앱과 샌드박스가 계속 실행되고, 앱을 다시 열면 창이 나타나며, `Ctrl+Q`로 종료합니다.
 
 <details>
@@ -180,7 +173,7 @@ gh attestation verify "gvx-desktop-$V-macos-arm64.dmg" \
 
 기본 엔진이 전체 Linux VM 대신 gVisor 사용자 공간 커널(`rungvx`) 위에서 컨테이너를 실행하므로, 모든 Docker 워크로드가 그대로 동작하지는 않습니다.
 
-- **`gvx` 런타임의 커널 기능 제약** — 커널 모듈, `eBPF`, `io_uring`, `FUSE`, `iptables`/`nftables`, 중첩 마운트(`overlayfs`, Docker-in-Docker), `systemd`, 또는 gVisor에 아직 구현되지 않은 Linux 시스콜에 의존하는 워크로드는 기본 `gvx` 런타임에서 동작하지 않습니다(`--privileged`를 지정해도 샌드박스 내부 사용자 공간 커널의 권한만 부여되며 호스트 커널 권한은 열리지 않습니다).
+- **`gvx` 런타임의 커널 기능 제약** — 커널 모듈, `eBPF`, `io_uring`, `FUSE`, `nftables`, `systemd`, 또는 gVisor에 아직 구현되지 않은 Linux 시스콜에 의존하는 워크로드는 기본 `gvx` 런타임에서 동작하지 않습니다(`--privileged`를 지정해도 샌드박스 내부 사용자 공간 커널의 권한만 부여되며 호스트 커널 권한은 열리지 않습니다). 레거시 `iptables`, 중첩 `overlayfs` 마운트, Docker-in-Docker(`docker:dind`, 기본 `overlayfs` 스토리지 드라이버)는 rungvx v0.32 이상에서 동작합니다.
   - *우회 방법 (macOS)*: **실험실 → 크로스 아키텍처 및 마이크로 VM**을 켜고 해당 컨테이너를 `--runtime=microvm`(Compose의 `runtime: microvm` 또는 이미지별 자동 라우팅 규칙)으로 실행하면 컨테이너 전용 Linux 커널 마이크로 VM에서 구동됩니다. Windows와 Linux에서는 아직 마이크로 VM 폴백을 지원하지 않습니다.
 - **바인드 마운트 및 시스콜 집약 I/O 성능** — 사용자 공간 시스콜 처리와 호스트 바인드 마운트 중개 특성상, 대량의 작은 파일을 다루는 빌드나 DB 워크로드는 네이티브 Linux나 공유 커널 VM보다 느릴 수 있습니다. 데이터베이스나 패키지 캐시는 호스트 바인드 마운트 대신 명명된 `ext4lite` 볼륨 사용을 권장합니다.
 - **크로스 아키텍처 이미지** — `rungvx`는 호스트와 동일한 아키텍처의 Linux 바이너리만 직접 실행합니다. `arm64`에서 `linux/amd64` 이미지를 빌드·실행하는 기능은 현재 **Apple Silicon macOS**(실험실 Rosetta 연동)에서만 지원되며, Windows와 Linux에서는 네이티브 아키텍처 이미지만 실행할 수 있습니다.

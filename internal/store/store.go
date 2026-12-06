@@ -58,7 +58,7 @@ type Settings struct {
 	// has both unless they say so.
 	K3sNoServiceLB bool   `json:"k3sNoServiceLB,omitempty"`
 	K3sNoTraefik   bool   `json:"k3sNoTraefik,omitempty"`
-	K3sImage       string `json:"k3sImage,omitempty"`      // rancher/k3s image tag for the Kubernetes cluster; empty: recipes.K3sImage
+	K3sImage       string `json:"k3sImage,omitempty"`      // rancher/k3s image tag for the Kubernetes cluster; empty: the recipe's for the rungvx in use (recipes.K3sImageFor)
 	UpdateChannel  string `json:"updateChannel,omitempty"` // where rungv is updated from: release (default), source
 	RungvGPU       bool   `json:"rungvGpu,omitempty"`      // prefer darwin/arm64 -ext build and install gvx-gpu-renderer
 	SourceRepo     string `json:"sourceRepo,omitempty"`    // git repository for building rungv from source; empty: gfire-sigs/gvx
@@ -116,6 +116,12 @@ type Settings struct {
 	// created by containers appear as native host symlinks on macOS and Linux
 	// (opt-in; defaults to false).
 	DockerBindSymlinks bool `json:"docker_bind_symlinks,omitempty"`
+	// DockerBindHostPerms mounts the folders Docker containers bind with
+	// rungvx v0.32+ perms=host: modes and groups are those of the host's
+	// own files, and no .gvx_meta is written into the folder. A container
+	// can then not chown what it binds, which the first start of many
+	// database images does (opt-in; defaults to false; not on Windows).
+	DockerBindHostPerms bool `json:"docker_bind_host_perms,omitempty"`
 	// LocalRegistry controls the built-in OCI image registry on 127.0.0.1:5001:
 	// "auto" (default: starts automatically when Docker or Kubernetes is used),
 	// "on" (always running), or "off" (disabled).

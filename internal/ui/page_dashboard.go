@@ -65,9 +65,15 @@ func engineAlertFor(m *Model, onSettings bool) ggui.Widget {
 			if u.Page != "" {
 				acts = append(acts, ui.Button(updateNotes(u), func() { m.Open(u.Page) }).Outline().Icon(glyph(lucide.ExternalLink, 15)))
 			}
+			body := tr("This computer has %s. Sandboxes that are running keep the rungvx they started with.", engineVersion(e))
+			if !u.Source && u.Newer(e) {
+				for _, gain := range rungvxGains(e.Version.Version) {
+					body += " " + gain
+				}
+			}
 			return shown(noticeBanner(lucide.Download, 0x3b82f6, false,
 				updateTitle(u, e),
-				tr("This computer has %s. Sandboxes that are running keep the rungvx they started with.", engineVersion(e)),
+				body,
 				acts...,
 			))
 		}
@@ -384,6 +390,23 @@ func updateTitle(u Update, e Engine) string {
 		return tr("rungvx %s is available", u.Name())
 	}
 	return tr("The newest release is rungvx %s", u.Name())
+}
+
+// rungvxGains is what this app does only on a rungvx past version, one
+// sentence a release: why the update is worth taking. A version that does
+// not read as a release's has none.
+func rungvxGains(version string) []string {
+	var out []string
+	if recipes.OldRungvxForK3s(version) {
+		out = append(out, tr("v0.31 runs the current Kubernetes releases."))
+	}
+	if rungv.Before(version, "v0.32.0") {
+		out = append(out, tr("v0.32 adds host permissions on bind mounts and copy-on-write mounts over a host folder."))
+	}
+	if rungv.Before(version, "v0.34.0") {
+		out = append(out, tr("v0.34 adds CPU profiles, for snapshots that restore on another computer."))
+	}
+	return out
 }
 
 // updateVerb is what the button that installs it says.

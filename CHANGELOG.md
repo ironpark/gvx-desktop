@@ -6,6 +6,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Copy-on-write mounts**: a sandbox can mount a host folder or a volume as a read-only base and keep what the guest writes in memory, or in a volume of its own (`BASE:/guest/path[:upper=NAME][,size=1g]`), and the workspace has a switch for the same. A host folder as the base needs rungvx v0.32.
+- **Host permissions on bind mounts**: `perms=host` on a bind mount keeps modes and groups in the host's own files in place of `.gvx_meta` (rungvx v0.32, macOS and Linux).
+- **Umask**: a sandbox can set the guest's umask, in octal or `host` for this computer's (rungvx v0.32).
+- **CPU features for snapshots**: a sandbox that allows snapshots can limit the guest to a CPU profile, such as `portable`, so that a snapshot restores on another computer of the same architecture (rungvx v0.34).
+- **Ports to a guest Unix socket**: a published port can lead to a Unix socket of the guest's, from a host port or a host socket (`8080:unix:/run/app.sock`, `unix:~/app.sock:unix:/run/app.sock`), and the sandbox's ports show where each leads (rungvx v0.30).
+- **Why to update rungvx**: the notice of a newer rungvx says what this app does only on the releases past the one in use.
+- **Snapshots to and from a file**: a snapshot can be exported as one `.gvxsnap` file and imported on another computer, from the Snapshots page. The file holds the checkpoint, the sandbox's settings and the volumes it mounts, since rungvx restores a snapshot only beside volumes that are as they were when it was taken; an import makes the sandbox, puts its volumes in place and pulls its image by digest. A snapshot restores on the same operating system and architecture, and the list shows the CPU profile a snapshot was taken with. A file may be someone else's: before it is imported the app says all its sandbox reaches of the computer (folders, files, variables, sockets, ports and rungvx flags), takes no more from it than it says it holds, and leaves out what would start the sandbox unasked. An export is refused of a volume that is in use or was written after the snapshot was taken, and keeps the volumes from every sandbox while it copies them.
+- **Start again**: a sandbox can be set to start again when its guest ends with an error, or however it ends. The wait doubles from a second with each run that ends within ten seconds, the app gives up at the fifth such run in a row, and a sandbox the user stops stays stopped.
+- **Mounts as a list**: the editor lists a sandbox's mounts one row each, with a form that offers what each kind of mount takes: a folder picker, read-only, host symbolic links, host permissions, a size, the volume that keeps an overlay's changes. The lines are still there to write, behind "Edit as text".
+- **Upgrade a cluster**: a cluster on an older Kubernetes than new ones are made with shows the newer release beside its version, with the next step to take, one minor version at a time.
+- **What rungvx lacks, before a start**: the editor says when a sandbox asks for something the rungvx in use does not have, and which release has it, in place of a failed start saying so.
+- **Host permissions for Docker binds**: a setting, off by default, mounts the folders that new containers bind with `perms=host`, so that a `chmod` in a container reaches the file on the computer, no `.gvx_meta` is written into the folder, and a symbolic link made there is a link on the computer too. A container can then not `chown` what it binds, and an image that does at its start, as `postgres` does with its data folder, fails there (rungvx v0.32, macOS and Linux).
+- **`DOCKER_HOST` of a Docker engine in a sandbox**: a published port that leads to a `docker.sock` of the guest's has a button that copies the line that sets `DOCKER_HOST` to it, as the computer's shell takes it.
+- **Advice for an image volume too large to copy**: when a start fails because an image keeps more at a path it declares a volume than rungvx copies into memory, the failure says so, names the path and gives the `--tune` flag that raises the limit, or says to raise the memory limit when that is what kept the copy small, in place of "no space left on device" alone.
+
+### Changed
+
+- **Kubernetes**: a new cluster runs k3s `v1.37.3` in place of `v1.33.1`, on rungvx v0.31 and later, which fixed what kept the newer releases from running; on an older rungvx the default stays `v1.33.1`, and the version picker says so of a release that needs the newer one. Clusters that are made keep their version.
+- **gvx SDK**: upgraded `z.gfire.dev/gvx` to `v0.34`.
+
+### Fixed
+
+- **Adding the first node to a cluster on Kubernetes v1.34 or later**: the server no longer stays ended after it moves onto the nodes' network. kube-proxy of those releases ends k3s once over the node's changed address; the app starts the server again, and the node joins.
+- **Importing a kind configuration on rungvx before v0.31**: a node image becomes a k3s release that rungvx runs: the one new clusters are made with there, in place of `v1.37.3` or of a release the image names that needs a newer rungvx.
+- **Restoring a snapshot of a renamed sandbox**: a snapshot restores under the name its sandbox had when it was taken, which rungvx keeps the bundle's host folders by; under another name the restore failed with "missing restore workspace".
+- **Sandboxes that read the same volume**: two sandboxes can run over the same volume when neither writes it, as two copy-on-write mounts of one base do, or two read-only mounts. The app refused the second one.
+- **Ports to a guest Unix socket without a network**: a port that leads to a socket of the guest's is accepted with the network set to none or WireGuard, where rungvx takes it.
+- **Options rungvx refuses**: a umask past `0777`, `perms=host` with `symlinks=virtual` or on a single file, and a volume that keeps an overlay's writes while it is mounted elsewhere are refused in the editor or at the start, in the app's words.
+- **README**: Docker-in-Docker, nested `overlayfs` mounts and legacy `iptables` are no longer listed as what the `gvx` runtime cannot run.
+
 ## [0.13.2] - 2026-12-07
 
 ### Added
