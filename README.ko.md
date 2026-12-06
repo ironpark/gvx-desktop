@@ -32,7 +32,7 @@ Docker Desktop과 OrbStack은 상주형 Linux VM 하나를 띄우고 모든 컨�
 ## 주요 기능
 
 - **`dockerd` 없는 Docker 및 Compose** — 내장 Docker Engine API와 번들 `docker`·`buildx`·`compose` CLI, 워터폴 트레이스를 볼 수 있는 BuildKit 빌드, 오버레이 네트워크, 헬스체크, 바인드 마운트, SSH 에이전트 포워딩을 지원합니다.
-- **샌드박스 및 밀리초 스냅샷** — 독립 `rungvx` 샌드박스의 실시간 CPU·메모리·네트워크 차트, 방화벽 및 QoS 정책, 실행 중 포트·마운트 변경, 온디맨드 gVisor 체크포인트 스냅샷과 복원을 제공합니다.
+- **샌드박스 및 밀리초 스냅샷** — 독립 `rungvx` 샌드박스의 실시간 CPU·메모리·네트워크 차트, 방화벽 및 QoS 정책, 실행 중 포트·마운트 변경, 재시작 정책, 온디맨드 gVisor 체크포인트 스냅샷과 복원을 제공합니다. 스냅샷은 볼륨과 함께 파일 하나로 내보내, 같은 OS와 아키텍처의 다른 컴퓨터에서 복원할 수 있습니다.
 - **Kubernetes 및 Helm** — ServiceLB와 Traefik이 포함된 단일·멀티 노드 `k3s` 클러스터 구동, 캐시 이미지 즉시 로드, `kubectl` 없는 포트 포워딩, Artifact Hub Helm 차트 설치·관리를 지원합니다.
 - **제로카피 공유 캐시 및 내장 레지스트리** — 샌드박스·Docker·마이크로 VM이 함께 쓰는 EROFS 레이어 캐시, 이미지 파일·레이어 탐색기, 별도 컨테이너 없이 동작하는 내장 로컬 OCI 레지스트리(`127.0.0.1:5001`)를 제공합니다.
 - **로컬 HTTPS 및 AI 에이전트 MCP (실험실)** — `/etc/hosts` 수정 없이 로컬 개발 CA로 동작하는 `*.localhost` TLS 라우팅과, Claude Code 등 에이전트에서 샌드박스·스냅샷·컨테이너·Kubernetes를 다루는 인증 기반 MCP 서버를 내장합니다.

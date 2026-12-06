@@ -14,6 +14,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **CPU features for snapshots**: a sandbox that allows snapshots can limit the guest to a CPU profile, such as `portable`, so that a snapshot restores on another computer of the same architecture (rungvx v0.34).
 - **Ports to a guest Unix socket**: a published port can lead to a Unix socket of the guest's, from a host port or a host socket (`8080:unix:/run/app.sock`, `unix:~/app.sock:unix:/run/app.sock`), and the sandbox's ports show where each leads (rungvx v0.30).
 - **Why to update rungvx**: the notice of a newer rungvx says what this app does only on the releases past the one in use.
+- **Snapshots to and from a file**: a snapshot can be exported as one `.gvxsnap` file and imported on another computer, from the Snapshots page. The file holds the checkpoint, the sandbox's settings and the volumes it mounts, since rungvx restores a snapshot only beside volumes that are as they were when it was taken; an import makes the sandbox, puts its volumes in place and pulls its image by digest. A snapshot restores on the same operating system and architecture, and the list shows the CPU profile a snapshot was taken with.
+- **Start again**: a sandbox can be set to start again when its guest ends with an error, or however it ends. The wait doubles from a second to a minute, the app gives up after five runs in a row that end within ten seconds, and a sandbox the user stops stays stopped.
+- **Mounts as a list**: the editor lists a sandbox's mounts one row each, with a form that offers what each kind of mount takes: a folder picker, read-only, host symbolic links, host permissions, a size, the volume that keeps an overlay's changes. The lines are still there to write, behind "Edit as text".
+- **Upgrade a cluster**: a cluster on an older Kubernetes than new ones are made with shows the newer release beside its version, with the next step to take, one minor version at a time.
+- **What rungvx lacks, before a start**: the editor says when a sandbox asks for something the rungvx in use does not have, and which release has it, in place of a failed start saying so.
 
 ### Changed
 

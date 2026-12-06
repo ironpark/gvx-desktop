@@ -32,7 +32,7 @@ Docker Desktop and OrbStack boot a long-lived Linux VM and run every container o
 ## Highlights
 
 - **Docker & Compose, without `dockerd`** — Drop-in Docker Engine API with bundled `docker`, `buildx`, and `compose` CLIs, BuildKit builds with waterfall traces, overlay networking, healthchecks, bind mounts, and SSH agent forwarding.
-- **Sandboxes & millisecond snapshots** — Create standalone `rungvx` sandboxes with live CPU, memory, and network charts, firewall and QoS policies, live port/mount updates, and on-demand gVisor checkpoint/restore.
+- **Sandboxes & millisecond snapshots** — Create standalone `rungvx` sandboxes with live CPU, memory, and network charts, firewall and QoS policies, live port/mount updates, restart policies, and on-demand gVisor checkpoint/restore. A snapshot exports to one file, with its volumes, to restore on another computer of the same OS and architecture.
 - **Kubernetes & Helm** — Launch single- or multi-node `k3s` clusters with ServiceLB and Traefik, load cached images directly into the cluster, forward ports without `kubectl`, and manage Artifact Hub Helm releases.
 - **Shared zero-copy cache & local registry** — One EROFS layer cache shared across sandboxes, Docker, and micro-VMs, an image layer/file browser, and a built-in OCI registry on `127.0.0.1:5001`.
 - **Local HTTPS & AI agent MCP (Labs)** — Automatic `*.localhost` TLS routing via a local dev CA (no `/etc/hosts` edits) and an authenticated MCP server exposing sandbox, snapshot, container, and Kubernetes tools to Claude Code and other agents.
