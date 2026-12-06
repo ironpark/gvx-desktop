@@ -731,11 +731,11 @@ func clusterView(m *Model) ggui.Widget {
 		// ones are: Kubernetes takes one minor version at a time.
 		upgrade := ggui.Derived(func() ClusterUpgrade {
 			r := row.Get()
-			m.Engine.Get()
+			version := m.Engine.Get().Version.Version
 			if r.Spec.ID == "" || r.Spec.Image == "" {
 				return ClusterUpgrade{}
 			}
-			return clusterUpgradeOf(r.Spec.Image, m.recipeK3sImage(), m.K3sVersions.Get())
+			return clusterUpgradeOf(r.Spec.Image, m.recipeK3sImage(), m.K3sVersions.Get(), recipes.OldRungvxForK3s(version))
 		})
 		apiAddr := ggui.Map(row, func(r Row) string {
 			return "127.0.0.1:" + itoa(recipes.ClusterAPIPort(r.Spec))

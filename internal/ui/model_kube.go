@@ -1196,7 +1196,7 @@ func (m *Model) ImportKindYAMLFile(path string) {
 		m.NewClusterErr.Set(err.Error())
 		return
 	}
-	res, err := recipes.ParseKindConfig(string(data), m.DefaultK3sImage())
+	res, err := recipes.ParseKindConfig(string(data), m.DefaultK3sImage(), recipes.OldRungvxForK3s(ggui.Peek(m.Engine).Version.Version))
 	if err != nil {
 		m.NewClusterErr.Set(err.Error())
 		return

@@ -88,7 +88,7 @@ func TestChangeClusterVersion(t *testing.T) {
 	if imageOf(m, dev.ID) != far || imageOf(m, k3s.ID) != next || m.DefaultK3sImage() != next {
 		t.Errorf("dev %q, k3s %q, default %q", imageOf(m, dev.ID), imageOf(m, k3s.ID), m.DefaultK3sImage())
 	}
-	if got := nextMinorImage([]recipes.K3sVersion{{Image: far}, {Image: next}, {Image: old}}, recipes.K3sImage); got != next {
+	if got := nextMinorImage([]recipes.K3sVersion{{Image: far}, {Image: next}, {Image: old}}, recipes.K3sImage, false); got != next {
 		t.Errorf("the one step up is %q", got)
 	}
 }

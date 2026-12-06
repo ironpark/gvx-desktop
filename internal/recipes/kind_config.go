@@ -27,8 +27,10 @@ type kindNodeDraft struct {
 // or v1alpha3) into a GVX Desktop ClusterConfig. It does not require the kind
 // binary or external YAML libraries. defaultImage is the k3s image of a node
 // image that names no release the app knows: what new clusters are made
-// with on the rungvx in use, or K3sImage when it is "".
-func ParseKindConfig(rawYAML, defaultImage string) (KindImportResult, error) {
+// with on the rungvx in use, or K3sImage when it is "". On a rungvx that is
+// old for k3s (OldRungvxForK3s) a node image maps to no release that one
+// does not run, and to the default instead.
+func ParseKindConfig(rawYAML, defaultImage string, oldRungvx bool) (KindImportResult, error) {
 	var res KindImportResult
 	var (
 		kindVal       string
@@ -239,7 +241,7 @@ func ParseKindConfig(rawYAML, defaultImage string) (KindImportResult, error) {
 		addWarn("ha", fmt.Sprintf("Kind config specifies %d control-plane nodes; k3s runs 1 server node plus worker agents.", controlPlanes))
 	}
 	if detectedImage != "" {
-		mapped, note := mapKindImageToK3s(detectedImage, cmp.Or(NormalizeK3sImage(defaultImage), K3sImage))
+		mapped, note := mapKindImageToK3s(detectedImage, cmp.Or(NormalizeK3sImage(defaultImage), K3sImage), oldRungvx)
 		res.Config.Image = mapped
 		if note != "" {
 			res.Warnings = append(res.Warnings, note)
@@ -296,7 +298,7 @@ func applyMountField(k, v string, hostPath, containerPath *string, readOnly *boo
 	}
 }
 
-func mapKindImageToK3s(img, def string) (string, string) {
+func mapKindImageToK3s(img, def string, old bool) (string, string) {
 	if strings.Contains(img, "rancher/k3s") {
 		return img, ""
 	}
@@ -305,7 +307,7 @@ func mapKindImageToK3s(img, def string) (string, string) {
 		tag, _, _ = strings.Cut(tag, "@")
 		for _, v := range K3sVersions {
 			prefix := strings.SplitN(v.Label, " ", 2)[0] // e.g. "v1.32"
-			if strings.HasPrefix(tag, prefix) {
+			if strings.HasPrefix(tag, prefix) && !(old && K3sNeedsRungvx(v.Image)) {
 				return v.Image, fmt.Sprintf("Mapped Kind node image %s to %s.", img, v.Image)
 			}
 		}

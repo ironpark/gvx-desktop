@@ -63,14 +63,26 @@ func TestClusterUpgradeGoesOneMinorAtATime(t *testing.T) {
 		{"rancher/k3s:v1.38.0-k3s1", ""},
 		{"example.com/k3s:custom", ""},
 	} {
-		u := clusterUpgradeOf(c.from, to, nil)
+		u := clusterUpgradeOf(c.from, to, nil, false)
 		if u.Next != c.next || (c.next != "") != (u.To == to) {
 			t.Errorf("clusterUpgradeOf(%s) = %+v, want the step %q", c.from, u, c.next)
 		}
 	}
 	// With no release of the minor version between, there is no step to offer.
 	only := []recipes.K3sVersion{{Image: to}}
-	if u := clusterUpgradeOf("rancher/k3s:v1.33.1-k3s1", to, only); u.Next != "" {
+	if u := clusterUpgradeOf("rancher/k3s:v1.33.1-k3s1", to, only, false); u.Next != "" {
 		t.Errorf("with no release between: %+v", u)
+	}
+	// On a rungvx that is old for k3s the step is a release that one runs:
+	// of v1.32, one before v1.32.6.
+	some := []recipes.K3sVersion{{Image: "rancher/k3s:v1.32.9-k3s1"}, {Image: "rancher/k3s:v1.32.3-k3s1"}, {Image: "rancher/k3s:v1.31.4-k3s1"}}
+	if u := clusterUpgradeOf("rancher/k3s:v1.31.4-k3s1", recipes.K3sLegacyImage, some, true); u.Next != "rancher/k3s:v1.32.3-k3s1" {
+		t.Errorf("on an old rungvx: %+v", u)
+	}
+	if u := clusterUpgradeOf("rancher/k3s:v1.31.4-k3s1", recipes.K3sLegacyImage, some[:1], true); u.Next != "" {
+		t.Errorf("on an old rungvx with no release it runs: %+v", u)
+	}
+	if u := clusterUpgradeOf("rancher/k3s:v1.31.4-k3s1", to, some, false); u.Next != "rancher/k3s:v1.32.9-k3s1" {
+		t.Errorf("on a new rungvx: %+v", u)
 	}
 }

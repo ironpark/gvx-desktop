@@ -232,7 +232,7 @@ func clusterVersionDialog(m *Model) ggui.Widget {
 		return struct {
 			p    ClusterVersionPlan
 			next string
-		}{p, nextMinorImage(vs, p.From)}
+		}{p, nextMinorImage(vs, p.From, recipes.OldRungvxForK3s(ggui.Peek(m.Engine).Version.Version))}
 	}).WithEqual(nil), func(s struct {
 		p    ClusterVersionPlan
 		next string

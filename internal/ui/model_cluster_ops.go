@@ -98,10 +98,11 @@ func activeClusterRowOf(m *Model) ggui.Readable[Row] {
 }
 
 // nextMinorImage is the newest release in versions of the minor version
-// after from's, the one step Kubernetes upgrades by, or "" with none.
-func nextMinorImage(versions []recipes.K3sVersion, from string) string {
+// after from's, the one step Kubernetes upgrades by, or "" with none. On
+// an old rungvx (recipes.OldRungvxForK3s) it is the newest that one runs.
+func nextMinorImage(versions []recipes.K3sVersion, from string, oldRungvx bool) string {
 	for _, v := range versions { // newest first
-		if recipes.K3sChangeOf(from, v.Image) == recipes.K3sMinor {
+		if recipes.K3sChangeOf(from, v.Image) == recipes.K3sMinor && !(oldRungvx && recipes.K3sNeedsRungvx(v.Image)) {
 			return v.Image
 		}
 	}
@@ -115,13 +116,14 @@ func nextMinorImage(versions []recipes.K3sVersion, from string) string {
 type ClusterUpgrade struct{ To, Next string }
 
 // clusterUpgradeOf is the ClusterUpgrade of a cluster on from when new
-// clusters are made with to, with versions the releases there are.
-func clusterUpgradeOf(from, to string, versions []recipes.K3sVersion) ClusterUpgrade {
+// clusters are made with to, with versions the releases there are, on a
+// rungvx that is old for k3s or not.
+func clusterUpgradeOf(from, to string, versions []recipes.K3sVersion, oldRungvx bool) ClusterUpgrade {
 	switch recipes.K3sChangeOf(from, to) {
 	case recipes.K3sPatch, recipes.K3sMinor:
 		return ClusterUpgrade{To: to, Next: to}
 	case recipes.K3sSkip:
-		if next := nextMinorImage(recipes.MergeK3sVersions(versions, nil, from), from); next != "" {
+		if next := nextMinorImage(recipes.MergeK3sVersions(versions, nil, from), from, oldRungvx); next != "" {
 			return ClusterUpgrade{To: to, Next: next}
 		}
 	}

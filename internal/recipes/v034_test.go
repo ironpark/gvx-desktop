@@ -94,16 +94,22 @@ func TestNodeEndedOverAddress(t *testing.T) {
 // clusters are made with on the rungvx in use, not one it cannot run.
 func TestKindImportFollowsTheDefault(t *testing.T) {
 	raw := "kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes:\n- role: control-plane\n  image: kindest/node:v1.99.0\n"
-	res, err := ParseKindConfig(raw, K3sImageFor("v0.30.1"))
+	res, err := ParseKindConfig(raw, K3sImageFor("v0.30.1"), true)
 	if err != nil || res.Config.Image != K3sLegacyImage {
 		t.Errorf("on rungvx 0.30: image %q, %v, want %s", res.Config.Image, err, K3sLegacyImage)
 	}
-	res, err = ParseKindConfig(raw, "")
+	res, err = ParseKindConfig(raw, "", false)
 	if err != nil || res.Config.Image != K3sImage {
 		t.Errorf("with no default: image %q, %v, want %s", res.Config.Image, err, K3sImage)
 	}
+	// On a rungvx that is old for k3s, a release it does not run is none
+	// to map to, though the app knows it.
+	res, _ = ParseKindConfig(strings.Replace(raw, "v1.99.0", "v1.35.0", 1), K3sLegacyImage, true)
+	if res.Config.Image != K3sLegacyImage {
+		t.Errorf("a release an old rungvx does not run: image %q", res.Config.Image)
+	}
 	// A release the app knows stays the one the file asks for.
-	res, _ = ParseKindConfig(strings.Replace(raw, "v1.99.0", "v1.35.0", 1), K3sLegacyImage)
+	res, _ = ParseKindConfig(strings.Replace(raw, "v1.99.0", "v1.35.0", 1), K3sLegacyImage, false)
 	if !strings.Contains(res.Config.Image, "v1.35.") {
 		t.Errorf("a known release: image %q", res.Config.Image)
 	}
