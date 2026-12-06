@@ -210,7 +210,7 @@ The AUR has no organization accounts: the package belongs to the AUR account who
 The next release's push makes `gvx-desktop-bin` on the AUR. To publish the current release without waiting for one, write the package and push it by hand:
 
 ```sh
-V=0.13.2  # the current release
+V=0.14.0  # the current release
 curl -fsSL "https://github.com/ironpark/gvx-desktop/releases/download/v$V/SHA256SUMS" -o SHA256SUMS
 git clone ssh://aur@aur.archlinux.org/gvx-desktop-bin.git aur
 ./release/aur.sh "$V" \

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-07
+
 ### Added
 
 - **Copy-on-write mounts**: a sandbox can mount a host folder or a volume as a read-only base and keep what the guest writes in memory, or in a volume of its own (`BASE:/guest/path[:upper=NAME][,size=1g]`), and the workspace has a switch for the same. A host folder as the base needs rungvx v0.32.
@@ -389,7 +391,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Initial release of GVX Desktop for Apple silicon macOS with Homebrew cask distribution.
 - Sandbox management, image registry search (Docker Hub & Quay), `ext4lite`/`hostfs` volumes, checkpoint snapshots, `rungv` installer/updater, and English & Korean UI.
 
-[Unreleased]: https://github.com/ironpark/gvx-desktop/compare/v0.13.2...HEAD
+[Unreleased]: https://github.com/ironpark/gvx-desktop/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/ironpark/gvx-desktop/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/ironpark/gvx-desktop/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/ironpark/gvx-desktop/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/ironpark/gvx-desktop/compare/v0.12.3...v0.13.0
