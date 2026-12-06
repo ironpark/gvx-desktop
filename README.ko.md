@@ -173,7 +173,7 @@ gh attestation verify "gvx-desktop-$V-macos-arm64.dmg" \
 
 기본 엔진이 전체 Linux VM 대신 gVisor 사용자 공간 커널(`rungvx`) 위에서 컨테이너를 실행하므로, 모든 Docker 워크로드가 그대로 동작하지는 않습니다.
 
-- **`gvx` 런타임의 커널 기능 제약** — 커널 모듈, `eBPF`, `io_uring`, `FUSE`, `iptables`/`nftables`, 중첩 마운트(`overlayfs`, Docker-in-Docker), `systemd`, 또는 gVisor에 아직 구현되지 않은 Linux 시스콜에 의존하는 워크로드는 기본 `gvx` 런타임에서 동작하지 않습니다(`--privileged`를 지정해도 샌드박스 내부 사용자 공간 커널의 권한만 부여되며 호스트 커널 권한은 열리지 않습니다).
+- **`gvx` 런타임의 커널 기능 제약** — 커널 모듈, `eBPF`, `io_uring`, `FUSE`, `nftables`, `systemd`, 또는 gVisor에 아직 구현되지 않은 Linux 시스콜에 의존하는 워크로드는 기본 `gvx` 런타임에서 동작하지 않습니다(`--privileged`를 지정해도 샌드박스 내부 사용자 공간 커널의 권한만 부여되며 호스트 커널 권한은 열리지 않습니다). 레거시 `iptables`, 중첩 `overlayfs` 마운트, Docker-in-Docker(`docker:dind`, 기본 `overlayfs` 스토리지 드라이버)는 rungvx v0.32 이상에서 동작합니다.
   - *우회 방법 (macOS)*: **실험실 → 크로스 아키텍처 및 마이크로 VM**을 켜고 해당 컨테이너를 `--runtime=microvm`(Compose의 `runtime: microvm` 또는 이미지별 자동 라우팅 규칙)으로 실행하면 컨테이너 전용 Linux 커널 마이크로 VM에서 구동됩니다. Windows와 Linux에서는 아직 마이크로 VM 폴백을 지원하지 않습니다.
 - **바인드 마운트 및 시스콜 집약 I/O 성능** — 사용자 공간 시스콜 처리와 호스트 바인드 마운트 중개 특성상, 대량의 작은 파일을 다루는 빌드나 DB 워크로드는 네이티브 Linux나 공유 커널 VM보다 느릴 수 있습니다. 데이터베이스나 패키지 캐시는 호스트 바인드 마운트 대신 명명된 `ext4lite` 볼륨 사용을 권장합니다.
 - **크로스 아키텍처 이미지** — `rungvx`는 호스트와 동일한 아키텍처의 Linux 바이너리만 직접 실행합니다. `arm64`에서 `linux/amd64` 이미지를 빌드·실행하는 기능은 현재 **Apple Silicon macOS**(실험실 Rosetta 연동)에서만 지원되며, Windows와 Linux에서는 네이티브 아키텍처 이미지만 실행할 수 있습니다.

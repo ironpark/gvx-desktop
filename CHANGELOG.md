@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Copy-on-write mounts**: a sandbox can mount a host folder or a volume as a read-only base and keep what the guest writes in memory, or in a volume of its own (`BASE:/guest/path[:upper=NAME][,size=1g]`), and the workspace has a switch for the same. A host folder as the base needs rungvx v0.32.
+- **Host permissions on bind mounts**: `perms=host` on a bind mount keeps modes and groups in the host's own files in place of `.gvx_meta` (rungvx v0.32, macOS and Linux).
+- **Umask**: a sandbox can set the guest's umask, in octal or `host` for this computer's (rungvx v0.32).
+- **CPU features for snapshots**: a sandbox that allows snapshots can limit the guest to a CPU profile, such as `portable`, so that a snapshot restores on another computer of the same architecture (rungvx v0.34).
+- **Ports to a guest Unix socket**: a published port can lead to a Unix socket of the guest's, from a host port or a host socket (`8080:unix:/run/app.sock`, `unix:~/app.sock:unix:/run/app.sock`), and the sandbox's ports show where each leads (rungvx v0.30).
+- **Why to update rungvx**: the notice of a newer rungvx says what this app does only on the releases past the one in use.
+
+### Changed
+
+- **Kubernetes**: a new cluster runs k3s `v1.37.3` in place of `v1.33.1`, on rungvx v0.31 and later, which fixed what kept the newer releases from running; on an older rungvx the default stays `v1.33.1`, and the version picker says so of a release that needs the newer one. Clusters that are made keep their version.
+- **gvx SDK**: upgraded `z.gfire.dev/gvx` to `v0.34`.
+
+### Fixed
+
+- **Adding the first node to a cluster on Kubernetes v1.34 or later**: the server no longer stays ended after it moves onto the nodes' network. kube-proxy of those releases ends k3s once over the node's changed address; the app starts the server again, and the node joins.
+- **README**: Docker-in-Docker, nested `overlayfs` mounts and legacy `iptables` are no longer listed as what the `gvx` runtime cannot run.
+
 ## [0.13.2] - 2026-12-07
 
 ### Added
