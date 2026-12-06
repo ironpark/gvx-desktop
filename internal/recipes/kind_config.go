@@ -1,6 +1,7 @@
 package recipes
 
 import (
+	"cmp"
 	"fmt"
 	"strconv"
 	"strings"
@@ -24,8 +25,10 @@ type kindNodeDraft struct {
 
 // ParseKindConfig parses a Kind Cluster YAML document (kind.x-k8s.io/v1alpha4
 // or v1alpha3) into a GVX Desktop ClusterConfig. It does not require the kind
-// binary or external YAML libraries.
-func ParseKindConfig(rawYAML string) (KindImportResult, error) {
+// binary or external YAML libraries. defaultImage is the k3s image of a node
+// image that names no release the app knows: what new clusters are made
+// with on the rungvx in use, or K3sImage when it is "".
+func ParseKindConfig(rawYAML, defaultImage string) (KindImportResult, error) {
 	var res KindImportResult
 	var (
 		kindVal       string
@@ -236,7 +239,7 @@ func ParseKindConfig(rawYAML string) (KindImportResult, error) {
 		addWarn("ha", fmt.Sprintf("Kind config specifies %d control-plane nodes; k3s runs 1 server node plus worker agents.", controlPlanes))
 	}
 	if detectedImage != "" {
-		mapped, note := mapKindImageToK3s(detectedImage)
+		mapped, note := mapKindImageToK3s(detectedImage, cmp.Or(NormalizeK3sImage(defaultImage), K3sImage))
 		res.Config.Image = mapped
 		if note != "" {
 			res.Warnings = append(res.Warnings, note)
@@ -293,7 +296,7 @@ func applyMountField(k, v string, hostPath, containerPath *string, readOnly *boo
 	}
 }
 
-func mapKindImageToK3s(img string) (string, string) {
+func mapKindImageToK3s(img, def string) (string, string) {
 	if strings.Contains(img, "rancher/k3s") {
 		return img, ""
 	}
@@ -307,7 +310,7 @@ func mapKindImageToK3s(img string) (string, string) {
 			}
 		}
 	}
-	return K3sImage, fmt.Sprintf("Mapped Kind node image %s to default %s.", img, K3sImage)
+	return def, fmt.Sprintf("Mapped Kind node image %s to default %s.", img, def)
 }
 
 func splitKV(line string) (k, v string, ok bool) {
