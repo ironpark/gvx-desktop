@@ -49,3 +49,28 @@ func TestDefaultK3sImageFollowsRungvx(t *testing.T) {
 		t.Errorf("rungvxGains of a current or unknown version = %q", got)
 	}
 }
+
+// A cluster on an older release than new ones are made with is shown the
+// step to take now: the release itself, or the next minor version when
+// more than one lies between, and nothing when it is not behind.
+func TestClusterUpgradeGoesOneMinorAtATime(t *testing.T) {
+	const to = "rancher/k3s:v1.37.3-k3s1"
+	for _, c := range []struct{ from, next string }{
+		{"rancher/k3s:v1.33.1-k3s1", "rancher/k3s:v1.34.13-k3s1"},
+		{"rancher/k3s:v1.36.7-k3s1", to},
+		{"rancher/k3s:v1.37.1-k3s1", to},
+		{to, ""},
+		{"rancher/k3s:v1.38.0-k3s1", ""},
+		{"example.com/k3s:custom", ""},
+	} {
+		u := clusterUpgradeOf(c.from, to, nil)
+		if u.Next != c.next || (c.next != "") != (u.To == to) {
+			t.Errorf("clusterUpgradeOf(%s) = %+v, want the step %q", c.from, u, c.next)
+		}
+	}
+	// With no release of the minor version between, there is no step to offer.
+	only := []recipes.K3sVersion{{Image: to}}
+	if u := clusterUpgradeOf("rancher/k3s:v1.33.1-k3s1", to, only); u.Next != "" {
+		t.Errorf("with no release between: %+v", u)
+	}
+}

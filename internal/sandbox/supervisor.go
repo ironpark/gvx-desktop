@@ -462,7 +462,10 @@ func (s *Supervisor) Restore(spec Spec, dir string) error {
 	return s.launch(spec, dir)
 }
 
-func checkSpecFeatures(spec Spec, feat rungv.Features) error {
+// CheckFeatures reports the first thing spec asks for that a rungvx with
+// feat does not take, naming the release that does: what a start checks,
+// and what the editor says before one.
+func CheckFeatures(spec Spec, feat rungv.Features) error {
 	if len(spec.UnixForwards) > 0 && !feat.UnixForward {
 		return errors.New("Unix socket forwarding (--unix-forward) requires rungvx v0.21 or later.")
 	}
@@ -552,7 +555,7 @@ func (s *Supervisor) launch(spec Spec, restoreDir string) error {
 		}
 	}
 	feat := client.Features(context.Background())
-	if err := checkSpecFeatures(spec, feat); err != nil {
+	if err := CheckFeatures(spec, feat); err != nil {
 		return err
 	}
 	paths, err := s.pathsFor(spec, feat)
@@ -1046,6 +1049,7 @@ func (s *Supervisor) Checkpoint(ctx context.Context, id string, leaveRunning boo
 		return "", errors.New("Resume the sandbox first")
 	}
 	paths := p.paths
+	spec := p.spec
 	canStream := p.state.CheckpointStream
 	done := p.done
 	p.checkpointing = true
@@ -1126,6 +1130,9 @@ func (s *Supervisor) Checkpoint(ctx context.Context, id string, leaveRunning boo
 	s.mu.Lock()
 	p.checkpointing = false
 	s.mu.Unlock()
+	// What the sandbox was goes with the bundle: it restores as that, and
+	// leaves the computer as that. A bundle without the note still restores.
+	_ = WriteSnapshotNote(destDir, spec)
 	s.Logs(id).Add(System, "── Snapshot written")
 	s.notify(Event{ID: id, Kind: EventChanged, State: s.State(id)})
 	return destDir, nil
@@ -1213,6 +1220,9 @@ type Snapshot struct {
 	Name      string
 	Time      time.Time
 	Size      int64
+	// CPUProfile is the CPU profile the sandbox ran with when the bundle
+	// was taken, where the app noted it: "" is unknown or the host's own.
+	CPUProfile string
 }
 
 // Snapshots lists the complete bundles of a sandbox, newest first.
@@ -1249,6 +1259,9 @@ func (s *Supervisor) Snapshots(id string) []Snapshot {
 			if info, err := f.Info(); err == nil {
 				snap.Size += info.Size()
 			}
+		}
+		if note, ok := ReadSnapshotNote(dir); ok && note.Spec.UsesCPUProfile() {
+			snap.CPUProfile = strings.TrimSpace(note.Spec.CPUProfile)
 		}
 		out = append(out, snap)
 	}

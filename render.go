@@ -338,6 +338,16 @@ func renderAll(tmp, out, lang string) error {
 			m.Go(ui.PageHelm)
 			m.OpenHelmUpgrade(demoHelm(now)[0])
 		}},
+		// Snapshots as the list has them: one kept to a CPU profile, which
+		// restores on another computer, and one of this computer's own.
+		{"snapshots-list", func(m *ui.Model) {
+			m.Snapshots.Set([]sandbox.Snapshot{
+				{SandboxID: demoIDs[3], Dir: "/Users/me/.gvx/desktop/snapshots/postgres/20261207-101500", Name: "20261207-101500", Time: now.Add(-2 * time.Hour), Size: 412 << 20, CPUProfile: "portable"},
+				{SandboxID: demoIDs[3], Dir: "/Users/me/.gvx/desktop/snapshots/postgres/20261206-183000", Name: "20261206-183000", Time: now.Add(-18 * time.Hour), Size: 398 << 20},
+			})
+			m.SnapshotsLoaded.Set(true)
+			m.Page.Set(ui.PageSnapshots)
+		}},
 		{"snapshots-empty", func(m *ui.Model) {
 			m.Snapshots.Set(nil)
 			m.SnapshotsLoaded.Set(true)
@@ -439,6 +449,24 @@ func renderAll(tmp, out, lang string) error {
 				d.CPUs = "2"
 				return d
 			})
+		}},
+		// The mounts as rows, the form of one, and what a rungvx that
+		// lacks an option says before a start does.
+		{"editor-mounts-whole", func(m *ui.Model) { demoMountsEditor(m) }},
+		{"editor-mount-form-whole", func(m *ui.Model) {
+			demoMountsEditor(m)
+			m.AddMount(sandbox.MountOverlay)
+			m.MountForm.Update(func(f ui.MountForm) ui.MountForm {
+				f.Source, f.Target, f.Upper = "~/project", "/work", "branch"
+				return f
+			})
+		}},
+		{"editor-mounts-text-whole", func(m *ui.Model) { demoMountsEditor(m); m.MountsAsText.Set(true) }},
+		{"editor-warning", func(m *ui.Model) {
+			m.Page.Set(ui.PageSandboxes)
+			m.NewSandbox("postgres:17-alpine")
+			m.Draft.Update(func(d ui.Draft) ui.Draft { d.Name, d.Umask = "pg-dev", "0002"; return d })
+			m.EditorTouched.Set(true)
 		}},
 		{"pull-search", func(m *ui.Model) {
 			m.Page.Set(ui.PageImages)
@@ -1520,3 +1548,21 @@ data:
     }
   motd: ~
 `
+
+// demoMountsEditor opens the editor on a new sandbox with a mount of each
+// kind, one of them a line that does not read, and an option the demo's
+// rungvx is too old for.
+func demoMountsEditor(m *ui.Model) {
+	m.Page.Set(ui.PageSandboxes)
+	m.NewSandbox("postgres:17-alpine")
+	m.Draft.Update(func(d ui.Draft) ui.Draft {
+		d.Name = "postgres"
+		d.Volumes = "pgdata:/var/lib/postgresql/data:size=8g\n/scratch:ephemeral,size=1g"
+		d.Binds = "~/src/app:/src:ro,perms=host\n~/app.conf:/etc/app.conf:ro"
+		d.Overlays = "~/datasets:/data\nbase:/seed:upper=seed-branch\nseed"
+		d.Tmpfs = "/tmp:size=256m"
+		d.Restart = sandbox.RestartOnFailure
+		return d
+	})
+	m.EditorTouched.Set(true)
+}

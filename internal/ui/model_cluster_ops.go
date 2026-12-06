@@ -108,6 +108,33 @@ func nextMinorImage(versions []recipes.K3sVersion, from string) string {
 	return ""
 }
 
+// ClusterUpgrade is the way from a cluster's release to the one new
+// clusters are made with: To is that release, and Next the step to take
+// now, which is To itself unless minor versions lie between. The zero
+// value is a cluster with nothing newer to go to.
+type ClusterUpgrade struct{ To, Next string }
+
+// clusterUpgradeOf is the ClusterUpgrade of a cluster on from when new
+// clusters are made with to, with versions the releases there are.
+func clusterUpgradeOf(from, to string, versions []recipes.K3sVersion) ClusterUpgrade {
+	switch recipes.K3sChangeOf(from, to) {
+	case recipes.K3sPatch, recipes.K3sMinor:
+		return ClusterUpgrade{To: to, Next: to}
+	case recipes.K3sSkip:
+		if next := nextMinorImage(recipes.MergeK3sVersions(versions, nil, from), from); next != "" {
+			return ClusterUpgrade{To: to, Next: next}
+		}
+	}
+	return ClusterUpgrade{}
+}
+
+// UpgradeCluster opens the version dialog of the cluster the page shows
+// on the release img, for the user to see what the step does and take it.
+func (m *Model) UpgradeCluster(img string) {
+	m.OpenClusterVersion()
+	m.PickClusterVersion(img)
+}
+
 // clusterRunning reports whether any node of the cluster is up.
 func (m *Model) clusterRunning(c clusterParts) bool {
 	states := ggui.Peek(m.States)

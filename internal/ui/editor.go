@@ -183,15 +183,21 @@ func editorSheet(m *Model) ggui.Widget {
 
 	workspace := str(func(x *Draft) *string { return &x.Workspace })
 	storage := widget.Column(
-		ui.Field(tr("Volumes"), ui.TextField(str(func(x *Draft) *string { return &x.Volumes })).Multiline().Lines(2).
-			Placeholder("pgdata:/var/lib/postgresql/data\nscratch:/work:size=1g,ephemeral").Name(tr("Volumes"))).
-			Help(tr("NAME:/guest/path[:ro][,size=512m][,ephemeral]. Each named volume is one journaled ext4 image; add size= to cap growth or ephemeral for a scratch volume (rungvx v0.22+).")),
-		ui.Field(tr("Bind mounts"), ui.TextField(str(func(x *Draft) *string { return &x.Binds })).Multiline().Lines(2).
-			Placeholder("~/src:/src\n~/app.conf:/etc/app.conf:ro").Name(tr("Bind mounts"))).
-			Help(tr("HOST:/guest/path[:ro][,symlinks=contained][,perms=host]. A host directory or one file. Add symlinks=contained (rungvx v0.26+) to materialize safe relative symlinks on macOS and Linux, and perms=host (rungvx v0.32+) to keep modes and groups in the host's own files in place of .gvx_meta. The sandbox may only reach what is mounted.")),
-		ui.Field(tr("Copy-on-write mounts"), ui.TextField(str(func(x *Draft) *string { return &x.Overlays })).Multiline().Lines(2).
-			Placeholder("~/project:/work\nbase:/data:upper=branch").Name(tr("Copy-on-write mounts"))).
-			Help(tr("BASE:/guest/path[:upper=NAME][,size=1g]. A host folder or a volume as a read-only base: what the guest writes stays in memory until the sandbox stops, or in the volume upper= names, and the base is left as it was. A host folder needs rungvx v0.32+.")),
+		mountsEditor(m, d, func() ggui.Widget {
+			return widget.Column(
+				ui.Field(tr("Volumes"), ui.TextField(str(func(x *Draft) *string { return &x.Volumes })).Multiline().Lines(2).
+					Placeholder("pgdata:/var/lib/postgresql/data\nscratch:/work:size=1g,ephemeral").Name(tr("Volumes"))).
+					Help(tr("NAME:/guest/path[:ro][,size=512m][,ephemeral]. Each named volume is one journaled ext4 image; add size= to cap growth or ephemeral for a scratch volume (rungvx v0.22+).")),
+				ui.Field(tr("Bind mounts"), ui.TextField(str(func(x *Draft) *string { return &x.Binds })).Multiline().Lines(2).
+					Placeholder("~/src:/src\n~/app.conf:/etc/app.conf:ro").Name(tr("Bind mounts"))).
+					Help(tr("HOST:/guest/path[:ro][,symlinks=contained][,perms=host]. A host directory or one file. Add symlinks=contained (rungvx v0.26+) to materialize safe relative symlinks on macOS and Linux, and perms=host (rungvx v0.32+) to keep modes and groups in the host's own files in place of .gvx_meta. The sandbox may only reach what is mounted.")),
+				ui.Field(tr("Copy-on-write mounts"), ui.TextField(str(func(x *Draft) *string { return &x.Overlays })).Multiline().Lines(2).
+					Placeholder("~/project:/work\nbase:/data:upper=branch").Name(tr("Copy-on-write mounts"))).
+					Help(tr("BASE:/guest/path[:upper=NAME][,size=1g]. A host folder or a volume as a read-only base: what the guest writes stays in memory until the sandbox stops, or in the volume upper= names, and the base is left as it was. A host folder needs rungvx v0.32+.")),
+				ui.Field(tr("Memory mounts (tmpfs)"), ui.TextField(str(func(x *Draft) *string { return &x.Tmpfs })).Multiline().Lines(1).
+					Placeholder("/tmp:size=256m").Name(tr("tmpfs mounts"))),
+			).Gap(14).Stretch()
+		}),
 		ui.Field(tr("Workspace"), widget.Row(
 			widget.Expanded(ui.TextField(workspace).Placeholder(tr("Folder mounted at /workspace")).Name(tr("Workspace folder"))),
 			ui.Button(tr("Browse…"), func() { browseFolder(m, workspace, nil) }).Outline(),
@@ -202,8 +208,6 @@ func editorSheet(m *Model) ggui.Widget {
 		ui.Field(tr("Persistent root file system"), ui.TextField(str(func(x *Draft) *string { return &x.RootfsVolume })).Placeholder(tr("Volume name, or empty for memory")).Name(tr("Root file system volume"))).
 			Help(tr("Writes outside mounts go to memory and vanish at exit unless a root volume keeps them.")),
 		ui.Switch(flag(func(x *Draft) *bool { return &x.ReadOnlyRoot }), tr("Mount root file system read-only")).Small(),
-		ui.Field(tr("Memory mounts (tmpfs)"), ui.TextField(str(func(x *Draft) *string { return &x.Tmpfs })).Multiline().Lines(1).
-			Placeholder("/tmp:size=256m").Name(tr("tmpfs mounts"))),
 	).Gap(14).Stretch()
 
 	showGPU := ggui.Combine(m.RungvFeatures, d, func(f rungv.Features, x Draft) bool {
@@ -346,6 +350,9 @@ func editorSheet(m *Model) ggui.Widget {
 				Help(tr("A snapshot restores only on a CPU that has what the guest saw. Portable keeps the guest to what every CPU of this architecture has, so its snapshots restore on another computer (rungvx v0.34+)."))
 		}),
 		ui.Switch(flag(func(x *Draft) *bool { return &x.AutoStart }), tr("Start when GVX Desktop starts")).Small(),
+		ui.Field(tr("Start again"), ui.Select(d.Field(func(x *Draft) *string { return &x.Restart })).
+			Options(sandbox.RestartPolicies).Format(restartPolicyLabel).Name(tr("Start again"))).
+			Help(tr("What to do when the guest ends by itself: nothing, start it again after an error, or start it again however it ended. The wait doubles from a second to a minute, and it stops after 5 runs in a row that end within 10 seconds. A sandbox you stop stays stopped.")),
 	).Gap(10).Stretch()
 
 	section := func(icon *icons.Glyph, title string, body ggui.Widget) ggui.Widget {
@@ -372,6 +379,15 @@ func editorSheet(m *Model) ggui.Widget {
 			return ggui.Empty()
 		}
 		return widget.Padding(ui.Alert(tr("Needs attention"), msg).Destructive().Icon(icons.Alert), 6, 0, 2, 0)
+	})
+	// What the rungvx in use would refuse at a start: the draft can be
+	// saved, to start once rungvx is updated.
+	warningBanner := ggui.View(m.DraftWarning, func(msg string) ggui.Widget {
+		if msg == "" {
+			return ggui.Empty()
+		}
+		return widget.Padding(ui.Alert(tr("Needs a newer rungvx"), msg+" "+tr("The sandbox can be saved, and starts once rungvx is updated.")).Icon(icons.Alert).
+			Action(ui.Button(tr("Update rungvx"), func() { m.CloseEditor(); m.GoSettings(SettingsRuntime) }).Outline().Size(ui.ButtonExtraSmall)), 6, 0, 2, 0)
 	})
 
 	form := widget.Column(
@@ -432,6 +448,7 @@ func editorSheet(m *Model) ggui.Widget {
 		caption,
 		widget.Expanded(widget.Scroll(widget.Padding(form, 16, 12, 24, 0)).FadeEdges(12)),
 		errorBanner,
+		warningBanner,
 		ui.Divider(),
 		widget.Padding(actions, 12, 0, 0, 0),
 	).Gap(6).Stretch()).Right().Size(600).Name(tr("Sandbox editor"))

@@ -1480,7 +1480,10 @@ func snapshotsPage(m *Model) ggui.Widget {
 	})
 	head := widget.Column(
 		pageTitleBar(tr("Snapshots"), summary,
-			storageActionGroup(tip(iconButton(lucide.RefreshCw, tr("Refresh snapshots"), m.LoadSnapshots), tr("Refresh"))),
+			storageActionGroup(
+				ui.Button(tr("Import…"), func() { importSnapshot(m) }).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.Download, 14)).Name(tr("Import snapshot")),
+				tip(iconButton(lucide.RefreshCw, tr("Refresh snapshots"), m.LoadSnapshots), tr("Refresh")),
+			),
 		),
 		widget.Box(widget.Column(
 			widget.Box(widget.Row(widget.Expanded(hint)).Align(widget.AlignCenter)).Height(40),

@@ -1022,7 +1022,7 @@ func (s *Supervisor) startServeMount(ctx context.Context, id string, p *proc, cl
 }
 
 func (s *Supervisor) attachMount(ctx context.Context, id string, p *proc, client *rungv.Client, target rungv.Target, m Mount) error {
-	if err := m.validate(); err != nil {
+	if err := m.Validate(); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -1133,7 +1133,7 @@ func (s *Supervisor) Mounts(ctx context.Context, id string) ([]rungv.MountInfo, 
 // AddMount attaches m inside the active run of id, updates ActiveSpec, and
 // emits EventChanged.
 func (s *Supervisor) AddMount(ctx context.Context, id string, m Mount) error {
-	if err := m.validate(); err != nil {
+	if err := m.Validate(); err != nil {
 		return err
 	}
 	p, client, target, err := s.controlTarget(id)

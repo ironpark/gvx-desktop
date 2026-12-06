@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/icons/lucide"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	uitheme "github.com/ironpark/ggui/ui/theme"
@@ -530,6 +531,7 @@ func configView(m *Model, s sandbox.Spec) ggui.Widget {
 				kvText(tr("Security"), sec),
 				kvText(tr("Snapshots"), snapSummary),
 				kvText(tr("Start with app"), startsWithApp(s)),
+				kvText(tr("Start again"), restartPolicyLabel(s.Restart)),
 				kvText(tr("Ready when log has"), s.ReadyPattern),
 			).Gap(8).Stretch(),
 		).Gap(14).Stretch(), 8, 0)
@@ -603,6 +605,9 @@ func snapshotListWithSelection(m *Model, snaps ggui.Readable[[]sandbox.Snapshot]
 			s := row.Initial()
 			title := s.Time.Format(tr("Jan 2, 15:04:05"))
 			desc := formatBytes(s.Size)
+			if s.CPUProfile != "" {
+				desc += " · " + tr("CPU profile %s", s.CPUProfile)
+			}
 			if showSandbox {
 				if name, ok := specNames[s.SandboxID]; ok {
 					title = name + " · " + title
@@ -623,6 +628,7 @@ func snapshotListWithSelection(m *Model, snaps ggui.Readable[[]sandbox.Snapshot]
 				Media(media).
 				Action(widget.Row(
 					ui.Button(tr("Restore"), func() { m.Restore(s) }).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.RotateCcw, 14)),
+					tip(iconButton(lucide.Upload, tr("Export snapshot"), func() { exportSnapshot(m, s) }), tr("Export to a file, for another computer")),
 					tip(iconButton(lucide.FolderOpen, tr("Reveal"), func() { m.Open(s.Dir) }), tr("Reveal in file manager")),
 					tip(iconButton(lucide.Trash, tr("Delete snapshot"), func() { m.DeleteSnapshot(s) }), tr("Delete snapshot")),
 				).Gap(4).Align(widget.AlignCenter)).Outline().Small()
@@ -641,6 +647,36 @@ func snapshotListWithSelection(m *Model, snaps ggui.Readable[[]sandbox.Snapshot]
 		return out
 	}).WithEqual(nil)
 	return ggui.View(names, render)
+}
+
+// snapshotFiles is what a file dialog shows for snapshot files.
+func snapshotFiles() []platform.FileFilter {
+	return []platform.FileFilter{{Name: tr("GVX Desktop snapshots"), Extensions: []string{strings.TrimPrefix(sandbox.SnapshotFileExt, ".")}}}
+}
+
+// exportSnapshot asks where to write a snapshot's file, and writes it.
+func exportSnapshot(m *Model, s sandbox.Snapshot) {
+	host := ggui.CurrentHost()
+	name := m.SnapshotFileName(s)
+	ggui.Async(func() (string, error) {
+		return host.Dialogs().SaveFile(platform.FileDialog{Title: tr("Export snapshot"), FileName: name, Filters: snapshotFiles()})
+	}, func(path string, err error) {
+		if err == nil && path != "" {
+			m.ExportSnapshot(s, path)
+		}
+	})
+}
+
+// importSnapshot asks for a snapshot file, and asks before importing it.
+func importSnapshot(m *Model) {
+	host := ggui.CurrentHost()
+	ggui.Async(func() (string, error) {
+		return host.Dialogs().OpenFile(platform.FileDialog{Title: tr("Import snapshot"), Filters: snapshotFiles()})
+	}, func(path string, err error) {
+		if err == nil && path != "" {
+			m.AskImportSnapshot(path)
+		}
+	})
 }
 
 // sandboxTerminal is a shell in the chosen sandbox, as rungv exec -it runs one.

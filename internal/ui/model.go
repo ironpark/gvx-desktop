@@ -144,7 +144,12 @@ type Model struct {
 	readmitted map[string]time.Time
 	// nodeRestarted is when the app last started each node again that
 	// ended over its address.
-	nodeRestarted      map[string]time.Time
+	nodeRestarted map[string]time.Time
+	// restarts is where each sandbox with a restart policy stands; after
+	// waits before a restart, time.AfterFunc onto the UI thread outside
+	// tests.
+	restarts           map[string]*restartState
+	after              func(time.Duration, func())
 	forgetNodePassword func(ctx context.Context, node string) error
 	host               ggui.Host
 	appMenu            func() []ggui.MenuItem
@@ -450,11 +455,19 @@ type Model struct {
 	// Editor
 	EditorOpen    *ggui.StateValue[bool]
 	EditorTouched *ggui.StateValue[bool]
+	// MountForm is the editor's form of one mount, while it is open, and
+	// MountsAsText whether the editor shows the mounts as their lines.
+	MountForm     *ggui.StateValue[MountForm]
+	MountsAsText  *ggui.StateValue[bool]
 	editorInitial Draft
 	Draft         *ggui.StateValue[Draft]
 	DraftError    *ggui.DerivedValue[string]
-	DraftLine     *ggui.DerivedValue[string]
-	DraftAction   *ggui.DerivedValue[editorAction]
+	// DraftWarning is what the draft asks for that the rungvx in use does
+	// not take, which a start would refuse: "" for nothing, and while the
+	// draft has an error or no rungvx has answered.
+	DraftWarning *ggui.DerivedValue[string]
+	DraftLine    *ggui.DerivedValue[string]
+	DraftAction  *ggui.DerivedValue[editorAction]
 
 	// Dialogs
 	ConfirmOpen   *ggui.StateValue[bool]
@@ -871,6 +884,8 @@ func NewModel(st store.Store, dataDir string) *Model {
 
 		EditorOpen:    ggui.State(false),
 		EditorTouched: ggui.State(false),
+		MountForm:     ggui.State(MountForm{}),
+		MountsAsText:  ggui.State(false),
 		Draft:         ggui.State(Draft{}),
 
 		ConfirmOpen:       ggui.State(false),
@@ -1061,6 +1076,20 @@ func NewModel(st store.Store, dataDir string) *Model {
 		}
 		return ""
 	})
+	m.DraftWarning = ggui.Derived(func() string {
+		feat := m.RungvFeatures.Get()
+		if m.DraftError.Get() != "" || !m.Engine.Get().Ready() {
+			return ""
+		}
+		spec, err := m.Draft.Get().Spec()
+		if err != nil {
+			return ""
+		}
+		if err := sandbox.CheckFeatures(spec, feat); err != nil {
+			return err.Error()
+		}
+		return ""
+	})
 	m.DraftAction = ggui.Combine(m.Draft, m.States, func(d Draft, states map[string]sandbox.State) editorAction {
 		if d.ID == "" {
 			return editorAction{}
@@ -1182,12 +1211,7 @@ func (m *Model) post(fn func()) {
 
 // async runs work on a goroutine and done with its error on the UI thread.
 func (m *Model) async(work func(ctx context.Context) error, done func(error)) {
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-		defer cancel()
-		err := work(ctx)
-		m.post(func() { done(err) })
-	}()
+	m.asyncFor(10*time.Minute, work, done)
 }
 
 func (m *Model) toastError(title string, err error) {
@@ -1513,6 +1537,12 @@ func (m *Model) announce(e sandbox.Event) {
 		if m.restartNodeOverAddress(spec) {
 			return
 		}
+		again, gaveUp := m.restartByPolicy(spec, e.State)
+		if again {
+			m.LoadVolumes()
+			m.LoadSnapshots()
+			return
+		}
 		// An engine that ended before it was ever ready is not started again
 		// with the app, to fail there again; one that ended after it was up
 		// is, as the user left it running: it may have been ended with the
@@ -1525,6 +1555,9 @@ func (m *Model) announce(e sandbox.Event) {
 			desc := st.Error
 			if st.Advice != "" {
 				desc = st.Advice + "\n" + st.Error
+			}
+			if gaveUp {
+				desc = tr("It ended %d times in a row soon after it started, and is not started again.", restartMaxTries) + "\n" + desc
 			}
 			m.Toasts.Push(ui.Toast(fmt.Sprintf(tr("%s failed (exit %d)"), spec.Name, st.ExitCode), desc).Error().Duration(10*time.Second).
 				Action(tr("Logs"), func() { m.ShowSandbox(e.ID, 0) }))
@@ -1614,7 +1647,10 @@ func (m *Model) saveSpecs(specs []sandbox.Spec) {
 }
 
 // StartSandbox starts a saved sandbox.
-func (m *Model) StartSandbox(id string) { m.startSandbox(id, true) }
+func (m *Model) StartSandbox(id string) {
+	m.forgetRestart(id)
+	m.startSandbox(id, true)
+}
 
 // startSandbox is StartSandbox, the cluster's server with its agents when
 // whole says so: alone, they are started when they can join it.
@@ -1697,6 +1733,7 @@ func engineProblem(e Engine) string {
 // StopSandbox stops a running sandbox, as the user asked: a recipe
 // sandbox is not started again with the app.
 func (m *Model) StopSandbox(id string) {
+	m.forgetRestart(id)
 	m.setResume(id, false)
 	timeout := time.Duration(ggui.Peek(m.Settings).StopTimeout) * time.Second
 	go func() { _ = m.sup.Stop(id, timeout) }()
@@ -1935,6 +1972,8 @@ func (m *Model) OpenEditor(spec sandbox.Spec) {
 	d := DraftFrom(spec)
 	m.editorInitial = d
 	m.EditorTouched.Set(false)
+	m.MountForm.Set(MountForm{})
+	m.MountsAsText.Set(false)
 	m.Draft.Set(d)
 	m.EditorOpen.Set(true)
 }

@@ -43,8 +43,8 @@ func TestOverlayMountArgs(t *testing.T) {
 	if !s.UsesHostOverlay() || s.UsesHostPerms() {
 		t.Errorf("an overlay over a host folder: UsesHostOverlay %v, UsesHostPerms %v", s.UsesHostOverlay(), s.UsesHostPerms())
 	}
-	if err := checkSpecFeatures(s, rungv.Features{}); err == nil || !strings.Contains(err.Error(), "v0.32") {
-		t.Errorf("checkSpecFeatures = %v, want the v0.32 error", err)
+	if err := CheckFeatures(s, rungv.Features{}); err == nil || !strings.Contains(err.Error(), "v0.32") {
+		t.Errorf("CheckFeatures = %v, want the v0.32 error", err)
 	}
 	vol := Spec{Name: "dev", Image: "alpine", Mounts: []Mount{{Type: MountOverlay, Source: "basevol", Target: "/data"}}}
 	if vol.UsesHostOverlay() {
@@ -113,13 +113,13 @@ func TestHostPermsUmaskAndCPUProfileArgs(t *testing.T) {
 	if got := strings.Join(host.RunArgs(Paths{}), " "); strings.Contains(got, "--cpu-profile") {
 		t.Errorf("RunArgs names the default profile: %s", got)
 	}
-	if err := checkSpecFeatures(host, rungv.Features{}); err != nil {
-		t.Errorf("checkSpecFeatures for the default profile = %v", err)
+	if err := CheckFeatures(host, rungv.Features{}); err != nil {
+		t.Errorf("CheckFeatures for the default profile = %v", err)
 	}
 
 	all := rungv.Features{HostPerms: true, HostOverlay: true, Umask: true, CPUProfile: true, BindSymlinks: true}
-	if err := checkSpecFeatures(s, all); err != nil {
-		t.Fatalf("checkSpecFeatures with every feature = %v", err)
+	if err := CheckFeatures(s, all); err != nil {
+		t.Fatalf("CheckFeatures with every feature = %v", err)
 	}
 	for want, f := range map[string]rungv.Features{
 		"perms=host":    {HostOverlay: true, Umask: true, CPUProfile: true, BindSymlinks: true},
@@ -127,8 +127,8 @@ func TestHostPermsUmaskAndCPUProfileArgs(t *testing.T) {
 		"--umask":       {HostPerms: true, HostOverlay: true, CPUProfile: true, BindSymlinks: true},
 		"--cpu-profile": {HostPerms: true, HostOverlay: true, Umask: true, BindSymlinks: true},
 	} {
-		if err := checkSpecFeatures(s, f); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("checkSpecFeatures without %s = %v", want, err)
+		if err := CheckFeatures(s, f); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("CheckFeatures without %s = %v", want, err)
 		}
 	}
 
@@ -187,11 +187,11 @@ func TestUnixGuestPorts(t *testing.T) {
 	if got, want := s.UnixSockets(), []string{"/tmp/gvxd/a.sock", "/tmp/gvxd/h.sock"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("UnixSockets = %q, want %q", got, want)
 	}
-	if err := checkSpecFeatures(s, rungv.Features{}); err == nil || !strings.Contains(err.Error(), "v0.30") {
-		t.Errorf("checkSpecFeatures = %v, want the v0.30 error", err)
+	if err := CheckFeatures(s, rungv.Features{}); err == nil || !strings.Contains(err.Error(), "v0.30") {
+		t.Errorf("CheckFeatures = %v, want the v0.30 error", err)
 	}
-	if err := checkSpecFeatures(s, rungv.Features{UnixGuestPorts: true}); err != nil {
-		t.Errorf("checkSpecFeatures with UnixGuestPorts = %v", err)
+	if err := CheckFeatures(s, rungv.Features{UnixGuestPorts: true}); err != nil {
+		t.Errorf("CheckFeatures with UnixGuestPorts = %v", err)
 	}
 	// A port to a guest socket is bound at start: not one to add to a
 	// running sandbox.

@@ -49,6 +49,17 @@ const PermsHost = "host"
 // has, and the generations between.
 var CPUProfiles = []string{CPUProfileHost, "portable", "x86-64-v2", "x86-64-v3", "armv8.0", "armv8.1", "armv8.2"}
 
+// The values of Spec.Restart: what the app does with a sandbox whose guest
+// ended by itself. A sandbox the user stopped stays stopped under each.
+const (
+	RestartNo        = "no"         // nothing; an empty Spec.Restart is this
+	RestartOnFailure = "on-failure" // starts it again after it ended with an error
+	RestartAlways    = "always"     // starts it again however it ended
+)
+
+// RestartPolicies are the values of Spec.Restart, in the order to offer them.
+var RestartPolicies = []string{RestartNo, RestartOnFailure, RestartAlways}
+
 // CPUProfileHost is the CPU profile that hides nothing: rungvx's default,
 // as an empty Spec.CPUProfile is.
 const CPUProfileHost = "host"
@@ -144,6 +155,9 @@ type Spec struct {
 	// CPUProfiles, so that a snapshot of it restores on another computer
 	// of the same architecture (rungvx v0.34+). Empty is the host's own.
 	CPUProfile string `json:"cpuProfile,omitempty"`
+	// Restart is one of RestartPolicies: whether the app starts the
+	// sandbox again when its guest ends by itself. Empty is RestartNo.
+	Restart string `json:"restart,omitempty"`
 
 	// Unprivileged turns --privileged off. rungv keeps it on by default,
 	// because its privileges stay inside the sandbox.
@@ -282,11 +296,14 @@ func (s Spec) Validate() error {
 	if u := strings.TrimSpace(s.Umask); u != "" && u != "host" && !umaskRe.MatchString(u) {
 		return errors.New("Write the umask in octal, such as 0022 or 0002, or as host.")
 	}
+	if r := strings.TrimSpace(s.Restart); r != "" && !slices.Contains(RestartPolicies, r) {
+		return fmt.Errorf("Restart policy %q: use one of %s.", r, strings.Join(RestartPolicies, ", "))
+	}
 	if c := strings.TrimSpace(s.CPUProfile); c != "" && !slices.Contains(CPUProfiles, c) {
 		return fmt.Errorf("CPU profile %q: use one of %s.", c, strings.Join(CPUProfiles, ", "))
 	}
 	for _, m := range s.Mounts {
-		if err := m.validate(); err != nil {
+		if err := m.Validate(); err != nil {
 			return err
 		}
 		target := path.Clean(strings.TrimSpace(m.Target))
@@ -500,6 +517,20 @@ func (s Spec) UsesHostOverlay() bool {
 	return s.Workspace != "" && s.WorkspaceOverlay || slices.ContainsFunc(s.Mounts, Mount.HostBase)
 }
 
+// RestartsAfter reports whether the sandbox's policy starts it again after
+// a run that ended in status: one that failed under on-failure, and one
+// that failed or ended with code 0 under always. A run the user stopped
+// ends Stopped, which no policy starts again.
+func (s Spec) RestartsAfter(status Status) bool {
+	switch strings.TrimSpace(s.Restart) {
+	case RestartOnFailure:
+		return status == Failed
+	case RestartAlways:
+		return status == Failed || status == Exited
+	}
+	return false
+}
+
 // UsesCPUProfile reports whether the guest is kept to a CPU profile other
 // than the host's own (rungvx v0.34+).
 func (s Spec) UsesCPUProfile() bool {
@@ -530,7 +561,9 @@ func (s Spec) UsesGPU() bool {
 	return mode != "" && mode != "off"
 }
 
-func (m Mount) validate() error {
+// Validate reports what is wrong with the mount by itself, in words for
+// the user: Spec.Validate adds what is wrong among a sandbox's mounts.
+func (m Mount) Validate() error {
 	rawTarget := strings.TrimSpace(m.Target)
 	if !strings.HasPrefix(rawTarget, "/") {
 		return fmt.Errorf("Mount target %q must be an absolute guest path other than /.", m.Target)

@@ -3,8 +3,10 @@ package ui
 import (
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 
+	"github.com/ironpark/gvx-desktop/internal/rungv"
 	"github.com/ironpark/gvx-desktop/internal/sandbox"
 )
 
@@ -93,5 +95,35 @@ func TestParseOverlayMount(t *testing.T) {
 		if _, err := parseBindMount(line); err == nil {
 			t.Errorf("parseBindMount(%q) accepted it", line)
 		}
+	}
+}
+
+// The editor says what the rungvx in use would refuse at a start, once a
+// rungvx has answered, and leaves a draft with an error to its error.
+func TestDraftWarningNamesTheRungvxNeeded(t *testing.T) {
+	m, p, _ := kubeModel(t, true)
+	frames(p)
+	m.Engine.Set(Engine{Path: "/opt/gvx/rungvx", Checked: true, Info: rungv.Info{AvailableBackends: []string{"hvf"}}})
+	d := DraftFrom(sandbox.Spec{Name: "dev", Image: "alpine", Umask: "0002"})
+	m.Draft.Set(d)
+	m.RungvFeatures.Set(rungv.Features{})
+	if got := m.DraftWarning.Get(); !strings.Contains(got, "v0.32") {
+		t.Errorf("warning on a rungvx without --umask = %q", got)
+	}
+	m.RungvFeatures.Set(rungv.Features{Umask: true})
+	if got := m.DraftWarning.Get(); got != "" {
+		t.Errorf("warning on a rungvx with --umask = %q", got)
+	}
+	m.RungvFeatures.Set(rungv.Features{})
+	bad := d
+	bad.Umask = "0999"
+	m.Draft.Set(bad)
+	if got := m.DraftWarning.Get(); got != "" || m.DraftError.Get() == "" {
+		t.Errorf("a draft with an error: warning %q, error %q", got, m.DraftError.Get())
+	}
+	m.Draft.Set(d)
+	m.Engine.Set(Engine{})
+	if got := m.DraftWarning.Get(); got != "" {
+		t.Errorf("warning before a rungvx answered = %q", got)
 	}
 }

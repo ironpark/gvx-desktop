@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -1135,6 +1136,7 @@ type Draft struct {
 	WorkspaceSymlinks        bool
 	WorkspaceOverlay         bool
 	Umask, CPUProfile        string
+	Restart                  string
 	RootfsVolume             string
 	ReadOnlyRoot             bool
 	Memory, CPUs, PidsLimit  string
@@ -1191,32 +1193,12 @@ func DraftFrom(s sandbox.Spec) Draft {
 	if d.CPUProfile == "" {
 		d.CPUProfile = sandbox.CPUProfileHost
 	}
-	var vols, binds, tmpfs, overlays []string
+	d.Restart = cmp.Or(s.Restart, sandbox.RestartNo)
 	for _, mt := range s.Mounts {
-		switch mt.Type {
-		case sandbox.MountVolume:
-			vols = append(vols, volumeMountLine(mt.Source, mt.Target, mt.ReadOnly, mt.Size, mt.Ephemeral))
-		case sandbox.MountBind:
-			binds = append(binds, bindMountLine(mt))
-		case sandbox.MountOverlay:
-			overlays = append(overlays, overlayMountLine(mt))
-		case sandbox.MountTmpfs:
-			line := mt.Target
-			var opts []string
-			if mt.Size != "" {
-				opts = append(opts, "size="+mt.Size)
-			}
-			if mt.ReadOnly {
-				opts = append(opts, "ro")
-			}
-			if len(opts) > 0 {
-				line += ":" + strings.Join(opts, ",")
-			}
-			tmpfs = append(tmpfs, line)
+		if text := d.mountText(mt.Type); text != nil {
+			*text = strings.TrimPrefix(*text+"\n"+mountLine(mt), "\n")
 		}
 	}
-	d.Volumes, d.Binds, d.Tmpfs = strings.Join(vols, "\n"), strings.Join(binds, "\n"), strings.Join(tmpfs, "\n")
-	d.Overlays = strings.Join(overlays, "\n")
 	return d
 }
 
@@ -1607,49 +1589,17 @@ func (d Draft) Spec() (sandbox.Spec, error) {
 	if c := strings.TrimSpace(d.CPUProfile); c != sandbox.CPUProfileHost {
 		s.CPUProfile = c
 	}
-	for _, l := range lines(d.Volumes) {
-		src, dst, ro, size, eph, err := parseVolumeMount(l)
-		if err != nil {
-			return s, err
-		}
-		s.Mounts = append(s.Mounts, sandbox.Mount{Type: sandbox.MountVolume, Source: src, Target: dst, ReadOnly: ro, Size: size, Ephemeral: eph})
+	if r := strings.TrimSpace(d.Restart); r != sandbox.RestartNo {
+		s.Restart = r
 	}
-	for _, l := range lines(d.Binds) {
-		mt, err := parseBindMount(l)
-		if err != nil {
-			return s, err
-		}
-		s.Mounts = append(s.Mounts, mt)
-	}
-	for _, l := range lines(d.Overlays) {
-		mt, err := parseOverlayMount(l)
-		if err != nil {
-			return s, err
-		}
-		s.Mounts = append(s.Mounts, mt)
-	}
-	for _, l := range lines(d.Tmpfs) {
-		target, opts, hasOpts := strings.Cut(l, ":")
-		mt := sandbox.Mount{Type: sandbox.MountTmpfs, Target: strings.TrimSpace(target)}
-		if hasOpts {
-			for o := range strings.SplitSeq(opts, ",") {
-				o = strings.TrimSpace(o)
-				if o == "" {
-					continue
-				}
-				switch {
-				case strings.HasPrefix(o, "size="):
-					mt.Size = strings.TrimPrefix(o, "size=")
-				case o == "ro":
-					mt.ReadOnly = true
-				case o == "rw":
-					mt.ReadOnly = false
-				default:
-					return s, fmt.Errorf("tmpfs %q: unknown option %q (use size=... or ro)", l, o)
-				}
+	for _, t := range mountKinds {
+		for _, l := range lines(*d.mountText(t)) {
+			mt, err := parseMountLine(t, l)
+			if err != nil {
+				return s, err
 			}
+			s.Mounts = append(s.Mounts, mt)
 		}
-		s.Mounts = append(s.Mounts, mt)
 	}
 	return s, nil
 }

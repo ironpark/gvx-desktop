@@ -51,11 +51,11 @@ func TestBindSymlinksValidationAndArgs(t *testing.T) {
 	}
 
 	// Feature gate checks rungvx v0.26+.
-	if err := checkSpecFeatures(bm, rungv.Features{}); err == nil || !strings.Contains(err.Error(), "v0.26") {
-		t.Fatalf("checkSpecFeatures without BindSymlinks = %v, want v0.26 error", err)
+	if err := CheckFeatures(bm, rungv.Features{}); err == nil || !strings.Contains(err.Error(), "v0.26") {
+		t.Fatalf("CheckFeatures without BindSymlinks = %v, want v0.26 error", err)
 	}
-	if err := checkSpecFeatures(bm, rungv.Features{BindSymlinks: true}); err != nil {
-		t.Fatalf("checkSpecFeatures with BindSymlinks = %v", err)
+	if err := CheckFeatures(bm, rungv.Features{BindSymlinks: true}); err != nil {
+		t.Fatalf("CheckFeatures with BindSymlinks = %v", err)
 	}
 
 	// Invalid cases.
