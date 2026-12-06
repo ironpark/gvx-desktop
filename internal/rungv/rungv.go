@@ -756,10 +756,19 @@ func Diagnose(msg string, exitCode int) string {
 	switch {
 	case strings.Contains(m, "fs.image_volume."):
 		return imageVolumeAdvice(msg)
+	case strings.Contains(m, "image volume") && strings.Contains(m, "capped by --memory"):
+		// The copy is kept to half the guest's memory, whatever the limit says.
+		where := "the paths the image declares as volumes"
+		if m := imageVolumePathRe.FindStringSubmatch(msg); m != nil {
+			where = m[1]
+		}
+		return "The image keeps more at " + where + " than rungvx copies into memory at a start, which is at most half the guest's memory; the disk is not full. Raise the memory limit in the sandbox settings, or mount a volume there if the image does not need what it keeps there: a volume starts empty."
+	case strings.Contains(m, "journal sequence mismatch"):
+		return "A volume of the sandbox was written after this snapshot was taken, and a snapshot restores only over its volumes as they were then."
 	case strings.Contains(m, "address already in use"):
 		return "A published host port is already used by another program. Pick a free port or stop the program holding it."
 	case strings.Contains(m, "in use") && strings.Contains(m, "volume"):
-		return "The volume is mounted by another running sandbox. A volume can be used by one sandbox at a time."
+		return "The volume is mounted by another running sandbox. A volume that one sandbox writes can be used by no other at the same time."
 	case strings.Contains(m, "entitlement") || strings.Contains(m, "hypervisor") && runtime.GOOS == "darwin":
 		return "rungvx must be signed with the com.apple.security.hypervisor entitlement. Use Settings → Sign rungvx."
 	case strings.Contains(m, "windows hypervisor platform") || strings.Contains(m, "whpx"):

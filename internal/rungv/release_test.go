@@ -312,3 +312,16 @@ func TestDiagnoseImageVolumeLimits(t *testing.T) {
 		t.Errorf("a full disk was taken for an image volume: %s", got)
 	}
 }
+
+// rungvx names no limit when the copy is kept to half the guest's memory,
+// and a snapshot over a volume that moved on fails in the journal's words.
+func TestDiagnoseWhatRungvxSaysOtherwise(t *testing.T) {
+	capped := "rungvx run: gvx: prepare image volume /data: populate volume contents: copy file /data/a: image volume copied size exceeds limit (134217728 bytes, capped by --memory; raise --memory): no space left on device"
+	if got := Diagnose(capped, 1); !strings.Contains(got, "/data") || !strings.Contains(got, "memory limit") || strings.Contains(got, "--tune") {
+		t.Errorf("advice for a copy capped by memory = %q", got)
+	}
+	journal := `rungvx restore: restore failed due to external file system state in corruption: vfs.CompleteRestore() failed: failed to complete restore for filesystem type "ext4": ext4lite: journal sequence mismatch`
+	if got := Diagnose(journal, 1); !strings.Contains(got, "after this snapshot was taken") {
+		t.Errorf("advice for a volume that moved on = %q", got)
+	}
+}
