@@ -134,13 +134,6 @@ sudo apt install ./gvx-desktop_*_amd64.deb      # Debian, Ubuntu
 sudo dnf install ./gvx-desktop-*.x86_64.rpm     # Fedora, RHEL
 ```
 
-On Arch Linux and distributions based on it, install [`gvx-desktop-bin`](https://aur.archlinux.org/packages/gvx-desktop-bin) from the AUR with an AUR helper, or with `makepkg`. It installs the release's tarball, checked against its SHA-256, and the AUR helper updates it with the rest of the system:
-
-```sh
-yay -S gvx-desktop-bin                          # with an AUR helper
-git clone https://aur.archlinux.org/gvx-desktop-bin.git && cd gvx-desktop-bin && makepkg -si   # without one
-```
-
 The packages add **GVX Desktop** to the application menu, install the `gvx-desktop` command, and bundle the Docker CLI (`docker`, `buildx`, `compose`) under `/usr/lib/gvx-desktop/`. Linux has no tray icon, so closing the window quits the app, unless **Keep running when the window closes** is on in **Settings → General**: then the window hides while the app and its sandboxes keep running, opening the app again shows it, and `Ctrl+Q` quits.
 
 <details>
