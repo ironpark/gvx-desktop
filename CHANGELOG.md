@@ -19,6 +19,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Mounts as a list**: the editor lists a sandbox's mounts one row each, with a form that offers what each kind of mount takes: a folder picker, read-only, host symbolic links, host permissions, a size, the volume that keeps an overlay's changes. The lines are still there to write, behind "Edit as text".
 - **Upgrade a cluster**: a cluster on an older Kubernetes than new ones are made with shows the newer release beside its version, with the next step to take, one minor version at a time.
 - **What rungvx lacks, before a start**: the editor says when a sandbox asks for something the rungvx in use does not have, and which release has it, in place of a failed start saying so.
+- **Host permissions for Docker binds**: a setting, off by default, mounts the folders that new containers bind with `perms=host`, so that a `chmod` in a container reaches the file on the computer and no `.gvx_meta` is written into the folder. A container can then not `chown` what it binds, and an image that does at its start, as `postgres` does with its data folder, fails there (rungvx v0.32, macOS and Linux).
+- **`DOCKER_HOST` of a Docker engine in a sandbox**: a published port that leads to a `docker.sock` of the guest's has a button that copies the `export DOCKER_HOST=…` line for it.
+- **Advice for an image volume too large to copy**: when a start fails because an image keeps more at a path it declares a volume than rungvx copies into memory, the failure says so, names the path and gives the `--tune` flag that raises the limit, in place of "no space left on device" alone.
 
 ### Changed
 
@@ -28,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - **Adding the first node to a cluster on Kubernetes v1.34 or later**: the server no longer stays ended after it moves onto the nodes' network. kube-proxy of those releases ends k3s once over the node's changed address; the app starts the server again, and the node joins.
+- **Importing a kind configuration on rungvx before v0.31**: a node image of no release the app knows becomes the k3s release new clusters are made with there, not `v1.37.3`, which that rungvx does not run.
 - **README**: Docker-in-Docker, nested `overlayfs` mounts and legacy `iptables` are no longer listed as what the `gvx` runtime cannot run.
 
 ## [0.13.2] - 2026-12-07
