@@ -141,7 +141,10 @@ type Model struct {
 	// readmitted is when the server was last made to forget each agent's
 	// password; see readmitNode. forgetNodePassword stands in for the
 	// cluster's API in tests.
-	readmitted         map[string]time.Time
+	readmitted map[string]time.Time
+	// nodeRestarted is when the app last started each node again that
+	// ended over its address.
+	nodeRestarted      map[string]time.Time
 	forgetNodePassword func(ctx context.Context, node string) error
 	host               ggui.Host
 	appMenu            func() []ggui.MenuItem
@@ -1507,6 +1510,9 @@ func (m *Model) announce(e sandbox.Event) {
 			m.CheckLink(m.KubeLink) // it has written its kubeconfig now
 		}
 	case sandbox.EventExited:
+		if m.restartNodeOverAddress(spec) {
+			return
+		}
 		// An engine that ended before it was ever ready is not started again
 		// with the app, to fail there again; one that ended after it was up
 		// is, as the user left it running: it may have been ended with the
@@ -2083,9 +2089,7 @@ func (m *Model) CreateFromRecipe(key string) {
 			spec = recipes.WithTraefik(spec, true)
 		}
 		spec = m.onFreeWebPorts(spec)
-		if set.K3sImage != "" {
-			spec = recipes.WithK3sImage(spec, set.K3sImage)
-		}
+		spec = recipes.WithK3sImage(spec, m.DefaultK3sImage())
 	case recipes.Registry:
 		spec = recipes.ImageRegistry()
 	default:

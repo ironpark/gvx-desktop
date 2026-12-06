@@ -462,8 +462,8 @@ func renderAll(tmp, out, lang string) error {
 		}},
 		{"yaml-apply-empty", func(m *ui.Model) { m.GoKube(ui.KubeWorkloads); m.OpenApplyYAML() }},
 		{"cluster-version", func(m *ui.Model) { demoClusterVersion(m, now, "") }},
-		{"cluster-version-minor", func(m *ui.Model) { demoClusterVersion(m, now, "rancher/k3s:v1.34.13-k3s1") }},
-		{"cluster-version-skip", func(m *ui.Model) { demoClusterVersion(m, now, "rancher/k3s:v1.36.7-k3s1") }},
+		{"cluster-version-minor", func(m *ui.Model) { demoClusterVersion(m, now, "rancher/k3s:v1.36.7-k3s1") }},
+		{"cluster-version-skip", func(m *ui.Model) { demoClusterVersion(m, now, "rancher/k3s:v1.37.3-k3s1") }},
 		{"cluster-version-older", func(m *ui.Model) { demoClusterVersion(m, now, "rancher/k3s:v1.31.4-k3s1") }},
 		{"cluster-new", func(m *ui.Model) { m.Page.Set(ui.PageKubernetes); demoK3sVersions(m); m.OpenNewCluster() }},
 		{"helm-detail", func(m *ui.Model) { demoHelmDetail(m, now, 0, ui.HelmTabOverview) }},
@@ -629,6 +629,9 @@ func demoSpecs() []sandbox.Spec {
 	// The recipe as it is bare, as the demo's pods and services are: a new
 	// cluster has its load balancer and Traefik on.
 	k3s := recipes.KubernetesNode()
+	// A cluster made a while ago: the version dialog has a step up, a
+	// skip and a step down to show from it.
+	k3s.Image = demoK3sImage
 	k3s.ID, k3s.CreatedAt = demoIDs[2], t.Add(2*time.Hour)
 	pg := sandbox.Spec{ID: demoIDs[3], Name: "postgres", Image: "postgres:17-alpine", Ports: []string{"5432:5432"},
 		Env:    []string{"POSTGRES_PASSWORD=secret"},
@@ -668,7 +671,7 @@ func demoNodes(m *ui.Model, now time.Time) {
 			st = "True"
 		}
 		n.Status.Conditions = []kubeapi.Condition{{Type: "Ready", Status: st}}
-		n.Status.NodeInfo.KubeletVersion = "v1.33.1+k3s1"
+		n.Status.NodeInfo.KubeletVersion = strings.Replace(recipes.K3sTagOf(demoK3sImage), "-", "+", 1)
 		return n
 	}
 	m.KubeNodes.Set([]kubeapi.Node{node("k3s", true, true), node(a1.Name, true, false)})
@@ -678,10 +681,10 @@ func demoState(m *ui.Model, now time.Time) {
 	m.SetBuilds(demoBuilds(now))
 	// The uptimes read the model's clock, which starts at the real time.
 	m.Now.Set(now)
-	m.Update.Set(ui.Update{Tag: "v0.17.10002026110900", Page: rungv.ReleasesURL})
+	m.Update.Set(ui.Update{Tag: "v0.34.10002026113000", Page: rungv.ReleasesURL})
 	m.Engine.Set(ui.Engine{
 		Path:    "/Users/me/.gvx/bin/rungvx",
-		Version: rungv.Version{Version: "v0.16.10022026110900", Commit: "a9bfd06", Go: "go1.27.4 darwin/arm64"},
+		Version: rungv.Version{Version: "v0.33.10002026113000", Commit: "a9bfd06", Go: "go1.27.4 darwin/arm64"},
 		Info: rungv.Info{OS: "darwin", Architecture: "arm64", NumCPU: 10, DefaultBackend: "hvf",
 			AvailableBackends: []string{"hvf"}, HostLockdown: "seatbelt",
 			LayerCacheDir: "/Users/me/Library/Caches/gvx/layers", VolumeDir: "/Users/me/Library/Application Support/gvx/volumes",
@@ -729,7 +732,7 @@ func demoState(m *ui.Model, now time.Time) {
 	m.Images.Set(ui.Listing[rungv.Image]{Loaded: true, Items: []rungv.Image{
 		{Repository: "nginx", Tag: "alpine", ID: "4a3c0f9e2b11", CreatedSince: "2 weeks ago", Size: "21.4MB"},
 		{Repository: "nats", Tag: "2-alpine", ID: "9b2e77d1c0aa", CreatedSince: "5 days ago", Size: "18.6MB"},
-		{Repository: "rancher/k3s", Tag: "v1.33.1-k3s1", ID: "e81f3a5c9d02", CreatedSince: "6 months ago", Size: "71.2MB"},
+		{Repository: recipes.K3sImageRepo, Tag: recipes.K3sTagOf(demoK3sImage), ID: "e81f3a5c9d02", CreatedSince: "6 months ago", Size: "71.2MB"},
 		{Repository: "postgres", Tag: "17-alpine", ID: "1d0c9a8b7e66", CreatedSince: "3 weeks ago", Size: "104MB"},
 		{Repository: "alpine", Tag: "3.20", ID: "ab3fe4defd29", CreatedSince: "7 months ago", Size: "9.155MB"},
 	}})
@@ -981,10 +984,13 @@ func demoExtensions(m *ui.Model) {
 	})
 }
 
+// demoK3sImage is the release the demo's cluster runs.
+const demoK3sImage = "rancher/k3s:v1.35.11-k3s1"
+
 // demoK3sVersions are the releases the version pickers offer in the demo.
 func demoK3sVersions(m *ui.Model) {
 	var vs []recipes.K3sVersion
-	for _, t := range []string{"v1.36.7-k3s1", "v1.35.11-k3s1", "v1.34.13-k3s1", "v1.33.1-k3s1", "v1.32.9-k3s1", "v1.31.4-k3s1"} {
+	for _, t := range []string{"v1.37.3-k3s1", "v1.36.7-k3s1", "v1.35.11-k3s1", "v1.34.13-k3s1", "v1.33.1-k3s1", "v1.32.9-k3s1", "v1.31.4-k3s1"} {
 		vs = append(vs, recipes.K3sVersion{Label: t, Image: recipes.K3sImageRepo + ":" + t})
 	}
 	m.K3sVersions.Set(vs)

@@ -113,19 +113,49 @@ func TestHarnessTwoNodes(t *testing.T) {
 	}
 	waitFor(t, time.Minute, "the server to stop", func() bool { return !sup.State(server.ID).Status.Active() })
 
-	// The server moves onto the network.
+	// The server moves onto the network. Kubernetes v1.34 and later ends
+	// once over it, its node's address not being the one its Node had
+	// (recipes.NodeIPsChanged): the app starts the node again, as here.
 	server = recipes.WithNodeNetwork(server)
-	start(server)
-	ctl, ok := sup.Control(server.ID)
-	if !ok {
-		t.Fatal("no control of the server")
+	if err := sup.Start(server); err != nil {
+		t.Fatalf("start %s on the network: %v", server.Name, err)
 	}
+	var ctl sandbox.Control
 	kubectl := func(args ...string) string {
 		t.Helper()
 		return execOut(t, ctl, append([]string{"kubectl"}, args...)...)
 	}
-	waitFor(t, 2*time.Minute, "the server's node to take its address", func() bool {
-		return strings.Contains(kubectl("get", "nodes", "-o", "wide"), recipes.NodeServerAddr.String())
+	again := false
+	// The address is the Node's just as the run that set it ends: it
+	// counts once the same run has had it for a while.
+	var seenAt time.Time
+	waitFor(t, 5*time.Minute, "the server's node to take its address", func() bool {
+		st := sup.State(server.ID)
+		if !st.Status.Active() {
+			if again || !recipes.NodeEndedOverAddress(server, st, sup.Logs(server.ID).Snapshot()) {
+				t.Fatalf("%s ended: %+v\n%s", server.Name, st, strings.Join(sup.Logs(server.ID).Tail(30, sandbox.Stderr), "\n"))
+			}
+			again, seenAt = true, time.Time{}
+			t.Logf("%s ended over its address; starting it again", server.Name)
+			if err := sup.Start(server); err != nil {
+				t.Fatalf("start %s again: %v", server.Name, err)
+			}
+			return false
+		}
+		if st.Status != sandbox.Running {
+			return false
+		}
+		var ok bool
+		if ctl, ok = sup.Control(server.ID); !ok {
+			return false
+		}
+		if !strings.Contains(kubectl("get", "nodes", "-o", "wide"), recipes.NodeServerAddr.String()) {
+			return false
+		}
+		if seenAt.IsZero() {
+			seenAt = time.Now()
+		}
+		return time.Since(seenAt) > 10*time.Second
 	})
 
 	var token string

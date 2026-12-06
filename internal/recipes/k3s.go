@@ -237,7 +237,11 @@ type K3sVersion struct {
 // K3sVersions are the offline fallback k3s releases used before the registry
 // tag list is loaded (and for mapping kind.yaml node images).
 var K3sVersions = []K3sVersion{
-	{Label: "v1.33 (default)", Image: K3sImage},
+	{Label: "v1.37 (default)", Image: K3sImage},
+	{Label: "v1.36", Image: "rancher/k3s:v1.36.7-k3s1"},
+	{Label: "v1.35", Image: "rancher/k3s:v1.35.11-k3s1"},
+	{Label: "v1.34", Image: "rancher/k3s:v1.34.13-k3s1"},
+	{Label: "v1.33", Image: K3sLegacyImage},
 	{Label: "v1.32", Image: "rancher/k3s:v1.32.3-k3s1"},
 	{Label: "v1.31", Image: "rancher/k3s:v1.31.4-k3s1"},
 }

@@ -58,7 +58,7 @@ type Settings struct {
 	// has both unless they say so.
 	K3sNoServiceLB bool   `json:"k3sNoServiceLB,omitempty"`
 	K3sNoTraefik   bool   `json:"k3sNoTraefik,omitempty"`
-	K3sImage       string `json:"k3sImage,omitempty"`      // rancher/k3s image tag for the Kubernetes cluster; empty: recipes.K3sImage
+	K3sImage       string `json:"k3sImage,omitempty"`      // rancher/k3s image tag for the Kubernetes cluster; empty: the recipe's for the rungvx in use (recipes.K3sImageFor)
 	UpdateChannel  string `json:"updateChannel,omitempty"` // where rungv is updated from: release (default), source
 	RungvGPU       bool   `json:"rungvGpu,omitempty"`      // prefer darwin/arm64 -ext build and install gvx-gpu-renderer
 	SourceRepo     string `json:"sourceRepo,omitempty"`    // git repository for building rungv from source; empty: gfire-sigs/gvx

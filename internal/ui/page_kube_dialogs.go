@@ -148,7 +148,12 @@ func k3sVersionPicker(m *Model, sel ggui.Binding[string], minWidth float64) ggui
 		versions []recipes.K3sVersion
 		loading  bool
 		err      string
+		// old: the rungvx in use is too old to run the release picked.
+		old bool
 	}
+	// One fact of the engine, so that the picker is not built again each
+	// time the engine is looked at.
+	oldRungvx := ggui.Map(m.Engine, func(e Engine) bool { return recipes.OldRungvxForK3s(e.Version.Version) })
 	state := ggui.Derived(func() pickerState {
 		cur := sel.Get()
 		var local []string
@@ -162,6 +167,7 @@ func k3sVersionPicker(m *Model, sel ggui.Binding[string], minWidth float64) ggui
 			versions: recipes.MergeK3sVersions(m.K3sVersions.Get(), local, cur),
 			loading:  m.K3sVersionsLoading.Get(),
 			err:      m.K3sVersionsErr.Get(),
+			old:      oldRungvx.Get() && recipes.K3sNeedsRungvx(cur),
 		}
 	}).WithEqual(nil)
 
@@ -191,7 +197,13 @@ func k3sVersionPicker(m *Model, sel ggui.Binding[string], minWidth float64) ggui
 			}
 			trailing = tip(iconButton(lucide.RefreshCw, tr("Refresh Kubernetes versions"), func() { m.LoadK3sVersions(true) }), tipText)
 		}
-		return widget.Row(dropdown, trailing).Gap(6).Align(widget.AlignCenter)
+		row := widget.Row(dropdown, trailing).Gap(6).Align(widget.AlignCenter)
+		if !st.old {
+			return row
+		}
+		return widget.Column(row,
+			ui.Caption(tr("This release needs rungvx v0.31 or later: on the one in use its pods do not start. Update rungvx in Settings first.")).Size(11.5).Color(colorAmber),
+		).Gap(4)
 	})
 }
 

@@ -19,7 +19,6 @@ import (
 
 	"github.com/ironpark/gvx-desktop/internal/recipes"
 	"github.com/ironpark/gvx-desktop/internal/sandbox"
-	"github.com/ironpark/gvx-desktop/internal/store"
 )
 
 // clusterParts is a cluster as its sandboxes make it: its name, its
@@ -227,7 +226,7 @@ func (m *Model) ChangeClusterVersion(name, img string, reset bool) {
 	m.saveSpecs(specs)
 	if c.Name == recipes.DefaultClusterName {
 		// The next cluster is made with what this one was moved to.
-		m.UpdateSettings(func(s *store.Settings) { s.K3sImage = img })
+		m.SetDefaultK3sImage(img)
 	}
 	tag := recipes.K3sTagOf(img)
 	switch {

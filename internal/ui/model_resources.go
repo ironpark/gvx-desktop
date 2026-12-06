@@ -653,20 +653,26 @@ func (m *Model) K3sImage() string {
 }
 
 // DefaultK3sImage is the rancher/k3s image a new cluster is made with:
-// the one the settings name, or the recipe's.
+// the one the settings name, or the recipe's for the rungvx in use.
 func (m *Model) DefaultK3sImage() string {
 	if img := strings.TrimSpace(ggui.Peek(m.Settings).K3sImage); img != "" {
 		return img
 	}
-	return recipes.K3sImage
+	return m.recipeK3sImage()
+}
+
+// recipeK3sImage is the recipe's own k3s release for the rungvx in use.
+func (m *Model) recipeK3sImage() string {
+	return recipes.K3sImageFor(ggui.Peek(m.Engine).Version.Version)
 }
 
 // SetDefaultK3sImage changes the image new clusters are made with. A
 // cluster that is made keeps its own: ChangeClusterVersion changes that.
 func (m *Model) SetDefaultK3sImage(img string) {
 	img = recipes.NormalizeK3sImage(img)
-	if img == "" {
-		img = recipes.K3sImage
+	if img == m.recipeK3sImage() {
+		// The recipe's own: left unset, the default follows the recipe's.
+		img = ""
 	}
 	m.UpdateSettings(func(s *store.Settings) { s.K3sImage = img })
 }

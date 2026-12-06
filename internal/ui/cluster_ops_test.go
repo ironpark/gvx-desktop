@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
@@ -35,7 +36,16 @@ func TestChangeClusterVersion(t *testing.T) {
 	m, p, k3s := kubeModel(t, true)
 	dev, a1, a2 := twoClusters(t, m, k3s)
 	frames(p)
-	const next, far, old = "rancher/k3s:v1.34.13-k3s1", "rancher/k3s:v1.36.7-k3s1", "rancher/k3s:v1.31.4-k3s1"
+	// Releases by where they stand to the one the cluster is made with:
+	// the next minor version, one further on, and an older one. Nothing
+	// pulls them.
+	_, minor, _, _, ok := recipes.ParseK3sVersion(recipes.K3sTagOf(recipes.K3sImage))
+	if !ok {
+		t.Fatalf("the default %s is not a release", recipes.K3sImage)
+	}
+	next := fmt.Sprintf("rancher/k3s:v1.%d.1-k3s1", minor+1)
+	far := fmt.Sprintf("rancher/k3s:v1.%d.2-k3s1", minor+3)
+	const old = "rancher/k3s:v1.31.4-k3s1"
 
 	m.OpenClusterVersion()
 	if !m.ClusterVersionOpen.Get() || m.ClusterVersionImage.Get() != recipes.K3sImage {

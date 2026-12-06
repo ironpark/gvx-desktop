@@ -1399,8 +1399,11 @@ func kubeSettings(m *Model) ggui.Widget {
 		m.Rows.Get()
 		return m.Traefik()
 	}, m.SetTraefik)
+	// The recipe's default follows the rungvx in use, by its version alone.
+	rungvxVersion := ggui.Map(m.Engine, func(e Engine) string { return e.Version.Version })
 	k3sImg := ggui.Bind(func() string {
 		m.Settings.Get()
+		rungvxVersion.Get()
 		return m.DefaultK3sImage()
 	}, m.SetDefaultK3sImage)
 	ggui.Effect(func() ggui.Cleanup {

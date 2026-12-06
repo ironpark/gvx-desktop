@@ -49,6 +49,29 @@ const NodeIdentityDir = "/etc/rancher/node"
 // with.
 const NodePasswordRejected = "Node password rejected"
 
+// NodeIPsChanged is in the last line a node writes when its address is not
+// the one its Node had as it started: kube-proxy of Kubernetes v1.34 and
+// later ends its process over it, which is k3s's whole, to start again
+// with the address the Node has by then. It happens once, as the server
+// moves onto the nodes' network (WithNodeNetwork).
+const NodeIPsChanged = "NodeIPs changed for the node"
+
+// NodeEndedOverAddress reports that the node spec, whose run is in state
+// st and wrote log, ended by itself over its address (NodeIPsChanged): its
+// Node has the new address by now, and a run started again stays up. The
+// line is among the last of the run that ended, not of one before it.
+func NodeEndedOverAddress(spec sandbox.Spec, st sandbox.State, log []sandbox.LogLine) bool {
+	if !IsKubernetesNode(spec) || st.Status != sandbox.Failed && st.Status != sandbox.Exited {
+		return false
+	}
+	for i := len(log) - 1; i >= max(len(log)-30, 0) && !log[i].Time.Before(st.StartedAt); i-- {
+		if strings.Contains(log[i].Text, NodeIPsChanged) {
+			return true
+		}
+	}
+	return false
+}
+
 // nodeIdentityMount is the volume a node whose data is in volume keeps
 // NodeIdentityDir in.
 func nodeIdentityMount(volume string) sandbox.Mount {

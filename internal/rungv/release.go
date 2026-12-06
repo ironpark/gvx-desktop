@@ -98,6 +98,13 @@ func build(r Release) (Asset, bool) {
 // (devel), is earlier than any that is.
 func Newer(a, b string) bool { return ghrelease.Newer(a, b) }
 
+// Before reports that version is a release's and comes before release. A
+// version that does not read as a release's, as a build from source or one
+// not read yet, is before none: it counts as new.
+func Before(version, release string) bool {
+	return Newer(version, "v0.0.0") && Newer(release, version)
+}
+
 // InstallDir is where Install puts rungv when it has no better place:
 // ~/.gvx/bin, one of the places Locate looks.
 func InstallDir() (string, error) {

@@ -361,6 +361,29 @@ func (m *Model) onSandboxLine(id string, _ sandbox.Stream, line string) {
 	}
 }
 
+// nodeRestartEvery is how often the app starts one node again that ended
+// over its address: once is what it takes, and a node that goes on ending
+// is left ended, for its log to say why.
+const nodeRestartEvery = 2 * time.Minute
+
+// restartNodeOverAddress starts the cluster's node spec again when it has
+// just ended over its address (recipes.NodeEndedOverAddress). It reports a
+// node started again, whose end is not one to tell the user of.
+func (m *Model) restartNodeOverAddress(spec sandbox.Spec) bool {
+	if !recipes.NodeEndedOverAddress(spec, m.sup.State(spec.ID), m.sup.Logs(spec.ID).Snapshot()) {
+		return false
+	}
+	if last, ok := m.nodeRestarted[spec.ID]; ok && time.Since(last) < nodeRestartEvery {
+		return false
+	}
+	if m.nodeRestarted == nil {
+		m.nodeRestarted = map[string]time.Time{}
+	}
+	m.nodeRestarted[spec.ID] = time.Now()
+	m.startSandbox(spec.ID, false)
+	return m.sup.State(spec.ID).Status.Active()
+}
+
 // readmitNode makes the cluster's server forget the password it holds the
 // agent id to, so that its next try joins. The server keeps the password a
 // node's name first joined with and turns away any other; an agent keeps
