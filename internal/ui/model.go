@@ -435,6 +435,8 @@ type Model struct {
 	DockerSSHAgent *ggui.StateValue[bool]
 	// DockerBindSymlinks mirrors Settings.DockerBindSymlinks for reactive UI bindings.
 	DockerBindSymlinks *ggui.StateValue[bool]
+	// DockerBindHostPerms mirrors Settings.DockerBindHostPerms for reactive UI bindings.
+	DockerBindHostPerms *ggui.StateValue[bool]
 	// DockerLink and KubeLink are the contexts docker and kubectl on this
 	// machine reach the recipes' engines through.
 	DockerLink, KubeLink *Link
@@ -603,6 +605,7 @@ type Model struct {
 	dockerExposeLAN                  atomic.Bool
 	dockerSSHAgent                   atomic.Bool
 	dockerBindSymlinks               atomic.Bool
+	dockerBindHostPerms              atomic.Bool
 	sandboxEngine                    sandboxEngine // in-app Docker Engine API (*engine.Engine); tests may replace
 	sandboxEngineGen                 int
 	amd64Gen                         int
@@ -758,6 +761,7 @@ func NewModel(st store.Store, dataDir string) *Model {
 		DockerExposeLAN:     ggui.State(settings.DockerExposeLAN),
 		DockerSSHAgent:      ggui.State(settings.DockerSSHAgent),
 		DockerBindSymlinks:  ggui.State(settings.DockerBindSymlinks),
+		DockerBindHostPerms: ggui.State(settings.DockerBindHostPerms),
 		BundledDocker:       ggui.State(BundledDockerState{}).WithEqual(BundledDockerState.Equal),
 		RungvPath:           ggui.State(RungvPathState{}).WithEqual(RungvPathState.Equal),
 		SelectedContainer:   ggui.State(""),
@@ -962,6 +966,7 @@ func NewModel(st store.Store, dataDir string) *Model {
 	m.dockerExposeLAN.Store(settings.DockerExposeLAN)
 	m.dockerSSHAgent.Store(settings.DockerSSHAgent)
 	m.dockerBindSymlinks.Store(settings.DockerBindSymlinks)
+	m.dockerBindHostPerms.Store(settings.DockerBindHostPerms)
 	m.developerMode.Store(settings.DeveloperMode)
 	m.updateHostInfoSnapshot(settings, Engine{}, false)
 	m.watchAmd64Check()

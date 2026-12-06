@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -85,6 +87,26 @@ func (p PublishedPort) URL() string {
 		host = "127.0.0.1:" + after
 	}
 	return "http://" + host
+}
+
+// DockerHost is the DOCKER_HOST that reaches the Docker engine in the
+// guest through this port, "" of a port that does not lead to a
+// docker.sock of the guest's.
+func (p PublishedPort) DockerHost() string {
+	if path.Base(p.GuestSocket) != "docker.sock" {
+		return ""
+	}
+	if filepath.IsAbs(p.Host) {
+		return "unix://" + filepath.ToSlash(p.Host)
+	}
+	host := p.Host
+	if after, ok := strings.CutPrefix(host, "0.0.0.0:"); ok {
+		host = "127.0.0.1:" + after
+	}
+	if _, _, err := net.SplitHostPort(host); err != nil {
+		return ""
+	}
+	return "tcp://" + host
 }
 
 // State is a snapshot of a sandbox's runtime state.

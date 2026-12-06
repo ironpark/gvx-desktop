@@ -989,6 +989,12 @@ func (m *Model) SetDockerBindSymlinks(on bool) {
 	m.UpdateSettings(func(s *store.Settings) { s.DockerBindSymlinks = on })
 }
 
+// SetDockerBindHostPerms toggles opt-in host permissions (perms=host,
+// rungvx v0.32+) for the folders the Sandbox Engine's containers bind.
+func (m *Model) SetDockerBindHostPerms(on bool) {
+	m.UpdateSettings(func(s *store.Settings) { s.DockerBindHostPerms = on })
+}
+
 // UpdateSettings applies and stores a change of the settings.
 func (m *Model) UpdateSettings(fn func(*store.Settings)) {
 	s := ggui.Peek(m.Settings)
@@ -997,6 +1003,7 @@ func (m *Model) UpdateSettings(fn func(*store.Settings)) {
 	m.dockerExposeLAN.Store(s.DockerExposeLAN)
 	m.dockerSSHAgent.Store(s.DockerSSHAgent)
 	m.dockerBindSymlinks.Store(s.DockerBindSymlinks)
+	m.dockerBindHostPerms.Store(s.DockerBindHostPerms)
 	m.developerMode.Store(s.DeveloperMode)
 	if ggui.Peek(m.DockerExposeLAN) != s.DockerExposeLAN {
 		m.DockerExposeLAN.Set(s.DockerExposeLAN)
@@ -1006,6 +1013,9 @@ func (m *Model) UpdateSettings(fn func(*store.Settings)) {
 	}
 	if ggui.Peek(m.DockerBindSymlinks) != s.DockerBindSymlinks {
 		m.DockerBindSymlinks.Set(s.DockerBindSymlinks)
+	}
+	if ggui.Peek(m.DockerBindHostPerms) != s.DockerBindHostPerms {
+		m.DockerBindHostPerms.Set(s.DockerBindHostPerms)
 	}
 	m.Settings.Set(s)
 	if s.HideOverview && !before.HideOverview {

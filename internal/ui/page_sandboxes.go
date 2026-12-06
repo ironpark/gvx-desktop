@@ -348,7 +348,11 @@ func connectView(m *Model, r Row) ggui.Widget {
 				label += " · " + src
 			}
 			var act ggui.Widget = widget.Box()
-			if url := p.URL(); url != "" {
+			if dh := p.DockerHost(); dh != "" {
+				// A Docker engine in the guest: what a docker CLI here needs to reach it.
+				line := "export DOCKER_HOST=" + dh
+				act = ui.Button(tr("Copy DOCKER_HOST"), func() { m.Copy(line, line) }).Outline().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.Copy, 12))
+			} else if url := p.URL(); url != "" {
 				act = widget.Row(
 					ui.Button(tr("Open"), func() { m.Open(url) }).Outline().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.ExternalLink, 12)),
 					iconButton(lucide.Copy, tr("Copy address"), func() { m.Copy(url, url) }),

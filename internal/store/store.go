@@ -116,6 +116,12 @@ type Settings struct {
 	// created by containers appear as native host symlinks on macOS and Linux
 	// (opt-in; defaults to false).
 	DockerBindSymlinks bool `json:"docker_bind_symlinks,omitempty"`
+	// DockerBindHostPerms mounts the folders Docker containers bind with
+	// rungvx v0.32+ perms=host: modes and groups are those of the host's
+	// own files, and no .gvx_meta is written into the folder. A container
+	// can then not chown what it binds, which the first start of many
+	// database images does (opt-in; defaults to false; not on Windows).
+	DockerBindHostPerms bool `json:"docker_bind_host_perms,omitempty"`
 	// LocalRegistry controls the built-in OCI image registry on 127.0.0.1:5001:
 	// "auto" (default: starts automatically when Docker or Kubernetes is used),
 	// "on" (always running), or "off" (disabled).

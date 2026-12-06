@@ -270,3 +270,22 @@ func TestLiveMountsLeaveOverlaysAndHostPermsToARestart(t *testing.T) {
 		t.Error("mountsEqual: an overlay differs from itself")
 	}
 }
+
+// A port that leads to a docker.sock of the guest's gives the DOCKER_HOST
+// that reaches the engine there, by socket or by address.
+func TestDockerHostOfAPort(t *testing.T) {
+	for _, c := range []struct {
+		p    PublishedPort
+		want string
+	}{
+		{PublishedPort{Host: "/Users/me/dind.sock", GuestSocket: "/var/run/docker.sock", Proto: "unix"}, "unix:///Users/me/dind.sock"},
+		{PublishedPort{Host: "127.0.0.1:2375", GuestSocket: "/run/docker.sock", Proto: "unix"}, "tcp://127.0.0.1:2375"},
+		{PublishedPort{Host: "0.0.0.0:2375", GuestSocket: "/var/run/docker.sock", Proto: "unix"}, "tcp://127.0.0.1:2375"},
+		{PublishedPort{Host: "127.0.0.1:8080", GuestSocket: "/run/app.sock", Proto: "unix"}, ""},
+		{PublishedPort{Host: "127.0.0.1:8080", Guest: 80, Proto: "tcp"}, ""},
+	} {
+		if got := c.p.DockerHost(); got != c.want {
+			t.Errorf("DockerHost of %+v = %q, want %q", c.p, got, c.want)
+		}
+	}
+}
