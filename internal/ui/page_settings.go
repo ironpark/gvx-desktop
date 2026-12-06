@@ -859,7 +859,7 @@ func dockerSettings(m *Model) ggui.Widget {
 		if runtime.GOOS != "windows" {
 			rows = append(rows, settingRow(
 				tr("Keep permissions in the host's own files"),
-				tr("Mounts the folders that new containers bind with perms=host: a chmod in a container changes the file on this computer, and no .gvx_meta is written into the folder. A container can then not chown what it binds, so an image that does at its start, as postgres does with its data folder, fails there: keep such data in a volume. Requires rungvx v0.32+."),
+				tr("Mounts the folders that new containers bind with perms=host: a chmod in a container changes the file on this computer, no .gvx_meta is written into the folder, and a symbolic link made there is a link on this computer too. A container can then not chown what it binds, so an image that does at its start, as postgres does with its data folder, fails there: keep such data in a volume. Requires rungvx v0.32+."),
 				ui.Switch(bindHostPerms, "").Name(tr("Keep permissions in the host's own files")),
 			))
 		}

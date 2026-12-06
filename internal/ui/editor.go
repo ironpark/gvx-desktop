@@ -352,7 +352,7 @@ func editorSheet(m *Model) ggui.Widget {
 		ui.Switch(flag(func(x *Draft) *bool { return &x.AutoStart }), tr("Start when GVX Desktop starts")).Small(),
 		ui.Field(tr("Start again"), ui.Select(d.Field(func(x *Draft) *string { return &x.Restart })).
 			Options(sandbox.RestartPolicies).Format(restartPolicyLabel).Name(tr("Start again"))).
-			Help(tr("What to do when the guest ends by itself: nothing, start it again after an error, or start it again however it ended. The wait doubles from a second to a minute, and it stops after 5 runs in a row that end within 10 seconds. A sandbox you stop stays stopped.")),
+			Help(tr("What to do when the guest ends by itself: nothing, start it again after an error, or start it again however it ended. The wait doubles from a second with each run that ends within 10 seconds, and it stops at the fifth such run in a row. A sandbox you stop stays stopped.")),
 	).Gap(10).Stretch()
 
 	section := func(icon *icons.Glyph, title string, body ggui.Widget) ggui.Widget {
@@ -387,7 +387,12 @@ func editorSheet(m *Model) ggui.Widget {
 			return ggui.Empty()
 		}
 		return widget.Padding(ui.Alert(tr("Needs a newer rungvx"), msg+" "+tr("The sandbox can be saved, and starts once rungvx is updated.")).Icon(icons.Alert).
-			Action(ui.Button(tr("Update rungvx"), func() { m.CloseEditor(); m.GoSettings(SettingsRuntime) }).Outline().Size(ui.ButtonExtraSmall)), 6, 0, 2, 0)
+			Action(ui.Button(tr("Update rungvx"), func() {
+				// With edits not saved the editor asks first, and stays.
+				if m.CloseEditor(); !ggui.Peek(m.EditorOpen) {
+					m.GoSettings(SettingsRuntime)
+				}
+			}).Outline().Size(ui.ButtonExtraSmall)), 6, 0, 2, 0)
 	})
 
 	form := widget.Column(

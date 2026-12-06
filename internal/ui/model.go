@@ -1567,6 +1567,11 @@ func (m *Model) announce(e sandbox.Event) {
 			m.Toasts.Push(ui.Toast(fmt.Sprintf(tr("%s failed (exit %d)"), spec.Name, st.ExitCode), desc).Error().Duration(10*time.Second).
 				Action(tr("Logs"), func() { m.ShowSandbox(e.ID, 0) }))
 		case sandbox.Exited:
+			if gaveUp {
+				m.Toasts.Push(ui.Toast(tr("%s exited", spec.Name), tr("It ended %d times in a row soon after it started, and is not started again.", restartMaxTries)).Warning().Duration(10*time.Second).
+					Action(tr("Logs"), func() { m.ShowSandbox(e.ID, 0) }))
+				break
+			}
 			m.Toasts.Push(ui.Toast(tr("%s exited", spec.Name), tr("The guest command finished with code 0.")).Info())
 		}
 		m.LoadVolumes()
@@ -1903,6 +1908,9 @@ func (m *Model) AskDelete(id string) {
 	}
 	m.Confirm(tr("Delete %s?", spec.Name), text, tr("Delete sandbox"), func() {
 		timeout := time.Duration(ggui.Peek(m.Settings).StopTimeout) * time.Second
+		for _, g := range gone {
+			m.forgetRestart(g)
+		}
 		m.async(func(context.Context) error {
 			var errs []error
 			for _, g := range gone {
@@ -2262,7 +2270,9 @@ func (m *Model) Checkpoint(id string, leaveRunning bool) {
 	var dir string
 	m.async(func(ctx context.Context) error {
 		var err error
-		dir, err = m.sup.Checkpoint(ctx, id, leaveRunning)
+		if dir, err = m.sup.Checkpoint(ctx, id, leaveRunning); err == nil {
+			noteImageDigest(ctx, m.Client(), dir)
+		}
 		return err
 	}, func(err error) {
 		if err != nil {
@@ -2310,6 +2320,7 @@ func (m *Model) Restore(snap sandbox.Snapshot) {
 		m.toastError(tr("Cannot restore"), errors.New(tr("stop %s first", spec.Name)))
 		return
 	}
+	m.forgetRestart(spec.ID)
 	if err := m.sup.Restore(spec, snap.Dir); err != nil {
 		m.toastError(tr("Could not restore %s", spec.Name), err)
 		return

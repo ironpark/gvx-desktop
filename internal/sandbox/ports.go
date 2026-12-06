@@ -17,10 +17,11 @@ import (
 // What rungv writes of the ports it publishes: -p as it starts, and
 // -auto-publish as the guest listens on a port and lets it go.
 var (
-	publishRe = regexp.MustCompile(`^rungvx?: publishing (\S+) -> (\d+)/(\w+)`)
+	// The host side may be a socket's path, which may have spaces.
+	publishRe = regexp.MustCompile(`^rungvx?: publishing (.+?) -> (\d+)/(\w+)`)
 	// publishUnixRe is a port that leads to a Unix socket of the guest's:
 	// rungvx names the host side as an address or as unix:PATH.
-	publishUnixRe = regexp.MustCompile(`^rungvx?: publishing (\S+) -> unix:(\S+)`)
+	publishUnixRe = regexp.MustCompile(`^rungvx?: publishing (.+?) -> unix:(\S+)`)
 	autoPublishRe = regexp.MustCompile(`^gvx: auto-published (\S+) -> (\d+)/(\w+)`)
 	unpublishRe   = regexp.MustCompile(`^gvx: unpublished (\S+) -> (\d+)/(\w+)`)
 	// busyRe is what -auto-publish says of a port the guest listens on

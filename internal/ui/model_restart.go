@@ -9,26 +9,25 @@ import (
 )
 
 // How a sandbox with a restart policy is started again: after a wait that
-// doubles from restartFirstDelay to restartMaxDelay with each run in a row
-// that ended before restartSettled, and no more after restartMaxTries of
-// them, which is a sandbox that cannot start rather than one that fell over.
+// doubles from restartFirstDelay with each run in a row that ended before
+// restartSettled, and no more at the restartMaxTries-th of them, which is
+// a sandbox that cannot start rather than one that fell over.
 const (
 	restartFirstDelay = time.Second
-	restartMaxDelay   = time.Minute
 	restartSettled    = 10 * time.Second
 	restartMaxTries   = 5
 )
 
 // restartState is where a sandbox with a restart policy stands.
 type restartState struct {
-	tries int // runs in a row that ended before restartSettled
+	early int // runs in a row that ended before restartSettled
 	gen   int // changes when a waiting restart is given up
 }
 
 // restartDelay is the wait before a sandbox is started again that ended
-// early tries times in a row before this one.
-func restartDelay(tries int) time.Duration {
-	return min(restartFirstDelay<<min(tries, 16), restartMaxDelay)
+// early times in a row before its last run.
+func restartDelay(early int) time.Duration {
+	return restartFirstDelay << min(max(early, 0), restartMaxTries)
 }
 
 // restartByPolicy starts spec's sandbox again after a wait when its policy
@@ -48,21 +47,24 @@ func (m *Model) restartByPolicy(spec sandbox.Spec, st sandbox.State) (again, gav
 		m.restarts[spec.ID] = rs
 	}
 	if !st.StartedAt.IsZero() && st.ExitedAt.Sub(st.StartedAt) >= restartSettled {
-		rs.tries = 0
+		rs.early = 0
+	} else {
+		rs.early++
 	}
-	if rs.tries >= restartMaxTries {
-		rs.tries = 0
+	rs.gen++ // a restart that waited is this one's now, or no one's
+	if rs.early >= restartMaxTries {
+		rs.early = 0
 		return false, true
 	}
-	delay := restartDelay(rs.tries)
-	rs.tries++
-	rs.gen++
-	id, gen := spec.ID, rs.gen
+	delay := restartDelay(rs.early - 1)
+	id, gen, ended := spec.ID, rs.gen, st.Status
 	m.afterDelay(delay, func() {
 		if rs := m.restarts[id]; rs == nil || rs.gen != gen || m.quitting {
 			return
 		}
-		if spec, ok := m.spec(id); ok && spec.RestartsAfter(sandbox.Failed) {
+		// The policy as it is by now, of the end there was: the user may
+		// have changed it while the restart waited.
+		if spec, ok := m.spec(id); ok && spec.RestartsAfter(ended) && !m.sup.State(id).Status.Active() {
 			m.startSandbox(id, true)
 		}
 	})
@@ -76,11 +78,20 @@ func (m *Model) restartByPolicy(spec sandbox.Spec, st sandbox.State) (again, gav
 }
 
 // forgetRestart calls off the restart a sandbox waits for, and starts its
-// count of early ends again: what a start or a stop by the user does.
+// count of early ends again: what a start, a stop, a restore or a delete
+// by the user does.
 func (m *Model) forgetRestart(id string) {
 	if rs := m.restarts[id]; rs != nil {
-		rs.tries = 0
+		rs.early = 0
 		rs.gen++
+	}
+}
+
+// forgetRestarts calls off every restart that waits: what stopping all
+// the sandboxes does, which the ones that wait are not among.
+func (m *Model) forgetRestarts() {
+	for id := range m.restarts {
+		m.forgetRestart(id)
 	}
 }
 

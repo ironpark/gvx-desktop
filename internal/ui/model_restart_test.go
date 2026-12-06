@@ -1,21 +1,25 @@
 package ui
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/ironpark/gvx-desktop/internal/sandbox"
 )
 
-func TestRestartDelayDoublesToAMinute(t *testing.T) {
-	want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 32 * time.Second, time.Minute, time.Minute}
-	for tries, w := range want {
-		if got := restartDelay(tries); got != w {
-			t.Errorf("restartDelay(%d) = %s, want %s", tries, got, w)
+func TestRestartDelayDoubles(t *testing.T) {
+	want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
+	for early, w := range want {
+		if got := restartDelay(early); got != w {
+			t.Errorf("restartDelay(%d) = %s, want %s", early, got, w)
 		}
 	}
-	if got := restartDelay(1 << 20); got != time.Minute {
-		t.Errorf("restartDelay of many tries = %s", got)
+	if got := restartDelay(-1); got != time.Second {
+		t.Errorf("restartDelay after a run that lasted = %s", got)
+	}
+	if got := restartDelay(1 << 20); got <= 0 {
+		t.Errorf("restartDelay of many early ends = %s", got)
 	}
 }
 
@@ -52,17 +56,19 @@ func TestRestartByPolicy(t *testing.T) {
 		}
 	}
 
+	// The fifth early end in a row is the one it gives up at, as the toast
+	// and the help say, after waits of 1, 2, 4 and 8 seconds.
 	waits = nil
-	for i := range restartMaxTries {
+	for i := range restartMaxTries - 1 {
 		if again, _ := m.restartByPolicy(onFailure, ended(sandbox.Failed, time.Second)); !again {
 			t.Fatalf("early end %d was not started again", i+1)
 		}
 	}
-	if len(waits) != restartMaxTries || waits[0] != time.Second || waits[restartMaxTries-1] != restartDelay(restartMaxTries-1) {
-		t.Errorf("waits = %v", waits)
+	if want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}; !slices.Equal(waits, want) {
+		t.Errorf("waits = %v, want %v", waits, want)
 	}
 	if again, gaveUp := m.restartByPolicy(onFailure, ended(sandbox.Failed, time.Second)); again || !gaveUp {
-		t.Errorf("after %d early ends: again %v, gave up %v", restartMaxTries, again, gaveUp)
+		t.Errorf("at early end %d: again %v, gave up %v", restartMaxTries, again, gaveUp)
 	}
 
 	// A run that lasted starts the count again, and so does the user.
@@ -72,8 +78,17 @@ func TestRestartByPolicy(t *testing.T) {
 	m.restartByPolicy(onFailure, ended(sandbox.Failed, time.Second))
 	m.forgetRestart(onFailure.ID)
 	m.restartByPolicy(onFailure, ended(sandbox.Failed, time.Second))
-	if want := []time.Duration{time.Second, time.Second, 2 * time.Second, time.Second}; len(waits) != 4 || waits[0] != want[0] || waits[1] != want[1] || waits[2] != want[2] || waits[3] != want[3] {
+	if want := []time.Duration{time.Second, time.Second, time.Second, time.Second}; !slices.Equal(waits, want) {
 		t.Errorf("waits = %v, want %v", waits, want)
+	}
+
+	// Stopping every sandbox calls off the restarts that wait, which are
+	// of sandboxes that do not run and so are none it stops.
+	m.restartByPolicy(always, ended(sandbox.Exited, time.Second))
+	gen := m.restarts[always.ID].gen
+	m.forgetRestarts()
+	if m.restarts[always.ID].gen == gen {
+		t.Error("stopping all left a restart waiting")
 	}
 
 	// A restart the user called off, or of a sandbox that is gone, starts

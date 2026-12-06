@@ -447,6 +447,7 @@ func LiveUpdate(running, edited Spec) (u rungv.Update, live bool) {
 	a.NetTXBPS, b.NetTXBPS = 0, 0
 	a.NetRXBPS, b.NetRXBPS = 0, 0
 	a.AutoStart, b.AutoStart = false, false
+	a.Restart, b.Restart = "", "" // the app's own, like AutoStart: no flag of a run
 	a.CreatedAt, b.CreatedAt = time.Time{}, time.Time{}
 	if !a.Equal(b) {
 		return rungv.Update{}, false
@@ -530,6 +531,7 @@ func ComputeLiveDiff(running, edited Spec, st State) (LiveDiff, bool) {
 	a.Ports, b.Ports = nil, nil
 	a.Mounts, b.Mounts = nil, nil
 	a.AutoStart, b.AutoStart = false, false
+	a.Restart, b.Restart = "", "" // the app's own, like AutoStart: no flag of a run
 	a.CreatedAt, b.CreatedAt = time.Time{}, time.Time{}
 	if !a.Equal(b) {
 		return LiveDiff{}, false

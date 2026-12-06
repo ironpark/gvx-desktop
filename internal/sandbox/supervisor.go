@@ -225,7 +225,9 @@ type Supervisor struct {
 	mu       sync.Mutex
 	procs    map[string]*proc
 	starting map[string]Spec
-	logs     map[string]*LogBuffer
+	// held counts, by volume, the holds of HoldVolumes not released yet.
+	held map[string]int
+	logs map[string]*LogBuffer
 }
 
 type proc struct {
@@ -233,6 +235,7 @@ type proc struct {
 	client        *rungv.Client
 	state         State
 	spec          Spec
+	runName       string // the name rungvx runs it under, the spec's unless restored
 	paths         Paths
 	socketIsTCP   bool
 	done          chan struct{}
@@ -509,7 +512,7 @@ func CheckFeatures(spec Spec, feat rungv.Features) error {
 	if spec.UsesUnixGuestPorts() && !feat.UnixGuestPorts {
 		return errors.New("Published ports that lead to a Unix socket of the guest's (HOST:unix:/guest.sock) require rungvx v0.30 or later.")
 	}
-	if spec.UsesHostPerms() && !feat.HostPerms {
+	if spec.UsesPerms() && !feat.HostPerms {
 		return errors.New("Host permissions on bind mounts (perms=host) require rungvx v0.32 or later.")
 	}
 	if spec.UsesHostOverlay() && !feat.HostOverlay {
@@ -556,6 +559,12 @@ func (s *Supervisor) launch(spec Spec, restoreDir string) error {
 	if other := s.volumeHolderLocked(spec); other != "" {
 		s.mu.Unlock()
 		return fmt.Errorf("a volume of %s is in use by the running sandbox %s", spec.Name, other)
+	}
+	for v := range spec.VolumeUses() {
+		if s.held[v] > 0 {
+			s.mu.Unlock()
+			return fmt.Errorf("the volume %s of %s is being written to a snapshot file: start it when that is done", v, spec.Name)
+		}
 	}
 	if s.starting == nil {
 		s.starting = map[string]Spec{}
@@ -637,6 +646,13 @@ func (s *Supervisor) launch(spec Spec, restoreDir string) error {
 		if paths.CheckpointDir != "" {
 			_ = os.Remove(paths.CheckpointDir)
 			paths.CheckpointDir = restoreDir
+		}
+		// rungvx keeps a bundle's host mounts by the name the sandbox ran
+		// under, and restores it under no other: the sandbox may have been
+		// renamed since, or come from another computer where a sandbox of
+		// its name is already.
+		if note, ok := ReadSnapshotNote(restoreDir); ok {
+			run.Name = note.RunName()
 		}
 		args = run.RestoreArgs(restoreDir, paths)
 	} else {
@@ -722,6 +738,7 @@ func (s *Supervisor) launch(spec Spec, restoreDir string) error {
 		cmd:          cmd,
 		client:       client,
 		spec:         spec.Clone(),
+		runName:      run.Name,
 		paths:        paths,
 		socketIsTCP:  paths.ControlSocket == "127.0.0.1:0",
 		done:         make(chan struct{}),
@@ -777,34 +794,71 @@ func (s *Supervisor) launch(spec Spec, restoreDir string) error {
 
 // volumeHolderLocked names a running sandbox that mounts a volume of spec.
 func (s *Supervisor) volumeHolderLocked(spec Spec) string {
-	want := map[string]bool{}
-	for _, v := range spec.Volumes() {
-		want[v] = true
-	}
+	want := spec.VolumeUses()
 	if len(want) == 0 {
 		return ""
 	}
-	for id, p := range s.procs {
-		if id == spec.ID || !p.state.Status.Active() {
-			continue
-		}
-		for _, v := range p.spec.Volumes() {
-			if want[v] {
-				return p.spec.Name
+	// Two sandboxes that only read a volume share it: one of them writing
+	// it is what the other cannot have.
+	clash := func(other Spec) bool {
+		for v, writes := range other.VolumeUses() {
+			if mine, ok := want[v]; ok && (mine || writes) {
+				return true
 			}
+		}
+		return false
+	}
+	for id, p := range s.procs {
+		if id != spec.ID && p.state.Status.Active() && clash(p.spec) {
+			return p.spec.Name
 		}
 	}
 	for id, st := range s.starting {
-		if id == spec.ID {
-			continue
-		}
-		for _, v := range st.Volumes() {
-			if want[v] {
-				return st.Name
-			}
+		if id != spec.ID && clash(st) {
+			return st.Name
 		}
 	}
 	return ""
+}
+
+// HoldVolumes keeps every sandbox that mounts one of the volumes names
+// from starting until release is called, as while their images are copied.
+// It fails, holding nothing, when a sandbox that runs or starts mounts one.
+func (s *Supervisor) HoldVolumes(names []string) (release func(), err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	uses := func(spec Spec) bool {
+		u := spec.VolumeUses()
+		return slices.ContainsFunc(names, func(v string) bool { _, ok := u[v]; return ok })
+	}
+	for _, p := range s.procs {
+		if p.state.Status.Active() && uses(p.spec) {
+			return nil, fmt.Errorf("the sandbox %s has a volume of it open", p.spec.Name)
+		}
+	}
+	for _, st := range s.starting {
+		if uses(st) {
+			return nil, fmt.Errorf("the sandbox %s has a volume of it open", st.Name)
+		}
+	}
+	if s.held == nil {
+		s.held = map[string]int{}
+	}
+	for _, v := range names {
+		s.held[v]++
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			for _, v := range names {
+				if s.held[v]--; s.held[v] <= 0 {
+					delete(s.held, v)
+				}
+			}
+		})
+	}, nil
 }
 
 func (s *Supervisor) pump(id string, p *proc, r io.Reader, stream Stream, wg *sync.WaitGroup) {
@@ -1071,7 +1125,7 @@ func (s *Supervisor) Checkpoint(ctx context.Context, id string, leaveRunning boo
 		return "", errors.New("Resume the sandbox first")
 	}
 	paths := p.paths
-	spec := p.spec
+	note := SnapshotNote{Spec: p.spec.Clone(), Name: p.runName}
 	canStream := p.state.CheckpointStream
 	done := p.done
 	p.checkpointing = true
@@ -1152,9 +1206,10 @@ func (s *Supervisor) Checkpoint(ctx context.Context, id string, leaveRunning boo
 	s.mu.Lock()
 	p.checkpointing = false
 	s.mu.Unlock()
-	// What the sandbox was goes with the bundle: it restores as that, and
-	// leaves the computer as that. A bundle without the note still restores.
-	_ = WriteSnapshotNote(destDir, spec)
+	// What the sandbox was goes with the bundle: it leaves the computer as
+	// that, and restores under the name it had. A bundle without the note
+	// still restores, under the name the sandbox has then.
+	_ = WriteSnapshotNote(destDir, note)
 	s.Logs(id).Add(System, "── Snapshot written")
 	s.notify(Event{ID: id, Kind: EventChanged, State: s.State(id)})
 	return destDir, nil

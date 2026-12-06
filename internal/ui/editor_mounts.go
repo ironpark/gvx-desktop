@@ -48,7 +48,8 @@ func mountSummary(mt sandbox.Mount) string {
 	if mt.Ephemeral {
 		parts = append(parts, tr("discarded at exit"))
 	}
-	if mt.Symlinks == sandbox.SymlinksContained {
+	// With the host's permissions the links are the host's too, said or not.
+	if mt.Symlinks == sandbox.SymlinksContained || mt.Perms == sandbox.PermsHost {
 		parts = append(parts, tr("host symbolic links"))
 	}
 	if mt.Perms == sandbox.PermsHost {
@@ -127,7 +128,7 @@ func mountsEditor(m *Model, d *ggui.StateValue[Draft], asText func() ggui.Widget
 func mountRowView(m *Model, r MountRow) ggui.Widget {
 	where := r.Line
 	note := widget.Text(r.Err).Size(12).Color(colorRed)
-	edit := func() { m.MountsAsText.Set(true) }
+	edit := func() { m.CloseMountForm(); m.MountsAsText.Set(true) }
 	if r.Err == "" {
 		where = r.Mount.Target
 		if r.Mount.Source != "" {

@@ -151,8 +151,11 @@ func (f MountForm) Mount() sandbox.Mount {
 		mt.ReadOnly = f.ReadOnly && !f.Ephemeral
 	case sandbox.MountBind:
 		mt.Source, mt.ReadOnly = src, f.ReadOnly
-		// A switch that is off is rungvx's own "virtual", which needs no writing.
-		if f.Symlinks {
+		// A switch that is off is rungvx's own "virtual", which needs no
+		// writing. With the host's permissions rungvx keeps the links in
+		// the host folder too, whatever the switch says: it is written
+		// out, for the mount to say what it does.
+		if f.Symlinks || f.HostPerms {
 			mt.Symlinks = sandbox.SymlinksContained
 		}
 		if f.HostPerms {

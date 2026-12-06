@@ -1105,6 +1105,7 @@ func (m *Model) StopAllForUpdate(then func()) {
 }
 
 func (m *Model) stopAll(closeEngine bool, then func()) {
+	m.forgetRestarts()
 	timeout := time.Duration(ggui.Peek(m.Settings).StopTimeout) * time.Second
 	id := m.Toasts.Push(ui.Toast(tr("Stopping sandboxes"), tr("Waiting for the guests to exit…")).Loading())
 	m.async(func(context.Context) error {

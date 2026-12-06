@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"runtime"
 	"slices"
 	"testing"
 
@@ -14,7 +15,7 @@ import (
 func TestMountRowsReadTheDraftsLines(t *testing.T) {
 	d := DraftFrom(sandbox.Spec{Name: "dev", Image: "alpine"})
 	d.Volumes = "# data\npgdata:/var/lib/data:size=2g\n\n/scratch:ephemeral"
-	d.Binds = "~/src:/src:ro,perms=host"
+	d.Binds = "~/src:/src:ro,symlinks=contained,perms=host"
 	d.Overlays = "~/project:/work:upper=branch\nbroken"
 	d.Tmpfs = "/tmp:size=64m"
 	rows := mountRows(d)
@@ -32,7 +33,7 @@ func TestMountRowsReadTheDraftsLines(t *testing.T) {
 	if rows[4].Err == "" || rows[4].Line != "broken" {
 		t.Errorf("the line that does not read: %+v", rows[4])
 	}
-	if s := mountSummary(rows[2].Mount); s != "read-only · host permissions" {
+	if s := mountSummary(rows[2].Mount); s != "read-only · host symbolic links · host permissions" {
 		t.Errorf("summary of the bind mount = %q", s)
 	}
 	// Each mount goes through its form and back unchanged.
@@ -56,6 +57,9 @@ func TestMountFormWritesTheDraft(t *testing.T) {
 	m.OpenEditor(sandbox.Spec{Name: "dev", Image: "alpine"})
 	m.Draft.Update(func(d Draft) Draft { d.Volumes = "# data\npgdata:/var/lib/data"; return d })
 
+	if runtime.GOOS == "windows" {
+		t.Skip("the form of this test keeps permissions in the host's files, which Windows has no way to")
+	}
 	m.AddMount(sandbox.MountBind)
 	if f := ggui.Peek(m.MountForm); f.Problem() == "" {
 		t.Error("an empty form has no problem")
@@ -64,7 +68,7 @@ func TestMountFormWritesTheDraft(t *testing.T) {
 	m.MountForm.Update(func(f MountForm) MountForm { f.Source, f.Target, f.HostPerms = "~/src", "/src", true; return f })
 	m.SaveMount()
 	d := ggui.Peek(m.Draft)
-	if d.Binds != "~/src:/src:perms=host" || ggui.Peek(m.MountForm).Open || !ggui.Peek(m.EditorTouched) {
+	if d.Binds != "~/src:/src:symlinks=contained,perms=host" || ggui.Peek(m.MountForm).Open || !ggui.Peek(m.EditorTouched) {
 		t.Fatalf("after adding: binds %q, form %+v", d.Binds, ggui.Peek(m.MountForm))
 	}
 

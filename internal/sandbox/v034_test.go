@@ -1,8 +1,11 @@
 package sandbox
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -207,6 +210,7 @@ func TestPortLinesToGuestSockets(t *testing.T) {
 		"rungvx: publishing unix:/host/h.sock -> unix:/tmp/a.sock",
 		"rungvx: publishing unix:/host/t.sock -> 8000/tcp",
 		"rungvx: publishing 127.0.0.1:29002 -> 8000/tcp",
+		"rungvx: publishing unix:/host/my app/s.sock -> unix:/tmp/b.sock",
 	} {
 		if _, ok := st.portLine(l); !ok {
 			t.Fatalf("portLine(%q) is not a port line", l)
@@ -216,8 +220,11 @@ func TestPortLinesToGuestSockets(t *testing.T) {
 	for _, p := range st.Ports {
 		got[p.Host] = p
 	}
-	if len(got) != 4 {
-		t.Fatalf("ports = %+v, want 4", st.Ports)
+	if len(got) != 5 {
+		t.Fatalf("ports = %+v, want 5", st.Ports)
+	}
+	if p := got["/host/my app/s.sock"]; p.GuestSocket != "/tmp/b.sock" {
+		t.Errorf("port from a host socket with a space in its path = %+v", p)
 	}
 	if p := got["127.0.0.1:29001"]; p.GuestSocket != "/tmp/a.sock" || p.Proto != "unix" || p.Target() != "unix:/tmp/a.sock" || p.URL() != "" {
 		t.Errorf("port to a guest socket = %+v", p)
@@ -274,11 +281,12 @@ func TestLiveMountsLeaveOverlaysAndHostPermsToARestart(t *testing.T) {
 // A port that leads to a docker.sock of the guest's gives the DOCKER_HOST
 // that reaches the engine there, by socket or by address.
 func TestDockerHostOfAPort(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "dind.sock") // absolute as this system writes it
 	for _, c := range []struct {
 		p    PublishedPort
 		want string
 	}{
-		{PublishedPort{Host: "/Users/me/dind.sock", GuestSocket: "/var/run/docker.sock", Proto: "unix"}, "unix:///Users/me/dind.sock"},
+		{PublishedPort{Host: sock, GuestSocket: "/var/run/docker.sock", Proto: "unix"}, "unix://" + filepath.ToSlash(sock)},
 		{PublishedPort{Host: "127.0.0.1:2375", GuestSocket: "/run/docker.sock", Proto: "unix"}, "tcp://127.0.0.1:2375"},
 		{PublishedPort{Host: "0.0.0.0:2375", GuestSocket: "/var/run/docker.sock", Proto: "unix"}, "tcp://127.0.0.1:2375"},
 		{PublishedPort{Host: "127.0.0.1:8080", GuestSocket: "/run/app.sock", Proto: "unix"}, ""},
@@ -287,5 +295,161 @@ func TestDockerHostOfAPort(t *testing.T) {
 		if got := c.p.DockerHost(); got != c.want {
 			t.Errorf("DockerHost of %+v = %q, want %q", c.p, got, c.want)
 		}
+	}
+}
+
+// Sandboxes share a volume that none of them writes, as rungvx lets them:
+// the volume under an overlay, and one mounted read-only.
+func TestVolumesThatAreOnlyReadAreShared(t *testing.T) {
+	over := func(id, upper string) Spec {
+		return Spec{ID: id, Name: id, Image: "alpine", Mounts: []Mount{{Type: MountOverlay, Source: "base", Target: "/data", Upper: upper}}}
+	}
+	uses := over("a", "branch-a").VolumeUses()
+	if len(uses) != 2 || uses["base"] || !uses["branch-a"] {
+		t.Errorf("uses of an overlay = %v", uses)
+	}
+	readOnly := Spec{ID: "r", Name: "r", Image: "alpine", Mounts: []Mount{{Type: MountVolume, Source: "base", Target: "/d", ReadOnly: true}}}
+	writes := Spec{ID: "w", Name: "w", Image: "alpine", Mounts: []Mount{{Type: MountVolume, Source: "base", Target: "/d"}}}
+	root := Spec{ID: "root", Name: "root", Image: "alpine", RootfsVolume: "base"}
+	for _, c := range []struct {
+		name          string
+		running, next Spec
+		clash         bool
+	}{
+		{"two overlays of one base", over("a", "branch-a"), over("b", "branch-b"), false},
+		{"two overlays in memory", over("a", ""), over("b", ""), false},
+		{"an overlay and a read-only mount", over("a", ""), readOnly, false},
+		{"two read-only mounts", readOnly, Spec{ID: "r2", Name: "r2", Image: "alpine", Mounts: readOnly.Mounts}, false},
+		{"two overlays that keep their writes in one volume", over("a", "branch"), over("b", "branch"), true},
+		{"an overlay of a volume that is written", writes, over("b", ""), true},
+		{"a writer of a volume that is read", readOnly, writes, true},
+		{"a root volume that is read", over("a", ""), root, true},
+	} {
+		s := &Supervisor{starting: map[string]Spec{c.running.ID: c.running}}
+		if got := s.volumeHolderLocked(c.next) != ""; got != c.clash {
+			t.Errorf("%s: clash %v, want %v", c.name, got, c.clash)
+		}
+	}
+}
+
+// A hold keeps the sandboxes of a volume from starting while it is copied,
+// and is not given while one of them runs.
+func TestHoldVolumes(t *testing.T) {
+	spec := Spec{ID: "a", Name: "a", Image: "alpine", Mounts: []Mount{{Type: MountOverlay, Source: "base", Target: "/data"}}}
+	s := &Supervisor{starting: map[string]Spec{"a": spec}}
+	if _, err := s.HoldVolumes([]string{"base"}); err == nil {
+		t.Error("held a volume that a starting sandbox reads")
+	}
+	s = &Supervisor{}
+	release, err := s.HoldVolumes([]string{"base", "other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.held["base"] != 1 {
+		t.Errorf("held = %v", s.held)
+	}
+	release()
+	release() // once is all it does
+	if len(s.held) != 0 {
+		t.Errorf("after release: %v", s.held)
+	}
+}
+
+// What rungvx refuses of these options is refused before a start, and a
+// port to a socket of the guest's needs no network of the guest's.
+func TestValidationFollowsRungvx(t *testing.T) {
+	base := Spec{Name: "a", Image: "alpine"}
+	with := func(f func(*Spec)) Spec { s := base.Clone(); f(&s); return s }
+	for name, s := range map[string]Spec{
+		"a umask past 0777": with(func(s *Spec) { s.Umask = "1000" }),
+		"perms=host with virtual symbolic links": with(func(s *Spec) {
+			s.Mounts = []Mount{{Type: MountBind, Source: "/tmp", Target: "/src", Perms: PermsHost, Symlinks: SymlinksVirtual}}
+		}),
+		"two overlays with one upper": with(func(s *Spec) {
+			s.Mounts = []Mount{{Type: MountOverlay, Source: "a", Target: "/a", Upper: "up"}, {Type: MountOverlay, Source: "b", Target: "/b", Upper: "up"}}
+		}),
+		"the root volume as an upper": with(func(s *Spec) {
+			s.RootfsVolume = "root"
+			s.Mounts = []Mount{{Type: MountOverlay, Source: "a", Target: "/a", Upper: "root"}}
+		}),
+		"a TCP port without a network": with(func(s *Spec) { s.Network, s.Ports = "none", []string{"8080:80"} }),
+	} {
+		if runtime.GOOS == "windows" && strings.Contains(name, "perms=host") {
+			continue // refused there for another reason
+		}
+		if err := s.Validate(); err == nil {
+			t.Errorf("%s passed validation", name)
+		}
+	}
+	for name, s := range map[string]Spec{
+		"umask 0777": with(func(s *Spec) { s.Umask = "0777" }),
+		"umask 22":   with(func(s *Spec) { s.Umask = "22" }),
+		"a port to a guest socket without a network": with(func(s *Spec) {
+			s.Network, s.Ports = "none", []string{"127.0.0.1:2375:unix:/var/run/docker.sock"}
+		}),
+	} {
+		if err := s.Validate(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// One file mounted by itself keeps no permissions of the host's.
+	one := filepath.Join(t.TempDir(), "one.conf")
+	_ = os.WriteFile(one, nil, 0o600)
+	if runtime.GOOS != "windows" {
+		file := with(func(s *Spec) {
+			s.Mounts = []Mount{{Type: MountBind, Source: one, Target: "/etc/one.conf", Perms: PermsHost}}
+		})
+		folder := with(func(s *Spec) {
+			s.Mounts = []Mount{{Type: MountBind, Source: filepath.Dir(one), Target: "/etc/one", Perms: PermsHost}}
+		})
+		if err := file.Prepare(); err == nil || folder.Prepare() != nil {
+			t.Errorf("perms=host of one file: %v, of a folder: %v", err, folder.Prepare())
+		}
+	}
+	// A perms mode is an option a rungvx before v0.32 does not take, the
+	// default one written out as much as the other.
+	virtual := with(func(s *Spec) {
+		s.Mounts = []Mount{{Type: MountBind, Source: "/tmp", Target: "/src", Perms: SymlinksVirtual}}
+	})
+	if err := CheckFeatures(virtual, rungv.Features{}); err == nil || !strings.Contains(err.Error(), "v0.32") {
+		t.Errorf("perms=virtual on an old rungvx: %v", err)
+	}
+	// A restart policy is the app's own, and no change of a run.
+	running := with(func(s *Spec) { s.Memory = "1g" })
+	edited := with(func(s *Spec) { s.Memory, s.Restart = "1g", RestartAlways })
+	if _, ok := ComputeLiveDiff(running, edited, State{}); !ok {
+		t.Error("a change of the restart policy alone asks for a restart")
+	}
+	if _, ok := LiveUpdate(running, edited); !ok {
+		t.Error("a change of the restart policy alone is no live update")
+	}
+}
+
+// A bundle restores under the name it was taken with, which rungvx keeps
+// its host mounts by, whatever the sandbox is called by then.
+func TestRestoreRunsUnderTheNameOfTheBundle(t *testing.T) {
+	dir := t.TempDir()
+	renamed := Spec{ID: "a", Name: "db-2", Image: "alpine"}
+	if n := (SnapshotNote{Spec: Spec{Name: "db", Image: "alpine"}}).RunName(); n != "db" {
+		t.Errorf("the name of a note = %q", n)
+	}
+	if n := (SnapshotNote{Spec: renamed, Name: "db"}).RunName(); n != "db" {
+		t.Errorf("the name of a note that says another = %q", n)
+	}
+	if n := (SnapshotNote{Spec: renamed, Name: "--evil"}).RunName(); n != "db-2" {
+		t.Errorf("the name of a note that says no name = %q", n)
+	}
+	if err := WriteSnapshotNote(dir, SnapshotNote{Spec: renamed, Name: "db"}); err != nil {
+		t.Fatal(err)
+	}
+	note, ok := ReadSnapshotNote(dir)
+	if !ok {
+		t.Fatal("the note does not read")
+	}
+	run := renamed
+	run.Name = note.RunName()
+	args := run.RestoreArgs(dir, Paths{})
+	if i := slices.Index(args, "--name"); i < 0 || args[i+1] != "db" {
+		t.Errorf("restore arguments = %v", args)
 	}
 }

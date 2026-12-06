@@ -127,3 +127,24 @@ func TestDraftWarningNamesTheRungvxNeeded(t *testing.T) {
 		t.Errorf("warning before a rungvx answered = %q", got)
 	}
 }
+
+// The line that sets DOCKER_HOST is one the shell of this computer takes.
+func TestDockerHostLine(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		if got := dockerHostLine("tcp://127.0.0.1:2375"); got != "$env:DOCKER_HOST = 'tcp://127.0.0.1:2375'" {
+			t.Errorf("on Windows: %q", got)
+		}
+		return
+	}
+	for value, want := range map[string]string{
+		"tcp://127.0.0.1:2375":                     "export DOCKER_HOST=tcp://127.0.0.1:2375",
+		"unix:///Users/me/dind.sock":               "export DOCKER_HOST=unix:///Users/me/dind.sock",
+		"unix:///Users/me/Application Support/d.s": "export DOCKER_HOST='unix:///Users/me/Application Support/d.s'",
+		"unix:///Users/me/it's/d.sock":             `export DOCKER_HOST='unix:///Users/me/it'\''s/d.sock'`,
+		"unix:///tmp/$(touch x)/d.sock":            "export DOCKER_HOST='unix:///tmp/$(touch x)/d.sock'",
+	} {
+		if got := dockerHostLine(value); got != want {
+			t.Errorf("dockerHostLine(%q) = %q, want %q", value, got, want)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"archive/tar"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -28,6 +29,7 @@ const (
 	snapshotFileFormat = 1
 	snapshotHeadName   = "snapshot.json"
 	snapshotBundleDir  = "bundle/"
+	snapshotManifest   = snapshotBundleDir + "manifest.json"
 	snapshotVolumeDir  = "volumes/"
 	volumeImageExt     = ".ext4"
 
@@ -37,14 +39,30 @@ const (
 )
 
 // SnapshotNote is what the app notes in a bundle when it is taken: the
-// sandbox as it was then, which is what the bundle restores as.
+// sandbox as it was then, which is what the bundle leaves the computer as.
+// A restore runs the sandbox as it is by then, under the name noted.
 type SnapshotNote struct {
 	Spec Spec `json:"spec"`
+	// Name is what rungvx ran the sandbox as when the bundle was taken,
+	// when that is not Spec.Name: rungvx keeps the bundle's host mounts
+	// by it, and restores the bundle under no other.
+	Name string `json:"name,omitempty"`
+	// ImageDigest is the digest of the image the sandbox ran, when the
+	// app knew it: the bundle restores over that image's layers only.
+	ImageDigest string `json:"imageDigest,omitempty"`
 }
 
-// WriteSnapshotNote notes spec in the bundle at dir.
-func WriteSnapshotNote(dir string, spec Spec) error {
-	data, err := json.MarshalIndent(SnapshotNote{Spec: spec}, "", "  ")
+// RunName is the name rungvx restores the bundle under.
+func (n SnapshotNote) RunName() string {
+	if nameRe.MatchString(n.Name) {
+		return n.Name
+	}
+	return n.Spec.Name
+}
+
+// WriteSnapshotNote writes note in the bundle at dir.
+func WriteSnapshotNote(dir string, note SnapshotNote) error {
+	data, err := json.MarshalIndent(note, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -68,6 +86,9 @@ type SnapshotHead struct {
 	Exported time.Time `json:"exported"`
 	Name     string    `json:"name"`  // the bundle's name
 	Taken    time.Time `json:"taken"` // when the snapshot was taken
+	// RunName is what rungvx ran the sandbox as when the bundle was taken,
+	// the only name the bundle restores under. Empty is Spec.Name.
+	RunName string `json:"runName,omitempty"`
 	// GOOS, GOARCH and Platform are where the bundle was taken, from its
 	// manifest: rungvx restores it only on the same.
 	GOOS     string `json:"goos"`
@@ -114,9 +135,27 @@ func ExportSnapshot(ctx context.Context, dest string, head SnapshotHead, bundleD
 		return err
 	}
 	for _, f := range files {
-		if info, err := f.Info(); err == nil && info.Mode().IsRegular() && f.Name() != snapshotNoteName {
-			entries = append(entries, entry{snapshotBundleDir + f.Name(), filepath.Join(bundleDir, f.Name()), info.Size()})
+		// What a file manager leaves in a folder it showed is no part of
+		// the bundle, and an import refuses it.
+		info, err := f.Info()
+		if err != nil || !info.Mode().IsRegular() || f.Name() == snapshotNoteName || strings.HasPrefix(f.Name(), ".") {
+			continue
 		}
+		if !nameRe.MatchString(f.Name()) {
+			return fmt.Errorf("the snapshot holds a file that cannot be exported: %s", f.Name())
+		}
+		entries = append(entries, entry{snapshotBundleDir + f.Name(), filepath.Join(bundleDir, f.Name()), info.Size()})
+	}
+	// The manifest goes first, so that a reader knows what the bundle
+	// reaches of a computer before it unpacks anything.
+	slices.SortStableFunc(entries, func(a, b entry) int {
+		return cmp.Compare(b2i(a.name != snapshotManifest), b2i(b.name != snapshotManifest))
+	})
+	if len(entries) == 0 || entries[0].name != snapshotManifest {
+		return errors.New("the snapshot has no manifest, and cannot be exported")
+	}
+	if len(entries) > snapshotMaxBundleFiles {
+		return fmt.Errorf("the snapshot holds more files than a snapshot file takes (%d)", snapshotMaxBundleFiles)
 	}
 	head.Volumes = nil
 	for name, file := range volumes {
@@ -137,11 +176,13 @@ func ExportSnapshot(ctx context.Context, dest string, head SnapshotHead, bundleD
 		return err
 	}
 
-	part := dest + ".part"
-	out, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	// A file of its own beside dest, which no other export writes and
+	// which was no one's before.
+	out, err := os.CreateTemp(filepath.Dir(dest), filepath.Base(dest)+".*.part")
 	if err != nil {
 		return err
 	}
+	part := out.Name()
 	defer func() {
 		if cerr := out.Close(); err == nil {
 			err = cerr
@@ -169,9 +210,12 @@ func ExportSnapshot(ctx context.Context, dest string, head SnapshotHead, bundleD
 		if err != nil {
 			return err
 		}
-		// A file that grew since it was measured is cut to its measure,
-		// and one that shrank fails the entry: neither is a snapshot.
-		_, err = io.Copy(tw, ctxReader{ctx, io.LimitReader(in, e.size)})
+		// A file that is another size by the time it is read was written
+		// meanwhile, and what was copied of it is no snapshot.
+		n, err := io.Copy(tw, ctxReader{ctx, io.LimitReader(in, e.size)})
+		if info, serr := in.Stat(); err == nil && (serr != nil || n != e.size || info.Size() != e.size) {
+			err = fmt.Errorf("%s changed while it was written: nothing may use the sandbox's volumes during an export", filepath.Base(e.file))
+		}
 		in.Close()
 		if err != nil {
 			return err
@@ -183,27 +227,51 @@ func ExportSnapshot(ctx context.Context, dest string, head SnapshotHead, bundleD
 	return zw.Close()
 }
 
-// ReadSnapshotHead reads what the snapshot file at file holds.
-func ReadSnapshotHead(file string) (SnapshotHead, error) {
+// ReadSnapshotHead reads what the snapshot file at file holds, and the
+// host paths a restore of its bundle attaches by itself (BundleAttaches).
+func ReadSnapshotHead(file string) (head SnapshotHead, attaches []string, err error) {
 	in, err := os.Open(file)
 	if err != nil {
-		return SnapshotHead{}, err
+		return SnapshotHead{}, nil, err
 	}
 	defer in.Close()
-	tr, err := snapshotReader(in)
+	tr, _, err := snapshotReader(in)
 	if err != nil {
-		return SnapshotHead{}, err
+		return SnapshotHead{}, nil, err
 	}
-	return readSnapshotHead(tr)
+	if head, err = readSnapshotHead(tr); err != nil {
+		return SnapshotHead{}, nil, err
+	}
+	// The manifest is the entry after the head.
+	h, err := tr.Next()
+	if err != nil || path.Clean(h.Name) != snapshotManifest || h.Typeflag != tar.TypeReg || h.Size > maxRestoreManifestBytes {
+		return SnapshotHead{}, nil, errNotSnapshot
+	}
+	data, err := io.ReadAll(tr)
+	if err != nil {
+		return SnapshotHead{}, nil, errNotSnapshot
+	}
+	return head, manifestAttaches(data), nil
 }
 
-func snapshotReader(in io.Reader) (*tar.Reader, error) {
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func snapshotReader(in io.Reader) (*tar.Reader, *gzip.Reader, error) {
 	zr, err := gzip.NewReader(in)
 	if err != nil {
-		return nil, errNotSnapshot
+		return nil, nil, errNotSnapshot
 	}
-	return tar.NewReader(zr), nil
+	return tar.NewReader(zr), zr, nil
 }
+
+// snapshotMaxBundleFiles is more files than a bundle of rungvx's holds,
+// which are four in v0.34: a file with more is not a snapshot.
+const snapshotMaxBundleFiles = 64
 
 var errNotSnapshot = errors.New("this is not a snapshot file of GVX Desktop")
 
@@ -220,7 +288,7 @@ func readSnapshotHead(tr *tar.Reader) (SnapshotHead, error) {
 	if head.Format > snapshotFileFormat {
 		return head, errors.New("this snapshot file was written by a newer GVX Desktop: update the app to import it")
 	}
-	if head.Spec.Image == "" {
+	if head.Spec.Image == "" || head.Bytes < 0 || (head.RunName != "" && !nameRe.MatchString(head.RunName)) {
 		return head, errNotSnapshot
 	}
 	for _, v := range head.Volumes {
@@ -233,21 +301,27 @@ func readSnapshotHead(tr *tar.Reader) (SnapshotHead, error) {
 
 // ImportSnapshot unpacks the snapshot file at file: its bundle into
 // bundleDir, which it makes, and each volume image to the path volumePath
-// gives for its name, where nothing may be yet. What it wrote is taken
-// away again when it fails.
-func ImportSnapshot(ctx context.Context, file, bundleDir string, volumePath func(name string) string) (err error) {
+// gives for its name, where nothing may be yet, and writes note in the
+// bundle. The file must still be the one ReadSnapshotHead read want and
+// attaches of, and hold what its head says and no more: a file from
+// someone else is believed in nothing. What was written is taken away
+// again when it fails.
+func ImportSnapshot(ctx context.Context, file string, want SnapshotHead, attaches []string, bundleDir string, volumePath func(name string) string, note SnapshotNote) (err error) {
 	in, err := os.Open(file)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	tr, err := snapshotReader(in)
+	tr, zr, err := snapshotReader(in)
 	if err != nil {
 		return err
 	}
 	head, err := readSnapshotHead(tr)
 	if err != nil {
 		return err
+	}
+	if a, _ := json.Marshal(head); !slices.Equal(a, mustJSON(want)) {
+		return errors.New("the snapshot file changed since it was read: choose it again")
 	}
 	if err := os.MkdirAll(filepath.Dir(bundleDir), 0o700); err != nil {
 		return err
@@ -259,12 +333,16 @@ func ImportSnapshot(ctx context.Context, file, bundleDir string, volumePath func
 	defer func() {
 		if err != nil {
 			_ = os.RemoveAll(bundleDir)
+			_ = os.Remove(filepath.Dir(bundleDir)) // when the bundle was all it held
 			for _, f := range wrote {
 				_ = os.Remove(f)
 			}
 		}
 	}()
+	errTooMuch := errors.New("the snapshot file holds more than it says, and is not imported")
+	left := head.Bytes // what the file may still unpack to
 	got := map[string]bool{}
+	bundled := 0
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -279,8 +357,14 @@ func ImportSnapshot(ctx context.Context, file, bundleDir string, volumePath func
 			return errNotSnapshot
 		case strings.HasPrefix(name, snapshotBundleDir):
 			base := strings.TrimPrefix(name, snapshotBundleDir)
-			if base == "" || base != filepath.Base(base) || strings.HasPrefix(base, ".") || base == snapshotNoteName {
+			if !nameRe.MatchString(base) || base == snapshotNoteName {
 				return errNotSnapshot
+			}
+			if bundled++; bundled > snapshotMaxBundleFiles {
+				return errTooMuch
+			}
+			if (bundled == 1) != (name == snapshotManifest) || (bundled == 1 && len(got) > 0) {
+				return errNotSnapshot // the manifest is first, and there is one
 			}
 			dest = filepath.Join(bundleDir, base)
 		case strings.HasPrefix(name, snapshotVolumeDir) && strings.HasSuffix(name, volumeImageExt):
@@ -296,6 +380,10 @@ func ImportSnapshot(ctx context.Context, file, bundleDir string, volumePath func
 		default:
 			return errNotSnapshot
 		}
+		if h.Size < 0 || h.Size > left {
+			return errTooMuch
+		}
+		left -= h.Size
 		out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
 			return err
@@ -309,10 +397,30 @@ func ImportSnapshot(ctx context.Context, file, bundleDir string, volumePath func
 			return err
 		}
 	}
-	if len(got) != len(head.Volumes) || !bundleComplete(bundleDir) {
+	// The end of the compressed stream is where its checksum is, which
+	// says whether what was unpacked is what was packed.
+	if _, err := io.Copy(io.Discard, ctxReader{ctx, zr}); err != nil {
+		return fmt.Errorf("the snapshot file is damaged: %w", err)
+	}
+	if len(got) != len(head.Volumes) {
 		return errors.New("the snapshot file is damaged: it ends before its last part")
 	}
-	return WriteSnapshotNote(bundleDir, head.Spec)
+	if !bundleComplete(bundleDir) {
+		return errors.New("the snapshot file is not whole: it has no manifest")
+	}
+	if !slices.Equal(BundleAttaches(bundleDir), attaches) {
+		return errors.New("the snapshot file changed since it was read: choose it again")
+	}
+	// The manifest is the newest of an import, as it is of a snapshot: a
+	// volume written later than it is one the bundle no longer restores over.
+	now := time.Now()
+	_ = os.Chtimes(filepath.Join(bundleDir, "manifest.json"), now, now)
+	return WriteSnapshotNote(bundleDir, note)
+}
+
+func mustJSON(v any) []byte {
+	data, _ := json.Marshal(v)
+	return data
 }
 
 // ctxReader reads from r until ctx ends.

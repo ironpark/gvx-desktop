@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -350,7 +351,7 @@ func connectView(m *Model, r Row) ggui.Widget {
 			var act ggui.Widget = widget.Box()
 			if dh := p.DockerHost(); dh != "" {
 				// A Docker engine in the guest: what a docker CLI here needs to reach it.
-				line := "export DOCKER_HOST=" + dh
+				line := dockerHostLine(dh)
 				act = ui.Button(tr("Copy DOCKER_HOST"), func() { m.Copy(line, line) }).Outline().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.Copy, 12))
 			} else if url := p.URL(); url != "" {
 				act = widget.Row(
@@ -698,4 +699,19 @@ func portSourceLabel(source string) string {
 		return tr("added")
 	}
 	return ""
+}
+
+// dockerHostLine is the line that sets DOCKER_HOST to value in the shell
+// people use on this computer: PowerShell's on Windows, and elsewhere a
+// POSIX shell's, quoted when the value has more than a URL's plain letters.
+func dockerHostLine(value string) string {
+	if runtime.GOOS == "windows" {
+		return "$env:DOCKER_HOST = '" + strings.ReplaceAll(value, "'", "''") + "'"
+	}
+	if strings.ContainsFunc(value, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/:._-[]@%+,", r))
+	}) {
+		value = "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+	}
+	return "export DOCKER_HOST=" + value
 }

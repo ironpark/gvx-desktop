@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"image/png"
@@ -8,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -347,6 +349,36 @@ func renderAll(tmp, out, lang string) error {
 			})
 			m.SnapshotsLoaded.Set(true)
 			m.Page.Set(ui.PageSnapshots)
+		}},
+		// What is asked before a snapshot file is imported: a file written
+		// here as an export writes it, of a sandbox that reaches folders,
+		// a variable and flags of the computer.
+		{"snapshot-import-confirm", func(m *ui.Model) {
+			dir, err := os.MkdirTemp("", "gvx-render-snapshot")
+			if err != nil {
+				return
+			}
+			defer os.RemoveAll(dir) // the question is asked of what was read
+			manifest := `{"version":1,"goos":"` + runtime.GOOS + `","goarch":"` + runtime.GOARCH + `","mounts":[{"type":"bind","guest_path":"/live","dynamic":true,"label":"/Users/me/notes"}]}`
+			_ = os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifest), 0o600)
+			_ = os.WriteFile(filepath.Join(dir, "state.img"), make([]byte, 1<<20), 0o600)
+			vol := filepath.Join(dir, "volumes", "pgdata-team.ext4")
+			_ = os.MkdirAll(filepath.Dir(vol), 0o700)
+			_ = os.WriteFile(vol, make([]byte, 4<<20), 0o600)
+			head := sandbox.SnapshotHead{Name: "20261207-101500", Taken: now.Add(-2 * time.Hour), GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
+				Spec: sandbox.Spec{Name: "postgres-team", Image: "postgres:17", Env: []string{"POSTGRES_DB=app", "PGPASSWORD"}, EnvFiles: []string{"/Users/me/project/.env"},
+					Ports: []string{"5432:5432"}, ExtraArgs: "--tune fs.image_volume.max_copy_bytes=4GiB",
+					Mounts: []sandbox.Mount{
+						{Type: sandbox.MountVolume, Source: "pgdata-team", Target: "/var/lib/postgresql/data"},
+						{Type: sandbox.MountBind, Source: "/Users/me/project/sql", Target: "/docker-entrypoint-initdb.d", ReadOnly: true},
+					}}}
+			file := filepath.Join(dir, "postgres-team"+sandbox.SnapshotFileExt)
+			if err := sandbox.ExportSnapshot(context.Background(), file, head, dir, map[string]string{"pgdata-team": vol}); err != nil {
+				return
+			}
+			m.Engine.Update(func(e ui.Engine) ui.Engine { e.Info.VolumeDir = filepath.Join(dir, "here"); return e })
+			m.Page.Set(ui.PageSnapshots)
+			m.AskImportSnapshot(file)
 		}},
 		{"snapshots-empty", func(m *ui.Model) {
 			m.Snapshots.Set(nil)
