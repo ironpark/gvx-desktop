@@ -624,7 +624,7 @@ func ComputeLiveDiff(running, edited Spec, st State) (LiveDiff, bool) {
 		case MountTmpfs:
 			return st.Control
 		case MountBind:
-			return st.Control && (st.BindAttach || st.LiveMounts) && m.Symlinks == ""
+			return st.Control && (st.BindAttach || st.LiveMounts) && m.Symlinks == "" && m.Perms == ""
 		case MountVolume:
 			return st.Control && st.VolumeAttach && !m.Ephemeral && m.Size == ""
 		default:
@@ -663,10 +663,11 @@ func ComputeLiveDiff(running, edited Spec, st State) (LiveDiff, bool) {
 }
 
 func mountsEqual(a, b Mount) bool {
-	if a.Type != b.Type || a.Target != b.Target || a.ReadOnly != b.ReadOnly || a.Size != b.Size || a.Ephemeral != b.Ephemeral || a.Symlinks != b.Symlinks {
+	if a.Type != b.Type || a.Target != b.Target || a.ReadOnly != b.ReadOnly || a.Size != b.Size || a.Ephemeral != b.Ephemeral || a.Symlinks != b.Symlinks ||
+		a.Perms != b.Perms || a.Upper != b.Upper {
 		return false
 	}
-	if a.Type == MountBind {
+	if a.Type == MountBind || a.HostBase() || b.HostBase() {
 		return rungv.ExpandHome(a.Source) == rungv.ExpandHome(b.Source)
 	}
 	return a.Source == b.Source

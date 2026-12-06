@@ -812,7 +812,7 @@ func (s *hostAPIServer) sandboxInfoFor(spec sandbox.Spec) extsdk.SandboxInfo {
 		paused = st.Paused
 		for _, p := range st.Ports {
 			if p.Host != "" {
-				ports = append(ports, fmt.Sprintf("%s:%d/%s", p.Host, p.Guest, p.Proto))
+				ports = append(ports, p.Host+":"+p.Target())
 			}
 		}
 	}

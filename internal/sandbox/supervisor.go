@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -56,10 +57,22 @@ func (s Status) Active() bool { return s == Starting || s == Running || s == Sto
 type PublishedPort struct {
 	Host  string // 127.0.0.1:8080, or a socket path
 	Guest int
-	Proto string // tcp, udp
+	// GuestSocket is the Unix socket of the guest's the endpoint leads to,
+	// in place of the port Guest, when Proto is unix (rungvx v0.30+).
+	GuestSocket string
+	Proto       string // tcp, udp, unix
 	// Source is what published it: static (-p at start), auto (rungv's
 	// -auto-publish, as the guest listened on it), or dynamic (port add).
 	Source string
+}
+
+// Target names what the endpoint leads to in the guest: its port with the
+// protocol, as 80/tcp, or its Unix socket, as unix:/run/app.sock.
+func (p PublishedPort) Target() string {
+	if p.GuestSocket != "" {
+		return "unix:" + p.GuestSocket
+	}
+	return strconv.Itoa(p.Guest) + "/" + cmp.Or(p.Proto, "tcp")
 }
 
 // URL is an address a browser can open, or "" for a socket or UDP port.
@@ -467,6 +480,21 @@ func checkSpecFeatures(spec Spec, feat rungv.Features) error {
 	}
 	if spec.UsesBindSymlinks() && !feat.BindSymlinks {
 		return errors.New("Host symbolic links in bind mounts (symlinks=contained) require rungvx v0.26 or later.")
+	}
+	if spec.UsesUnixGuestPorts() && !feat.UnixGuestPorts {
+		return errors.New("Published ports that lead to a Unix socket of the guest's (HOST:unix:/guest.sock) require rungvx v0.30 or later.")
+	}
+	if spec.UsesHostPerms() && !feat.HostPerms {
+		return errors.New("Host permissions on bind mounts (perms=host) require rungvx v0.32 or later.")
+	}
+	if spec.UsesHostOverlay() && !feat.HostOverlay {
+		return errors.New("Copy-on-write mounts over a host folder require rungvx v0.32 or later.")
+	}
+	if strings.TrimSpace(spec.Umask) != "" && !feat.Umask {
+		return errors.New("A umask for the guest (--umask) requires rungvx v0.32 or later.")
+	}
+	if spec.UsesCPUProfile() && !feat.CPUProfile {
+		return errors.New("CPU profiles (--cpu-profile) require rungvx v0.34 or later.")
 	}
 	if spec.UsesVolumeOptions() && !feat.VolumeOptions {
 		return errors.New("Volume size limits and ephemeral volumes require rungvx v0.22 or later.")

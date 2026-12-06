@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/ironpark/ggui"
@@ -30,7 +31,11 @@ func portsSummary(r Row) string {
 				parts = append(parts, fmt.Sprintf("+%d", len(r.State.Ports)-3))
 				break
 			}
-			parts = append(parts, fmt.Sprintf("%s→%d", shortHost(p.Host), p.Guest))
+			guest := strconv.Itoa(p.Guest)
+			if p.GuestSocket != "" {
+				guest = shortHost(p.GuestSocket)
+			}
+			parts = append(parts, shortHost(p.Host)+"→"+guest)
 		}
 		return strings.Join(parts, ", ")
 	}
@@ -337,7 +342,7 @@ func connectView(m *Model, r Row) ggui.Widget {
 	parts = append(parts, sectionTitle(tr("Published ports"), note))
 	if r.State.Status.Active() && (len(r.State.Ports) > 0 || len(r.State.Busy) > 0) {
 		for _, p := range r.State.Ports {
-			label := fmt.Sprintf("%s → %d/%s", p.Host, p.Guest, p.Proto)
+			label := p.Host + " → " + p.Target()
 			if src := portSourceLabel(p.Source); src != "" {
 				label += " · " + src
 			}
@@ -442,6 +447,12 @@ func configView(m *Model, s sandbox.Spec) ggui.Widget {
 			if mt.Symlinks != "" {
 				opts = append(opts, "symlinks="+mt.Symlinks)
 			}
+			if mt.Perms != "" {
+				opts = append(opts, "perms="+mt.Perms)
+			}
+			if mt.Upper != "" {
+				opts = append(opts, "upper="+mt.Upper)
+			}
 			suffix := ""
 			if len(opts) > 0 {
 				suffix = " (" + strings.Join(opts, ", ") + ")"
@@ -453,7 +464,10 @@ func configView(m *Model, s sandbox.Spec) ggui.Widget {
 			mounts = append(mounts, fmt.Sprintf("%s %s → %s%s", mt.Type, src, mt.Target, suffix))
 		}
 	}
-	if s.Workspace != "" {
+	switch {
+	case s.Workspace != "" && s.WorkspaceOverlay:
+		mounts = append(mounts, tr("workspace %s → /workspace (changes kept in memory)", s.Workspace))
+	case s.Workspace != "":
 		mounts = append(mounts, tr("workspace %s → /workspace", s.Workspace))
 	}
 	if s.RootfsVolume != "" {

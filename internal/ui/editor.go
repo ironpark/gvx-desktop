@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image/color"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -161,7 +162,7 @@ func editorSheet(m *Model) ggui.Widget {
 	ports := widget.Column(
 		ui.Field(tr("Published ports"), ui.TextField(str(func(x *Draft) *string { return &x.Ports })).Multiline().Lines(3).
 			Placeholder("8080:80\n127.0.0.1:9000-9019:9000-9019\nunix:~/.gvx/app.sock:3000").Name(tr("Published ports"))).
-			Help(tr("One per line: [IP:][HOST:]GUEST[/udp]. Bound before the guest starts and fixed for the run: publish every port the guest will use, including ports of nested containers.")),
+			Help(tr("One per line: [IP:][HOST:]GUEST[/udp], or HOST:unix:/guest.sock for a Unix socket of the guest's (rungvx v0.30+). Bound before the guest starts and fixed for the run: publish every port the guest will use, including ports of nested containers.")),
 		ui.Field(tr("Unix socket forwards"), ui.TextField(str(func(x *Draft) *string { return &x.UnixForwards })).Multiline().Lines(2).
 			Placeholder("/var/run/app.sock=~/.gvx/app.sock").Name(tr("Unix socket forwards"))).
 			Help(tr("One per line: GUEST_PATH=HOST_SOCKET[,uid=N,gid=N,mode=0600]. Relays a guest Unix socket to a host socket under lockdown (rungvx v0.21+).")),
@@ -187,13 +188,17 @@ func editorSheet(m *Model) ggui.Widget {
 			Help(tr("NAME:/guest/path[:ro][,size=512m][,ephemeral]. Each named volume is one journaled ext4 image; add size= to cap growth or ephemeral for a scratch volume (rungvx v0.22+).")),
 		ui.Field(tr("Bind mounts"), ui.TextField(str(func(x *Draft) *string { return &x.Binds })).Multiline().Lines(2).
 			Placeholder("~/src:/src\n~/app.conf:/etc/app.conf:ro").Name(tr("Bind mounts"))).
-			Help(tr("HOST:/guest/path[:ro][,symlinks=contained]. A host directory or one file. Add symlinks=contained (rungvx v0.26+) to materialize safe relative symlinks on macOS and Linux. The sandbox may only reach what is mounted.")),
+			Help(tr("HOST:/guest/path[:ro][,symlinks=contained][,perms=host]. A host directory or one file. Add symlinks=contained (rungvx v0.26+) to materialize safe relative symlinks on macOS and Linux, and perms=host (rungvx v0.32+) to keep modes and groups in the host's own files in place of .gvx_meta. The sandbox may only reach what is mounted.")),
+		ui.Field(tr("Copy-on-write mounts"), ui.TextField(str(func(x *Draft) *string { return &x.Overlays })).Multiline().Lines(2).
+			Placeholder("~/project:/work\nbase:/data:upper=branch").Name(tr("Copy-on-write mounts"))).
+			Help(tr("BASE:/guest/path[:upper=NAME][,size=1g]. A host folder or a volume as a read-only base: what the guest writes stays in memory until the sandbox stops, or in the volume upper= names, and the base is left as it was. A host folder needs rungvx v0.32+.")),
 		ui.Field(tr("Workspace"), widget.Row(
 			widget.Expanded(ui.TextField(workspace).Placeholder(tr("Folder mounted at /workspace")).Name(tr("Workspace folder"))),
 			ui.Button(tr("Browse…"), func() { browseFolder(m, workspace, nil) }).Outline(),
 		).Gap(8)),
 		ui.Switch(flag(func(x *Draft) *bool { return &x.WorkspaceRO }), tr("Mount the workspace read-only")).Small(),
 		ui.Switch(flag(func(x *Draft) *bool { return &x.WorkspaceSymlinks }), tr("Create host symbolic links in the workspace (rungvx v0.26+)")).Small(),
+		ui.Switch(flag(func(x *Draft) *bool { return &x.WorkspaceOverlay }), tr("Keep changes to the workspace in memory, leaving the folder as it is (rungvx v0.32+)")).Small(),
 		ui.Field(tr("Persistent root file system"), ui.TextField(str(func(x *Draft) *string { return &x.RootfsVolume })).Placeholder(tr("Volume name, or empty for memory")).Name(tr("Root file system volume"))).
 			Help(tr("Writes outside mounts go to memory and vanish at exit unless a root volume keeps them.")),
 		ui.Switch(flag(func(x *Draft) *bool { return &x.ReadOnlyRoot }), tr("Mount root file system read-only")).Small(),
@@ -313,6 +318,8 @@ func editorSheet(m *Model) ggui.Widget {
 				return tr("If missing")
 			}).Name(tr("Pull policy")))),
 		).Gap(12),
+		ui.Field(tr("Umask"), ui.TextField(str(func(x *Draft) *string { return &x.Umask })).Placeholder("0022").Name(tr("Umask"))).
+			Help(tr("The mode bits new files of the guest's lose, in octal such as 0002, or host for this computer's (rungvx v0.32+).")),
 		ui.Field(tr("Entrypoint"), ui.TextField(str(func(x *Draft) *string { return &x.Entrypoint })).Placeholder(tr("Image default")).Name(tr("Entrypoint"))),
 		ui.Switch(flag(func(x *Draft) *bool { return &x.SetEntrypoint }), tr("Override the entrypoint even when empty (clears it)")).Small(),
 		ui.Field(tr("Ready when the log shows"), ui.TextField(str(func(x *Draft) *string { return &x.ReadyPattern })).Placeholder(tr("Ready as soon as it starts")).Name(tr("Ready pattern"))).
@@ -320,8 +327,24 @@ func editorSheet(m *Model) ggui.Widget {
 		ui.Field(tr("Extra rungvx flags"), ui.TextField(str(func(x *Draft) *string { return &x.ExtraArgs })).Placeholder("--tune net.nat.mtu=9000").Name(tr("Extra flags"))),
 	).Gap(14).Stretch()
 
+	// A CPU profile matters to snapshots, which restore only where the CPU
+	// has what the guest saw; it shows with them, and while one is set.
+	showCPUProfile := ggui.Map(d, func(x Draft) bool { return x.Checkpoint || sandbox.Spec{CPUProfile: x.CPUProfile}.UsesCPUProfile() })
 	lifecycle := widget.Column(
 		ui.Switch(flag(func(x *Draft) *bool { return &x.Checkpoint }), tr("Allow snapshots (checkpoint and restore)")).Small(),
+		ggui.If(showCPUProfile, func() ggui.Widget {
+			return ui.Field(tr("CPU features"), ui.Select(d.Field(func(x *Draft) *string { return &x.CPUProfile })).
+				Options(cpuProfileOptions()).Format(func(v string) string {
+				switch v {
+				case sandbox.CPUProfileHost:
+					return tr("This computer's")
+				case "portable":
+					return tr("Portable")
+				}
+				return v
+			}).Name(tr("CPU features"))).
+				Help(tr("A snapshot restores only on a CPU that has what the guest saw. Portable keeps the guest to what every CPU of this architecture has, so its snapshots restore on another computer (rungvx v0.34+)."))
+		}),
 		ui.Switch(flag(func(x *Draft) *bool { return &x.AutoStart }), tr("Start when GVX Desktop starts")).Small(),
 	).Gap(10).Stretch()
 
@@ -412,6 +435,20 @@ func editorSheet(m *Model) ggui.Widget {
 		ui.Divider(),
 		widget.Padding(actions, 12, 0, 0, 0),
 	).Gap(6).Stretch()).Right().Size(600).Name(tr("Sandbox editor"))
+}
+
+// cpuProfileOptions are the CPU profiles this computer's architecture has:
+// the host's own, the portable baseline, and the generations between.
+func cpuProfileOptions() []string {
+	out := []string{sandbox.CPUProfileHost, "portable"}
+	for _, p := range sandbox.CPUProfiles {
+		switch {
+		case runtime.GOARCH == "amd64" && strings.HasPrefix(p, "x86-64-"),
+			runtime.GOARCH == "arm64" && strings.HasPrefix(p, "armv8."):
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // browseFolder asks for a folder and writes it to target.

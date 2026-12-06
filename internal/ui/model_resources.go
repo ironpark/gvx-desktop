@@ -1123,9 +1123,12 @@ type Draft struct {
 	Ports, UnixForwards, Env string
 	EnvFiles                 string
 	Volumes, Binds, Tmpfs    string
+	Overlays                 string
 	Workspace                string
 	WorkspaceRO              bool
 	WorkspaceSymlinks        bool
+	WorkspaceOverlay         bool
+	Umask, CPUProfile        string
 	RootfsVolume             string
 	ReadOnlyRoot             bool
 	Memory, CPUs, PidsLimit  string
@@ -1178,13 +1181,19 @@ func DraftFrom(s sandbox.Spec) Draft {
 	if d.Pull == "" {
 		d.Pull = "missing"
 	}
-	var vols, binds, tmpfs []string
+	d.WorkspaceOverlay, d.Umask, d.CPUProfile = s.WorkspaceOverlay, s.Umask, s.CPUProfile
+	if d.CPUProfile == "" {
+		d.CPUProfile = sandbox.CPUProfileHost
+	}
+	var vols, binds, tmpfs, overlays []string
 	for _, mt := range s.Mounts {
 		switch mt.Type {
 		case sandbox.MountVolume:
 			vols = append(vols, volumeMountLine(mt.Source, mt.Target, mt.ReadOnly, mt.Size, mt.Ephemeral))
 		case sandbox.MountBind:
-			binds = append(binds, bindMountLine(mt.Source, mt.Target, mt.ReadOnly, mt.Symlinks))
+			binds = append(binds, bindMountLine(mt))
+		case sandbox.MountOverlay:
+			overlays = append(overlays, overlayMountLine(mt))
 		case sandbox.MountTmpfs:
 			line := mt.Target
 			var opts []string
@@ -1201,7 +1210,54 @@ func DraftFrom(s sandbox.Spec) Draft {
 		}
 	}
 	d.Volumes, d.Binds, d.Tmpfs = strings.Join(vols, "\n"), strings.Join(binds, "\n"), strings.Join(tmpfs, "\n")
+	d.Overlays = strings.Join(overlays, "\n")
 	return d
+}
+
+// overlayMountLine writes an overlay mount as the form has it:
+// BASE:/guest/path[:upper=NAME][,size=1g].
+func overlayMountLine(mt sandbox.Mount) string {
+	l := mt.Source + ":" + mt.Target
+	var opts []string
+	if mt.Upper != "" {
+		opts = append(opts, "upper="+mt.Upper)
+	}
+	if mt.Size != "" {
+		opts = append(opts, "size="+mt.Size)
+	}
+	if len(opts) > 0 {
+		l += ":" + strings.Join(opts, ",")
+	}
+	return l
+}
+
+// parseOverlayMount reads a line of the form's copy-on-write mounts. The
+// base is a host folder, written as a path, or a named volume.
+func parseOverlayMount(line string) (sandbox.Mount, error) {
+	i := strings.LastIndex(line, ":/")
+	if i <= 0 {
+		return sandbox.Mount{}, fmt.Errorf("mount %q: write BASE:/guest/path[:upper=NAME][,size=1g], where BASE is a host folder or a volume name", line)
+	}
+	mt := sandbox.Mount{Type: sandbox.MountOverlay, Source: line[:i]}
+	dst, opts, _ := strings.Cut(line[i+1:], ":")
+	mt.Target = dst
+	for opt := range strings.SplitSeq(opts, ",") {
+		opt = strings.TrimSpace(opt)
+		switch {
+		case opt == "":
+		case strings.HasPrefix(opt, "upper="):
+			if mt.Upper = strings.TrimSpace(strings.TrimPrefix(opt, "upper=")); mt.Upper == "" {
+				return sandbox.Mount{}, fmt.Errorf("mount %q: upper= needs the name of a volume", line)
+			}
+		case strings.HasPrefix(opt, "size="):
+			if mt.Size = strings.TrimSpace(strings.TrimPrefix(opt, "size=")); mt.Size == "" {
+				return sandbox.Mount{}, fmt.Errorf("mount %q: size= needs a value such as 512m or 2g", line)
+			}
+		default:
+			return sandbox.Mount{}, fmt.Errorf("mount %q: unknown overlay option %q (use upper=NAME or size=...)", line, opt)
+		}
+	}
+	return mt, nil
 }
 
 func volumeMountLine(src, dst string, ro bool, size string, ephemeral bool) string {
@@ -1274,14 +1330,17 @@ func parseVolumeMount(line string) (src, dst string, ro bool, size string, ephem
 	return src, dst, ro, size, ephemeral, nil
 }
 
-func bindMountLine(src, dst string, ro bool, symlinks string) string {
-	l := src + ":" + dst
+func bindMountLine(mt sandbox.Mount) string {
+	l := mt.Source + ":" + mt.Target
 	var opts []string
-	if ro {
+	if mt.ReadOnly {
 		opts = append(opts, "ro")
 	}
-	if symlinks != "" {
-		opts = append(opts, "symlinks="+symlinks)
+	if mt.Symlinks != "" {
+		opts = append(opts, "symlinks="+mt.Symlinks)
+	}
+	if mt.Perms != "" {
+		opts = append(opts, "perms="+mt.Perms)
 	}
 	if len(opts) > 0 {
 		l += ":" + strings.Join(opts, ",")
@@ -1289,38 +1348,39 @@ func bindMountLine(src, dst string, ro bool, symlinks string) string {
 	return l
 }
 
-func parseBindMount(line string) (src, dst string, ro bool, symlinks string, err error) {
+func parseBindMount(line string) (sandbox.Mount, error) {
 	i := strings.LastIndex(line, ":/")
 	if i <= 0 {
-		return "", "", false, "", fmt.Errorf("mount %q: write HOST:/guest/path[:ro][,symlinks=contained]", line)
+		return sandbox.Mount{}, fmt.Errorf("mount %q: write HOST:/guest/path[:ro][,symlinks=contained][,perms=host]", line)
 	}
-	src = line[:i]
-	rest := line[i+1:]
-	dst, opts, hasOpts := strings.Cut(rest, ":")
-	if !hasOpts {
-		return src, dst, false, "", nil
-	}
+	mt := sandbox.Mount{Type: sandbox.MountBind, Source: line[:i]}
+	dst, opts, _ := strings.Cut(line[i+1:], ":")
+	mt.Target = dst
 	for opt := range strings.SplitSeq(opts, ",") {
 		opt = strings.TrimSpace(opt)
-		if opt == "" {
-			continue
-		}
 		switch {
+		case opt == "":
 		case opt == "ro":
-			ro = true
+			mt.ReadOnly = true
 		case opt == "rw":
-			ro = false
+			mt.ReadOnly = false
 		case strings.HasPrefix(opt, "symlinks="):
 			mode := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(opt, "symlinks=")))
 			if mode != sandbox.SymlinksVirtual && mode != sandbox.SymlinksContained {
-				return "", "", false, "", fmt.Errorf("mount %q: unsupported symlinks mode %q (use virtual or contained)", line, mode)
+				return sandbox.Mount{}, fmt.Errorf("mount %q: unsupported symlinks mode %q (use virtual or contained)", line, mode)
 			}
-			symlinks = mode
+			mt.Symlinks = mode
+		case strings.HasPrefix(opt, "perms="):
+			mode := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(opt, "perms=")))
+			if mode != sandbox.SymlinksVirtual && mode != sandbox.PermsHost {
+				return sandbox.Mount{}, fmt.Errorf("mount %q: unsupported perms mode %q (use virtual or host)", line, mode)
+			}
+			mt.Perms = mode
 		default:
-			return "", "", false, "", fmt.Errorf("mount %q: unknown bind option %q (use ro, rw, or symlinks=virtual|contained)", line, opt)
+			return sandbox.Mount{}, fmt.Errorf("mount %q: unknown bind option %q (use ro, rw, symlinks=virtual|contained, or perms=virtual|host)", line, opt)
 		}
 	}
-	return src, dst, ro, symlinks, nil
+	return mt, nil
 }
 
 func lines(s string) []string {
@@ -1510,6 +1570,7 @@ func (d Draft) Spec() (sandbox.Spec, error) {
 		NetTXBPS: tx, NetRXBPS: rx, NATPolicyFile: natPolicy,
 		DynamicPortAddrs: dynAddrs, AutoPublishAddr: autoPubAddr,
 		Hostname: strings.TrimSpace(d.Hostname), User: strings.TrimSpace(d.User), Workdir: strings.TrimSpace(d.Workdir),
+		Umask:        strings.TrimSpace(d.Umask),
 		Unprivileged: !d.Privileged, HostCACerts: d.HostCACerts,
 		Checkpoint: d.Checkpoint, AutoStart: d.AutoStart, ReadyPattern: strings.TrimSpace(d.ReadyPattern),
 		ExtraArgs: strings.TrimSpace(d.ExtraArgs), Recipe: d.Recipe, CreatedAt: d.CreatedAt,
@@ -1536,6 +1597,10 @@ func (d Draft) Spec() (sandbox.Spec, error) {
 	if s.Workspace != "" && d.WorkspaceSymlinks {
 		s.WorkspaceSymlinks = sandbox.SymlinksContained
 	}
+	s.WorkspaceOverlay = s.Workspace != "" && d.WorkspaceOverlay
+	if c := strings.TrimSpace(d.CPUProfile); c != sandbox.CPUProfileHost {
+		s.CPUProfile = c
+	}
 	for _, l := range lines(d.Volumes) {
 		src, dst, ro, size, eph, err := parseVolumeMount(l)
 		if err != nil {
@@ -1544,11 +1609,18 @@ func (d Draft) Spec() (sandbox.Spec, error) {
 		s.Mounts = append(s.Mounts, sandbox.Mount{Type: sandbox.MountVolume, Source: src, Target: dst, ReadOnly: ro, Size: size, Ephemeral: eph})
 	}
 	for _, l := range lines(d.Binds) {
-		src, dst, ro, sym, err := parseBindMount(l)
+		mt, err := parseBindMount(l)
 		if err != nil {
 			return s, err
 		}
-		s.Mounts = append(s.Mounts, sandbox.Mount{Type: sandbox.MountBind, Source: src, Target: dst, ReadOnly: ro, Symlinks: sym})
+		s.Mounts = append(s.Mounts, mt)
+	}
+	for _, l := range lines(d.Overlays) {
+		mt, err := parseOverlayMount(l)
+		if err != nil {
+			return s, err
+		}
+		s.Mounts = append(s.Mounts, mt)
 	}
 	for _, l := range lines(d.Tmpfs) {
 		target, opts, hasOpts := strings.Cut(l, ":")
