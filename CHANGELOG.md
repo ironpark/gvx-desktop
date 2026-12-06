@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-07
+
+### Added
+
+- **Keep running when the window closes, on Linux** (#21): Linux has no tray, so closing the window quit the app, and with it every sandbox and the Docker socket. A switch in **Settings → General**, off by default, hides the window in place of quitting; opening GVX Desktop again shows it, and a start at login then opens no window.
+- **`Ctrl+Q` quits on Linux** (#21): through the same path as the tray's **Quit** elsewhere, so **Stop running sandboxes on quit without asking** applies.
+
+### Changed
+
+- **UI framework**: upgraded `ggui` to `v0.19.2`, with `ggfx` `v0.4.1`, `ggwd` `v0.2.2` and the Lucide icons that go with them.
+
+### Fixed
+
+- **Text with NVIDIA's OpenGL driver on Linux**: text is no longer drawn corrupted or over other text.
+- **Input methods on X11**: a key no longer arrives ahead of the syllable an XIM input method such as `kime` is committing, as a space did before the last Korean syllable.
+- **Logs that follow their end**: scrolling up with the wheel no longer snaps back to the last line while the scroll is still moving.
+- **Line breaks**: text, text fields and code break lines at every Unicode line break (`\r`, `\v`, `\f`, `U+0085`, `U+2028`, `U+2029`) as at `\n`, and code numbers its lines the same way.
+
 ## [0.13.1] - 2026-12-06
 
 ### Added
@@ -339,7 +357,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Initial release of GVX Desktop for Apple silicon macOS with Homebrew cask distribution.
 - Sandbox management, image registry search (Docker Hub & Quay), `ext4lite`/`hostfs` volumes, checkpoint snapshots, `rungv` installer/updater, and English & Korean UI.
 
-[Unreleased]: https://github.com/ironpark/gvx-desktop/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/ironpark/gvx-desktop/compare/v0.13.2...HEAD
+[0.13.2]: https://github.com/ironpark/gvx-desktop/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/ironpark/gvx-desktop/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/ironpark/gvx-desktop/compare/v0.12.3...v0.13.0
 [0.12.3]: https://github.com/ironpark/gvx-desktop/compare/v0.12.2...v0.12.3
