@@ -281,11 +281,16 @@ func unitsBulkBar(m *Model, checked ggui.Readable[[]unit], clear func()) ggui.Wi
 }
 
 // unitCols are the columns of the Sandboxes page's list: the name, the
-// source, the image, the status, the ports, CPU, memory and how long it has
-// run, with room at the end for what is done to the row.
+// source, the image, the status, the ports, CPU, memory, the network and
+// how long it has run, with room at the end for what is done to the row.
+// The ones of a set width are as wide as what they hold, so that the name
+// and the image, which share the rest, are not the ones cut short. As the
+// window narrows the columns leave one at a time, the name last: the
+// network, how long it has run, the ports, the image, then the source,
+// which leaves the name, the status, CPU and memory at the least width.
 var unitCols = []listCol{
-	{flex: 1.65}, {width: 124}, {flex: 1}, {width: 140}, {width: 132},
-	{width: 64, right: true}, {width: 82, right: true}, {width: 118, right: true, wide: true}, {width: 84}, {width: 68},
+	{flex: 1.65}, {width: 112, drop: 5}, {flex: 1, drop: 4}, {width: 124}, {width: 120, drop: 3},
+	{width: 56, right: true}, {width: 76, right: true}, {width: 108, right: true, drop: 1}, {width: 64, drop: 2}, {width: 68},
 }
 
 // unitsTable is the list of what runs: one row each, whatever it is, in
@@ -651,7 +656,7 @@ func unitName(m *Model, r ggui.Readable[unit]) ggui.Widget {
 		runtime := ggui.Derived(func() runtimeBadgeView {
 			return containerRuntimeBadgeView(ctr.Get(), m.EngineContainerRuntimes.Get())
 		})
-		cells = append(cells, widget.Box().Width(6), ggui.View(runtime, containerRuntimeBadges))
+		cells = append(cells, widget.Box().Width(6), ggui.View(runtime, func(v runtimeBadgeView) ggui.Widget { return containerRuntimeBadges(v, true) }))
 	case u.Node:
 		// How many pods are on it, which leads to them: they are the
 		// Kubernetes page's.
@@ -668,7 +673,8 @@ func unitName(m *Model, r ggui.Readable[unit]) ggui.Widget {
 				Cursor(ggui.CursorShapePointer), tr("Show the pods on this node"))
 		}))
 	}
-	return widget.Row(cells...).Align(widget.AlignCenter)
+	// What does not fit ends at the cell's edge, not over the next column.
+	return widget.Box(widget.Row(cells...).Align(widget.AlignCenter)).Clip()
 }
 
 // unitActions is the end of a row: the one thing most often done to it,

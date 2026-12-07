@@ -2,7 +2,6 @@ package ui
 
 import (
 	"image/color"
-	"slices"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -44,29 +43,56 @@ func quietText(text ggui.Readable[string]) *widget.TextWidget {
 type listCol struct {
 	width, flex float64
 	right       bool
-	// wide leaves the column out of a list narrower than listWideAt, which
-	// has no room for it beside the others.
-	wide bool
+	// drop is the column's turn to leave a list too narrow for all of
+	// them: the columns of drop 1 go first, then those of 2, and one of
+	// drop 0 stays whatever the width.
+	drop int
 }
 
-// listWideAt is how wide a list's rows are for its wide columns to show.
-const listWideAt = 1040
+// listFlexFloor is the least a column that shares the rest is to have,
+// for each part of its share, before another column takes room beside it:
+// a name of some twenty letters in the widest of them.
+const listFlexFloor = 80.0
 
-// listCells lays cells out in cols, a gap between them.
-func listCells(cols []listCol, cells ...ggui.Widget) ggui.Widget {
-	if !slices.ContainsFunc(cols, func(c listCol) bool { return c.wide }) {
-		return listCellsOf(cols, cells, false)
+// listKeeps reports whether a list that has dropped the columns up to
+// level still shows c.
+func (c listCol) listKeeps(level int) bool { return c.drop == 0 || c.drop > level }
+
+// listWideAt is how wide the cells of a list are for the columns it keeps
+// at level to show: room for each, the gaps between them, and
+// listFlexFloor for the ones that share the rest.
+func listWideAt(cols []listCol, level int) float64 {
+	at, n := 0.0, 0
+	for _, c := range cols {
+		if c.listKeeps(level) {
+			at += c.width + c.flex*listFlexFloor
+			n++
+		}
 	}
-	// The two rows hold the same cells: what a cell keeps, it keeps as the
-	// window crosses the width.
-	return widget.Responsive(listWideAt, listCellsOf(cols, cells, false), listCellsOf(cols, cells, true))
+	return at + colGap*float64(max(n-1, 0))
 }
 
-// listCellsOf is the row of cells, without the wide columns when narrow.
-func listCellsOf(cols []listCol, cells []ggui.Widget, narrow bool) ggui.Widget {
+// listCells lays cells out in cols, a gap between them, with as many of
+// the columns that drop as the width has room for.
+func listCells(cols []listCol, cells ...ggui.Widget) ggui.Widget {
+	levels := 0
+	for _, c := range cols {
+		levels = max(levels, c.drop)
+	}
+	// The rows hold the same cells: what a cell keeps, it keeps as the
+	// window crosses a width.
+	row := listCellsOf(cols, cells, levels)
+	for level := levels - 1; level >= 0; level-- {
+		row = widget.Responsive(listWideAt(cols, level), listCellsOf(cols, cells, level), row)
+	}
+	return row
+}
+
+// listCellsOf is the row of cells, without the columns dropped at level.
+func listCellsOf(cols []listCol, cells []ggui.Widget, level int) ggui.Widget {
 	out := make([]ggui.Widget, 0, len(cols))
 	for i, c := range cols {
-		if narrow && c.wide {
+		if !c.listKeeps(level) {
 			continue
 		}
 		// A column the row has no cell for keeps its room.

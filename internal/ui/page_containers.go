@@ -307,13 +307,22 @@ func containerRuntimeBadgeView(c dockerapi.Container, runtimes map[string]engine
 	return v
 }
 
-func containerRuntimeBadges(v runtimeBadgeView) ggui.Widget {
+// containerRuntimeBadges says how the engine runs a container where that
+// is not the usual way. short is for a row of a list, whose name has the
+// room the badge leaves it: the micro-VM is "VM" there, and its tip says
+// the rest.
+func containerRuntimeBadges(v runtimeBadgeView, short bool) ggui.Widget {
 	if !v.microVM && !v.amd64 {
 		return ggui.Empty()
 	}
 	var badges []ggui.Widget
 	if v.microVM {
-		badges = append(badges, tip(ui.Badge("micro-VM").Outline(), tr("Runs in an isolated Linux micro-VM.")))
+		var badge ggui.Widget = ui.Badge("micro-VM").Outline()
+		if short {
+			// Read out in full, whatever the row has room to show.
+			badge = widget.Semantics(ui.Badge("VM").Outline(), ggui.RoleText, "micro-VM")
+		}
+		badges = append(badges, tip(badge, tr("Runs in an isolated Linux micro-VM.")))
 	}
 	if v.amd64 {
 		badges = append(badges, tip(ui.Badge("amd64").Outline(), tr("Runs linux/amd64 with Rosetta in a micro-VM.")))
@@ -359,7 +368,7 @@ func containerHeader(m *Model, c dockerapi.Container, busy bool, rt runtimeBadge
 	}))
 	stateParts := []ggui.Widget{containerStatusLabel(c)}
 	if rt.microVM || rt.amd64 {
-		stateParts = append(stateParts, containerRuntimeBadges(rt))
+		stateParts = append(stateParts, containerRuntimeBadges(rt, false))
 	}
 	stateParts = append(stateParts, usage)
 	state := widget.Row(stateParts...).Gap(12).Align(widget.AlignCenter)
