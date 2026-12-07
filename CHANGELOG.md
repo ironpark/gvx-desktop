@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-07
+
+### Fixed
+
+- **Names cut short in the Sandboxes list**: the name and the image had what the other columns left: little at the window's first size, and a few letters in a somewhat wider window, where the network column took its room too. The other columns are now as wide as what they hold, and as the window narrows they leave one at a time (the network, the uptime, the ports, the image, the source) while the name stays.
+- **The micro-VM badge over the source**: the badge of a container that runs in a micro-VM was drawn over the next column when the name had no room. In the list it is now "VM", with the rest in its tip, and nothing of a name's cell is drawn past its edge.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added
@@ -391,7 +398,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Initial release of GVX Desktop for Apple silicon macOS with Homebrew cask distribution.
 - Sandbox management, image registry search (Docker Hub & Quay), `ext4lite`/`hostfs` volumes, checkpoint snapshots, `rungv` installer/updater, and English & Korean UI.
 
-[Unreleased]: https://github.com/ironpark/gvx-desktop/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/ironpark/gvx-desktop/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/ironpark/gvx-desktop/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/ironpark/gvx-desktop/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/ironpark/gvx-desktop/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/ironpark/gvx-desktop/compare/v0.13.0...v0.13.1
