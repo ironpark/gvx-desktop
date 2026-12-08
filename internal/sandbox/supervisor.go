@@ -521,6 +521,12 @@ func CheckFeatures(spec Spec, feat rungv.Features) error {
 	if strings.TrimSpace(spec.Umask) != "" && !feat.Umask {
 		return errors.New("A umask for the guest (--umask) requires rungvx v0.32 or later.")
 	}
+	if spec.UsesHostUser() && !feat.HostUser {
+		return errors.New("Running as this computer's user (--user=host) requires rungvx v0.35 or later.")
+	}
+	if spec.UsesOverlayOptions() && !feat.OverlayOptions {
+		return errors.New("Copy-on-write mounts that every user can write to, or that show a host folder's permissions, require rungvx v0.35 or later.")
+	}
 	if spec.UsesCPUProfile() && !feat.CPUProfile {
 		return errors.New("CPU profiles (--cpu-profile) require rungvx v0.34 or later.")
 	}
@@ -602,6 +608,7 @@ func (s *Supervisor) launch(spec Spec, restoreDir string) error {
 	paths.AllowBindAttach = feat.BindAttach && runtime.GOOS != "windows" && spec.ContainerID == ""
 	paths.AllowVolumeAttach = feat.VolumeAttach && runtime.GOOS != "windows" && spec.ContainerID == ""
 	paths.RestoreLiveMounts = feat.RestoreLiveMounts
+	paths.RestoreUser = feat.RestoreUser
 	if HasAutoPublish(spec) && !feat.AutoPublish {
 		// An older rungv would refuse the run: it starts without, and
 		// reaches this computer through the ports it publishes.

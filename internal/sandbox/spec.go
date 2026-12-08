@@ -70,6 +70,16 @@ const (
 	SymlinksContained = "contained" // materialize safe relative symlinks on macOS/Linux hosts
 )
 
+// UserHost is the Spec.User that runs the guest as the user of this
+// computer that runs the sandbox, with its groups: rungvx's --user=host,
+// on macOS and Linux (rungvx v0.35+). Only the word alone means it;
+// "host:host" names a user of the image's.
+const UserHost = "host"
+
+// MinMemory is the least memory a sandbox can be limited to, in bytes:
+// rungvx refuses a limit under it, and a limit of 0 is none.
+const MinMemory = 6 << 20
+
 // Mount is one mount of a sandbox.
 type Mount struct {
 	Type      MountType `json:"type"`
@@ -79,7 +89,16 @@ type Mount struct {
 	Size      string    `json:"size,omitempty"`      // tmpfs or ext4lite volume size cap, such as 64m or 2g
 	Ephemeral bool      `json:"ephemeral,omitempty"` // volume mounts only: scratch ext4lite image discarded at exit (rungvx v0.22+)
 	Symlinks  string    `json:"symlinks,omitempty"`  // bind mounts only: "", "virtual", or "contained" (rungvx v0.26+)
-	Perms     string    `json:"perms,omitempty"`     // bind mounts only: "", "virtual", or "host" (rungvx v0.32+)
+	// Perms is "", "virtual", or "host": of a bind mount (rungvx v0.32+),
+	// or of an overlay whose base is a host folder, which then shows the
+	// folder's own modes and owners (rungvx v0.35+).
+	Perms string `json:"perms,omitempty"`
+	// Scratch lets every user of the guest write over an overlay mount,
+	// whatever the modes of its base say: what is written stays in the
+	// layer above it, and a new file is its writer's. Reading, running
+	// and changing a file's mode or owner keep their checks
+	// (rungvx v0.35+).
+	Scratch bool `json:"scratch,omitempty"`
 	// Upper is the named volume that keeps what the guest writes over an
 	// overlay mount's base. Empty keeps it in memory, gone when the
 	// sandbox stops; Size then caps it.
@@ -120,9 +139,19 @@ type Spec struct {
 	// overlay whose writes stay in memory: the guest works in /workspace
 	// as if it could write there, and the folder is left as it was
 	// (rungvx v0.32+).
-	WorkspaceOverlay bool   `json:"workspaceOverlay,omitempty"`
-	RootfsVolume     string `json:"rootfsVolume,omitempty"`
-	ReadOnlyRoot     bool   `json:"readOnlyRoot,omitempty"` // --read-only (incompatible with RootfsVolume)
+	WorkspaceOverlay bool `json:"workspaceOverlay,omitempty"`
+	// WorkspaceScratch lets every user of the guest write to a workspace
+	// that keeps its changes in memory, as Mount.Scratch does
+	// (rungvx v0.35+).
+	WorkspaceScratch bool `json:"workspaceScratch,omitempty"`
+	// WorkspacePerms is "" or "host": the workspace with the modes and
+	// owners its files have on this computer, as a bind mount's perms=host
+	// (rungvx v0.32+) or, where its changes are kept in memory, an
+	// overlay's (rungvx v0.35+). A guest that runs as this computer's
+	// user (UserHost) writes to such a workspace as that user does here.
+	WorkspacePerms string `json:"workspacePerms,omitempty"`
+	RootfsVolume   string `json:"rootfsVolume,omitempty"`
+	ReadOnlyRoot   bool   `json:"readOnlyRoot,omitempty"` // --read-only (incompatible with RootfsVolume)
 
 	Memory         string `json:"memory,omitempty"`         // 512m, 2g
 	CPUs           string `json:"cpus,omitempty"`           // 1.5
@@ -143,7 +172,7 @@ type Spec struct {
 	DynamicPortAddrs []string `json:"dynamicPortAddrs,omitempty"`
 	// AutoPublishAddr is the host IP literal for --auto-publish (--auto-publish-addr).
 	AutoPublishAddr string `json:"autoPublishAddr,omitempty"`
-	Backend         string `json:"backend,omitempty"` // auto (default), hvf, whpx, systrap
+	Backend         string `json:"backend,omitempty"` // auto (default), hvf, whpx, kvm, systrap
 
 	Hostname string `json:"hostname,omitempty"`
 	User     string `json:"user,omitempty"`
@@ -293,6 +322,24 @@ func (s Spec) Validate() error {
 			return errors.New("Workspace path cannot contain a comma when its changes are kept in memory.")
 		}
 	}
+	switch {
+	case s.WorkspacePerms != "" && s.WorkspacePerms != PermsHost:
+		return fmt.Errorf("Workspace: unsupported perms mode %q (use %q).", s.WorkspacePerms, PermsHost)
+	case s.WorkspacePerms != "" && s.Workspace == "":
+		return errors.New("Only a workspace has permissions of this computer's to keep.")
+	case s.WorkspacePerms != "" && runtime.GOOS == "windows":
+		return errors.New("Workspace: perms=host applies on macOS and Linux only.")
+	case s.WorkspacePerms != "" && s.WorkspaceSymlinks == SymlinksVirtual:
+		return errors.New("Workspace: perms=host keeps symbolic links in the host folder too, and cannot be combined with symlinks=virtual.")
+	case s.WorkspacePerms != "" && strings.Contains(rungv.ExpandHome(s.Workspace), ","):
+		return errors.New("Workspace path cannot contain a comma when it keeps the host's permissions.")
+	}
+	if s.WorkspaceScratch && (s.Workspace == "" || !s.WorkspaceOverlay) {
+		return errors.New("Only a workspace that keeps its changes in memory can let every user of the guest write to it.")
+	}
+	if s.UsesHostUser() && runtime.GOOS == "windows" {
+		return errors.New("Running as this computer's user (--user=host) applies on macOS and Linux only.")
+	}
 	if u := strings.TrimSpace(s.Umask); u != "" && u != "host" && !umaskRe.MatchString(u) {
 		return errors.New("Write the umask in octal, such as 0022 or 0002, or as host.")
 	}
@@ -334,6 +381,9 @@ func (s Spec) Validate() error {
 	}
 	if s.Memory != "" && !memoryRe.MatchString(s.Memory) {
 		return errors.New("Write the memory limit as a number with a unit, such as 512m or 2g.")
+	}
+	if n := memoryBytes(s.Memory); n > 0 && n < MinMemory {
+		return errors.New("The memory limit cannot be under 6m; 0 is no limit.")
 	}
 	if s.CPUs != "" {
 		if v, err := strconv.ParseFloat(s.CPUs, 64); err != nil || v <= 0 {
@@ -520,13 +570,48 @@ func (s Spec) UsesBindSymlinks() bool {
 // UsesHostPerms reports whether a bind mount keeps its modes in the host's
 // own files (perms=host, rungvx v0.32+).
 func (s Spec) UsesHostPerms() bool {
-	return slices.ContainsFunc(s.Mounts, func(m Mount) bool { return m.Type == MountBind && m.Perms == PermsHost })
+	return s.workspaceBindPerms() || slices.ContainsFunc(s.Mounts, func(m Mount) bool { return m.Type == MountBind && m.Perms == PermsHost })
+}
+
+// workspaceBindPerms reports whether the workspace is a bind mount that
+// names a perms mode: one that is written to in place.
+func (s Spec) workspaceBindPerms() bool {
+	return s.Workspace != "" && s.WorkspacePerms != "" && !s.WorkspaceOverlay
 }
 
 // UsesPerms reports whether a bind mount names a perms mode at all, the
 // default one included: a rungvx before v0.32 refuses the option itself.
 func (s Spec) UsesPerms() bool {
-	return slices.ContainsFunc(s.Mounts, func(m Mount) bool { return m.Type == MountBind && m.Perms != "" })
+	return s.workspaceBindPerms() || slices.ContainsFunc(s.Mounts, func(m Mount) bool { return m.Type == MountBind && m.Perms != "" })
+}
+
+// UsesOverlayOptions reports whether an overlay takes what rungvx v0.35
+// brought to them: scratch, or the modes and owners of a host folder
+// (--mount type=overlay,...,scratch and ...,perms=host).
+func (s Spec) UsesOverlayOptions() bool {
+	return s.Workspace != "" && s.WorkspaceOverlay && (s.WorkspaceScratch || s.WorkspacePerms != "") ||
+		slices.ContainsFunc(s.Mounts, func(m Mount) bool { return m.Type == MountOverlay && (m.Scratch || m.Perms != "") })
+}
+
+// UsesHostUser reports whether the guest runs as the user of this
+// computer that runs the sandbox (--user=host, rungvx v0.35+).
+func (s Spec) UsesHostUser() bool { return strings.TrimSpace(s.User) == UserHost }
+
+// memoryBytes is a memory size as rungvx reads it, in bytes: 0 of one it
+// would not read, which Validate's pattern has refused by then.
+func memoryBytes(size string) float64 {
+	raw := strings.ToLower(strings.TrimSpace(size))
+	mult := 1.0
+	if n := len(raw); n > 0 {
+		if i := strings.IndexByte("bkmgt", raw[n-1]); i >= 0 {
+			raw, mult = raw[:n-1], float64(int64(1)<<(10*i))
+		}
+	}
+	n, err := strconv.ParseFloat(raw, 64)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n * mult
 }
 
 // UsesHostOverlay reports whether an overlay has a host directory as its
@@ -609,8 +694,11 @@ func (m Mount) Validate() error {
 	default:
 		return fmt.Errorf("Mount at %s: unsupported perms mode %q (use %q or %q).", m.Target, m.Perms, SymlinksVirtual, PermsHost)
 	}
-	if m.Perms != "" && m.Type != MountBind {
-		return fmt.Errorf("Mount at %s: perms applies to bind mounts only.", m.Target)
+	if m.Perms != "" && m.Type != MountBind && !m.HostBase() {
+		return fmt.Errorf("Mount at %s: perms applies to bind mounts and to overlays over a host folder only.", m.Target)
+	}
+	if m.Scratch && m.Type != MountOverlay {
+		return fmt.Errorf("Mount at %s: scratch applies to overlay mounts only.", m.Target)
 	}
 	if m.Perms == PermsHost && runtime.GOOS == "windows" {
 		return fmt.Errorf("Mount at %s: perms=host applies on macOS and Linux only.", m.Target)
@@ -811,6 +899,11 @@ type Paths struct {
 	// --serve, so RestoreArgs inspects <dir>/manifest.json to reattach
 	// checkpointed dynamic bind and rpcfs mounts.
 	RestoreLiveMounts bool
+	// RestoreUser reports that rungv restore takes --user. A restore keeps
+	// the user its first process ran as, and gives what is started in the
+	// sandbox afterwards (rungv exec, a terminal) the user it is told
+	// here: without it, root.
+	RestoreUser bool
 }
 
 // RunArgs is the argument vector of rungv run for the spec, without the
@@ -971,6 +1064,7 @@ func (s Spec) RestoreArgs(dir string, p Paths) []string {
 		DynamicPorts:      p.DynamicPorts,
 		AllowBindAttach:   p.AllowBindAttach,
 		AllowVolumeAttach: p.AllowVolumeAttach,
+		RestoreUser:       p.RestoreUser,
 	}, true, skipMounts)...)
 	for _, ab := range attachBinds {
 		args = append(args, "--attach-bind", ab)
@@ -989,12 +1083,12 @@ func (s Spec) flags(p Paths, restore bool, skipMounts map[string]bool) []string 
 	if s.Name != "" {
 		add("--name", s.Name)
 	}
+	if s.User != "" && (!restore || p.RestoreUser) {
+		add("--user", s.User)
+	}
 	if !restore {
 		if s.Hostname != "" {
 			add("--hostname", s.Hostname)
-		}
-		if s.User != "" {
-			add("--user", s.User)
 		}
 		if s.SetEntrypoint || s.Entrypoint != "" {
 			add("--entrypoint", s.Entrypoint)
@@ -1099,9 +1193,9 @@ func (s Spec) flags(p Paths, restore bool, skipMounts map[string]bool) []string 
 	}
 	if s.Workspace != "" && !skipMounts["/workspace"] {
 		if s.WorkspaceOverlay {
-			add(Mount{Type: MountOverlay, Source: s.Workspace, Target: "/workspace"}.overlayArgs(true)...)
-		} else if s.WorkspaceSymlinks == SymlinksContained {
-			add(bindMountArgs(rungv.ExpandHome(s.Workspace), "/workspace", s.WorkspaceRO, s.WorkspaceSymlinks, "")...)
+			add(Mount{Type: MountOverlay, Source: s.Workspace, Target: "/workspace", Scratch: s.WorkspaceScratch, Perms: s.WorkspacePerms}.overlayArgs(true)...)
+		} else if s.WorkspaceSymlinks == SymlinksContained || s.WorkspacePerms != "" {
+			add(bindMountArgs(rungv.ExpandHome(s.Workspace), "/workspace", s.WorkspaceRO, s.WorkspaceSymlinks, s.WorkspacePerms)...)
 		} else {
 			add("-workspace", rungv.ExpandHome(s.Workspace))
 			if s.WorkspaceRO {
@@ -1207,6 +1301,12 @@ func (m Mount) overlayArgs(hostBase bool) []string {
 		v += ",upper=" + m.Upper
 	} else if m.Size != "" {
 		v += ",tmpfs-size=" + m.Size
+	}
+	if m.Perms != "" && hostBase {
+		v += ",perms=" + m.Perms
+	}
+	if m.Scratch {
+		v += ",scratch"
 	}
 	return []string{"--mount", v}
 }

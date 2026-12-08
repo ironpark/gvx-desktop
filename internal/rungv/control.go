@@ -108,6 +108,15 @@ type Features struct {
 	// features a checkpoint can be restored with on another computer
 	// (rungvx v0.34+).
 	CPUProfile bool
+	// HostUser: run takes --user=host, which runs the guest as the user
+	// of this computer that runs the sandbox (rungvx v0.35+).
+	HostUser bool
+	// OverlayOptions: --mount type=overlay takes scratch, and perms= over
+	// a host directory (rungvx v0.35+).
+	OverlayOptions bool
+	// RestoreUser: restore takes --user, the user of what is started in
+	// the restored sandbox afterwards.
+	RestoreUser bool
 }
 
 // Features reports what this rungv binary can do. A zero Features (v0.19,
@@ -143,10 +152,13 @@ func (c *Client) Features(ctx context.Context) Features {
 		HostOverlay:      strings.Contains(runUsage, "perms="),
 		Umask:            hasRunFlag("umask"),
 		CPUProfile:       hasRunFlag("cpu-profile"),
+		HostUser:         strings.Contains(runUsage, `"host" on Unix`),
+		OverlayOptions:   strings.Contains(runUsage, ",scratch]"),
 	}
 	if f.Control && f.KeepBlobs {
 		if restoreUsage, ok := commandUsage(ctx, &restoreFlags, "restore", c.Path); ok {
 			f.RestoreLiveMounts = usageHasFlag(restoreUsage, "attach-bind") && usageHasFlag(restoreUsage, "serve")
+			f.RestoreUser = usageHasFlag(restoreUsage, "user")
 		}
 	}
 	if f.Control {
