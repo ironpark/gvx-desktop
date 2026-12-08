@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-08
+
 ### Added
 
 - **Run as this computer's user**: a sandbox can run its guest as the user and groups that run it here (`--user=host`, rungvx v0.35, macOS and Linux), with a switch under Advanced. It writes to the folders that keep the host's permissions as that user does on the computer; in the others the files are root's, as the editor says.
@@ -16,9 +18,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - **gvx SDK**: upgraded `z.gfire.dev/gvx` to `v0.36`.
+- **UI framework**: upgraded `ggui` to `v0.20.0`, with `ggfx` `v0.7.0` and `ggwd` `v0.3.0` (coalesced frame pacing, idle motion policy, idle-gap stats, native Core Animation loops on macOS, Wayland session preference, and hidden-first-frame stability).
 
 ### Fixed
 
+- **Keep `gvx` Docker context selected across restarts** (#25): selecting `gvx` in GVX Desktop now persists until you explicitly switch back (e.g. to `desktop-linux`), restores `gvx` on launch if another tool changed `currentContext` while the app was closed, serializes `~/.docker/config.json` writes across bundled CLI plugin setup, `buildx install`, and context changes while preserving symlinks, keeps `buildx` configuration probe-safe when re-opening after `rungvx` updates, and compares Windows `unix://` endpoints case-insensitively.
 - **A terminal as root after a restore**: a sandbox set to run as a user had its terminals, and whatever else was started in it, run as root once it was restored from a snapshot. A restore is now told the user.
 - **A memory limit rungvx refuses**: the editor refuses a memory limit under `6m`, which rungvx does at the start, and a fraction of a byte such as `0.5b`, which rungvx before v0.36 took for no limit at all.
 
@@ -414,7 +418,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Initial release of GVX Desktop for Apple silicon macOS with Homebrew cask distribution.
 - Sandbox management, image registry search (Docker Hub & Quay), `ext4lite`/`hostfs` volumes, checkpoint snapshots, `rungv` installer/updater, and English & Korean UI.
 
-[Unreleased]: https://github.com/ironpark/gvx-desktop/compare/v0.14.1...HEAD
+[Unreleased]: https://github.com/ironpark/gvx-desktop/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/ironpark/gvx-desktop/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/ironpark/gvx-desktop/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/ironpark/gvx-desktop/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/ironpark/gvx-desktop/compare/v0.13.1...v0.13.2
