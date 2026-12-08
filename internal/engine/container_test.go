@@ -897,6 +897,64 @@ func TestContainerRestartPolicies(t *testing.T) {
 	}
 }
 
+func TestStopCancelsInFlightRestart(t *testing.T) {
+	te := newTestEngine(t)
+	te.ctr.restartBase = 5 * time.Millisecond
+	te.ctr.restartMax = 10 * time.Millisecond
+	te.fake.addImage("alpine", ImageConfig{Cmd: []string{"/bin/sh"}})
+
+	var runs atomic.Int32
+	te.fake.Script = func(p *fakeProc) int {
+		if runs.Add(1) == 1 {
+			return 0
+		}
+		<-p.Done()
+		return 0
+	}
+	_, created, _ := createTestContainer(t, te, "gvxd-stop-race", map[string]any{
+		"Image": "alpine",
+		"HostConfig": map[string]any{
+			"RestartPolicy": RestartPolicy{Name: "always"},
+		},
+	})
+
+	// Hold portMu while the container exits and its restart timer fires so
+	// doRestart is blocked right before startContainerWithRestartGen acquires
+	// portMu — the exact window where a user stop previously raced ahead and
+	// was overwritten by doRestart.
+	if status, raw := te.do(t, http.MethodPost, "/containers/"+created.ID+"/start", nil); status != http.StatusNoContent {
+		t.Fatalf("start: %d %s", status, raw)
+	}
+	waitUntil(t, 2*time.Second, "container enters restarting", func() bool {
+		c, err := te.lookup(created.ID)
+		return err == nil && c.State.Status == StatusRestarting
+	})
+
+	te.ctr.portMu.Lock()
+	// Wait for the backoff timer to fire and clear restartTimer (doRestart is
+	// now parked on portMu inside startContainerWithRestartGen).
+	waitUntil(t, 2*time.Second, "doRestart timer fires", func() bool {
+		te.ctr.mu.Lock()
+		defer te.ctr.mu.Unlock()
+		c := te.ctr.byID[created.ID]
+		return c != nil && c.restartTimer == nil
+	})
+	if status, raw := te.do(t, http.MethodPost, "/containers/"+created.ID+"/stop?t=1", nil); status != http.StatusNoContent {
+		te.ctr.portMu.Unlock()
+		t.Fatalf("stop during restarting: %d %s", status, raw)
+	}
+	te.ctr.portMu.Unlock()
+
+	time.Sleep(30 * time.Millisecond)
+	c, _ := te.lookup(created.ID)
+	if c.State.Status != StatusExited || !c.State.StoppedByUser {
+		t.Fatalf("expected exited+StoppedByUser after stop raced doRestart, got %+v", c.State)
+	}
+	if got := runs.Load(); got != 1 {
+		t.Fatalf("canceled restart launched container anyway: runs = %d, want 1", got)
+	}
+}
+
 func TestContainerPersistenceAndReopen(t *testing.T) {
 	dir := t.TempDir()
 	fake := newFakeRunner()

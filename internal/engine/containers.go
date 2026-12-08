@@ -338,14 +338,10 @@ func (e *Engine) doRestart(id string, rGen uint64) {
 		e.ctr.mu.Unlock()
 		return
 	}
-	c.RestartCount++
 	c.restartTimer = nil
-	if err := e.saveContainersLocked(); err != nil {
-		e.logf("engine: save containers.json: %v", err)
-	}
 	e.ctr.mu.Unlock()
 
-	if err := e.startContainer(id); err != nil {
+	if err := e.startContainerWithRestartGen(id, rGen, true); err != nil {
 		e.logf("engine: restart %s: %v", id[:min(12, len(id))], err)
 		notify := false
 		var endedGen uint64
@@ -595,6 +591,10 @@ func (e *Engine) usedPortsLocked(skipID string) []hostPortBind {
 // startContainer resolves ports, starts the sandbox via runner.Start, updates
 // state and emits the start event.
 func (e *Engine) startContainer(id string) error {
+	return e.startContainerWithRestartGen(id, 0, false)
+}
+
+func (e *Engine) startContainerWithRestartGen(id string, restartGen uint64, isRestart bool) error {
 	allowLAN := e.allowLANPorts()
 
 	// Serialize port probing and reservation across concurrent starts so two
@@ -608,21 +608,29 @@ func (e *Engine) startContainer(id string) error {
 		e.ctr.portMu.Unlock()
 		return errNotFound("No such container: %s", id)
 	}
-	if c.State.Status == StatusRunning {
-		e.ctr.mu.Unlock()
-		e.ctr.portMu.Unlock()
-		return errNotModified
-	}
-	if c.State.Status == StatusRemoving {
-		e.ctr.mu.Unlock()
-		e.ctr.portMu.Unlock()
-		return errConflict("container %s is being removed", c.ID)
-	}
-	// Cancel any pending restart backoff timer.
-	c.restartGen++
-	if c.restartTimer != nil {
-		c.restartTimer.Stop()
-		c.restartTimer = nil
+	if isRestart {
+		if e.ctr.closing || c.restartGen != restartGen || c.State.Status != StatusRestarting || c.State.StoppedByUser {
+			e.ctr.mu.Unlock()
+			e.ctr.portMu.Unlock()
+			return nil
+		}
+	} else {
+		if c.State.Status == StatusRunning {
+			e.ctr.mu.Unlock()
+			e.ctr.portMu.Unlock()
+			return errNotModified
+		}
+		if c.State.Status == StatusRemoving {
+			e.ctr.mu.Unlock()
+			e.ctr.portMu.Unlock()
+			return errConflict("container %s is being removed", c.ID)
+		}
+		// Cancel any pending restart backoff timer.
+		c.restartGen++
+		if c.restartTimer != nil {
+			c.restartTimer.Stop()
+			c.restartTimer = nil
+		}
 	}
 	usedByOthers := e.usedPortsLocked(c.ID)
 	snapshot := c.clone()
@@ -636,6 +644,16 @@ func (e *Engine) startContainer(id string) error {
 	resolvedPorts, specPorts, err := resolveStartPorts(&snapshot, usedByOthers, allowLAN)
 	if err != nil {
 		e.ctr.portMu.Unlock()
+		if isRestart {
+			e.ctr.mu.Lock()
+			c := e.ctr.byID[id]
+			if c == nil || e.ctr.closing || c.restartGen != restartGen || c.State.Status != StatusRestarting || c.State.StoppedByUser {
+				e.ctr.mu.Unlock()
+				return nil
+			}
+			c.RestartCount++
+			e.ctr.mu.Unlock()
+		}
 		e.handleStartFailure(id, 0, prevStatus, prevStartedAt, prevFinishedAt, prevPorts, prevHealth, err)
 		return err
 	}
@@ -665,15 +683,25 @@ func (e *Engine) startContainer(id string) error {
 		e.ctr.portMu.Unlock()
 		return errNotFound("No such container: %s", id)
 	}
-	if c.State.Status == StatusRunning {
-		e.ctr.mu.Unlock()
-		e.ctr.portMu.Unlock()
-		return errNotModified
-	}
-	if c.State.Status == StatusRemoving {
-		e.ctr.mu.Unlock()
-		e.ctr.portMu.Unlock()
-		return errConflict("container %s is being removed", c.ID)
+	if isRestart {
+		if e.ctr.closing || c.restartGen != restartGen || c.State.Status != StatusRestarting || c.State.StoppedByUser {
+			e.ctr.mu.Unlock()
+			e.ctr.portMu.Unlock()
+			return nil
+		}
+		c.restartGen++
+		c.RestartCount++
+	} else {
+		if c.State.Status == StatusRunning {
+			e.ctr.mu.Unlock()
+			e.ctr.portMu.Unlock()
+			return errNotModified
+		}
+		if c.State.Status == StatusRemoving {
+			e.ctr.mu.Unlock()
+			e.ctr.portMu.Unlock()
+			return errConflict("container %s is being removed", c.ID)
+		}
 	}
 	c.runGen++
 	gen := c.runGen
