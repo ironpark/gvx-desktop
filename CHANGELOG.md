@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Run as this computer's user**: a sandbox can run its guest as the user and groups that run it here (`--user=host`, rungvx v0.35, macOS and Linux), with a switch under Advanced. It writes to the folders that keep the host's permissions as that user does on the computer; in the others the files are root's, as the editor says.
+- **Host permissions for the workspace**: the workspace has the switch a shared folder has for keeping modes and groups in the host's own files (rungvx v0.32, macOS and Linux).
+- **Copy-on-write mounts every user can write to**: an overlay can let every user of the guest write over its base, whatever the base's modes say, since what is written stays in the layer above (`scratch`), and one over a host folder can show the folder's own modes and owners (`perms=host`). The form of a mount has a switch for each, the workspace kept in memory has the first, and both need rungvx v0.35.
+- **KVM**: the execution backends a sandbox can be set to are the ones rungvx says the computer has, which on Linux with `/dev/kvm` now includes `kvm` (rungvx v0.35).
+
+### Changed
+
+- **gvx SDK**: upgraded `z.gfire.dev/gvx` to `v0.36`.
+
+### Fixed
+
+- **A terminal as root after a restore**: a sandbox set to run as a user had its terminals, and whatever else was started in it, run as root once it was restored from a snapshot. A restore is now told the user.
+- **A memory limit rungvx refuses**: the editor refuses a memory limit under `6m`, which rungvx does at the start, and a fraction of a byte such as `0.5b`, which rungvx before v0.36 took for no limit at all.
+
 ## [0.14.1] - 2026-12-07
 
 ### Fixed
