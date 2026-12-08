@@ -130,6 +130,7 @@ type MountForm struct {
 	Size, Upper         string
 	ReadOnly, Ephemeral bool
 	Symlinks, HostPerms bool
+	Scratch             bool
 }
 
 // mountFormOf is the form of a mount that is there.
@@ -138,6 +139,7 @@ func mountFormOf(mt sandbox.Mount) MountForm {
 		Type: mt.Type, Source: mt.Source, Target: mt.Target, Size: mt.Size, Upper: mt.Upper,
 		ReadOnly: mt.ReadOnly, Ephemeral: mt.Ephemeral,
 		Symlinks: mt.Symlinks == sandbox.SymlinksContained, HostPerms: mt.Perms == sandbox.PermsHost,
+		Scratch: mt.Scratch,
 	}
 }
 
@@ -162,9 +164,13 @@ func (f MountForm) Mount() sandbox.Mount {
 			mt.Perms = sandbox.PermsHost
 		}
 	case sandbox.MountOverlay:
-		mt.Source, mt.Upper = src, strings.TrimSpace(f.Upper)
+		mt.Source, mt.Upper, mt.Scratch = src, strings.TrimSpace(f.Upper), f.Scratch
 		if mt.Upper == "" {
 			mt.Size = size
+		}
+		// Only a folder has modes and owners of its own to show.
+		if f.HostPerms && mt.HostBase() {
+			mt.Perms = sandbox.PermsHost
 		}
 	case sandbox.MountTmpfs:
 		mt.Size, mt.ReadOnly = size, f.ReadOnly

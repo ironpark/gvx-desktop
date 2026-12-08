@@ -182,6 +182,12 @@ func editorSheet(m *Model) ggui.Widget {
 	).Gap(14).Stretch()
 
 	workspace := str(func(x *Draft) *string { return &x.Workspace })
+	// The modes of this computer's files are ones rungvx keeps on macOS
+	// and Linux.
+	var workspacePerms ggui.Widget = ggui.Empty()
+	if runtime.GOOS != "windows" {
+		workspacePerms = ui.Switch(flag(func(x *Draft) *bool { return &x.WorkspaceHostPerms }), tr("Keep modes and groups in the host's own files (rungvx v0.32+)")).Small()
+	}
 	storage := widget.Column(
 		mountsEditor(m, d, func() ggui.Widget {
 			return widget.Column(
@@ -193,7 +199,7 @@ func editorSheet(m *Model) ggui.Widget {
 					Help(tr("HOST:/guest/path[:ro][,symlinks=contained][,perms=host]. A host directory or one file. Add symlinks=contained (rungvx v0.26+) to materialize safe relative symlinks on macOS and Linux, and perms=host (rungvx v0.32+) to keep modes and groups in the host's own files in place of .gvx_meta. The sandbox may only reach what is mounted.")),
 				ui.Field(tr("Copy-on-write mounts"), ui.TextField(str(func(x *Draft) *string { return &x.Overlays })).Multiline().Lines(2).
 					Placeholder("~/project:/work\nbase:/data:upper=branch").Name(tr("Copy-on-write mounts"))).
-					Help(tr("BASE:/guest/path[:upper=NAME][,size=1g]. A host folder or a volume as a read-only base: what the guest writes stays in memory until the sandbox stops, or in the volume upper= names, and the base is left as it was. A host folder needs rungvx v0.32+.")),
+					Help(tr("BASE:/guest/path[:upper=NAME][,size=1g][,scratch][,perms=host]. A host folder or a volume as a read-only base: what the guest writes stays in memory until the sandbox stops, or in the volume upper= names, and the base is left as it was. scratch lets every user of the guest write, and perms=host shows a folder's own modes and owners (rungvx v0.35+). A host folder needs rungvx v0.32+.")),
 				ui.Field(tr("Memory mounts (tmpfs)"), ui.TextField(str(func(x *Draft) *string { return &x.Tmpfs })).Multiline().Lines(1).
 					Placeholder("/tmp:size=256m").Name(tr("tmpfs mounts"))),
 			).Gap(14).Stretch()
@@ -204,7 +210,11 @@ func editorSheet(m *Model) ggui.Widget {
 		).Gap(8)),
 		ui.Switch(flag(func(x *Draft) *bool { return &x.WorkspaceRO }), tr("Mount the workspace read-only")).Small(),
 		ui.Switch(flag(func(x *Draft) *bool { return &x.WorkspaceSymlinks }), tr("Create host symbolic links in the workspace (rungvx v0.26+)")).Small(),
+		workspacePerms,
 		ui.Switch(flag(func(x *Draft) *bool { return &x.WorkspaceOverlay }), tr("Keep changes to the workspace in memory, leaving the folder as it is (rungvx v0.32+)")).Small(),
+		ggui.If(ggui.Map(d, func(x Draft) bool { return x.WorkspaceOverlay }), func() ggui.Widget {
+			return ui.Switch(flag(func(x *Draft) *bool { return &x.WorkspaceScratch }), tr("Let every user of the guest write to the workspace kept in memory (rungvx v0.35+)")).Small()
+		}),
 		ui.Field(tr("Persistent root file system"), ui.TextField(str(func(x *Draft) *string { return &x.RootfsVolume })).Placeholder(tr("Volume name, or empty for memory")).Name(tr("Root file system volume"))).
 			Help(tr("Writes outside mounts go to memory and vanish at exit unless a root volume keeps them.")),
 		ui.Switch(flag(func(x *Draft) *bool { return &x.ReadOnlyRoot }), tr("Mount root file system read-only")).Small(),
@@ -296,20 +306,36 @@ func editorSheet(m *Model) ggui.Widget {
 		ui.Switch(flag(func(x *Draft) *bool { return &x.Privileged }), tr("Privileged inside the sandbox (raw sockets, iptables, setuid) — needed by dockerd")).Small(),
 		ui.Switch(flag(func(x *Draft) *bool { return &x.HostCACerts }), tr("Trust this machine's root certificates (TLS-inspecting proxies)")).Small(),
 		ui.Field(tr("Execution backend"), ui.Select(d.Field(func(x *Draft) *string { return &x.Backend })).
-			Options([]string{"auto", "hvf", "whpx", "systrap"}).Format(func(v string) string {
+			Options(backendChoices(ggui.Peek(m.Engine).Info.AvailableBackends, ggui.Peek(d).Backend, runtime.GOOS)).Format(func(v string) string {
 			if v == "auto" {
 				return tr("Auto")
 			}
 			return v
 		}).Name(tr("Execution backend"))).
-			Help(tr("auto picks hvf on macOS, whpx on Windows and systrap on Linux. Use whpx for untrusted code on Windows.")),
+			Help(tr("auto picks hvf on macOS, whpx on Windows and systrap on Linux. Use whpx for untrusted code on Windows. kvm is for Linux on a computer of its own with /dev/kvm, not in a virtual machine (rungvx v0.35+).")),
 	).Gap(14).Stretch()
 
+	// The user of this computer is one rungvx takes on macOS and Linux, and
+	// it stands in for whatever user is written. It owns only what a mount
+	// shows with the host's permissions: elsewhere the files are root's.
+	hostUser := ggui.Map(d, func(x Draft) bool { return x.HostUser })
+	var asHostUser ggui.Widget = ggui.Empty()
+	if runtime.GOOS != "windows" {
+		asHostUser = widget.Column(
+			ui.Switch(flag(func(x *Draft) *bool { return &x.HostUser }), tr("Run as this computer's user and groups (rungvx v0.35+)")).Small(),
+			ggui.If(hostUser, func() ggui.Widget {
+				return ui.Caption(tr("Of the folders shared with it, it can write only to those that keep the host's own modes, the workspace included. In the others the files are root's, and it can only read them.")).Size(12)
+			}),
+		).Gap(6).Stretch()
+	}
 	advanced := widget.Column(
 		widget.Row(
 			widget.Expanded(ui.Field(tr("Hostname"), ui.TextField(str(func(x *Draft) *string { return &x.Hostname })).Placeholder("gvx").Name(tr("Hostname")))),
-			widget.Expanded(ui.Field(tr("User"), ui.TextField(str(func(x *Draft) *string { return &x.User })).Placeholder(tr("Image default")).Name(tr("User")))),
+			widget.Expanded(ggui.View(hostUser, func(host bool) ggui.Widget {
+				return ui.Field(tr("User"), ui.TextField(str(func(x *Draft) *string { return &x.User })).Placeholder(tr("Image default")).Name(tr("User")).Disabled(host))
+			})),
 		).Gap(12),
+		asHostUser,
 		widget.Row(
 			widget.Expanded(ui.Field(tr("Working directory"), ui.TextField(str(func(x *Draft) *string { return &x.Workdir })).Placeholder(tr("Image default")).Name(tr("Working directory")))),
 			widget.Expanded(ui.Field(tr("Pull policy"), ui.Select(d.Field(func(x *Draft) *string { return &x.Pull })).Options([]string{"missing", "always", "never"}).Format(func(v string) string {
@@ -504,4 +530,28 @@ func browseFile(m *Model, target ggui.Binding[string], then func(string)) {
 			then(path)
 		}
 	})
+}
+
+// backendChoices are the execution backends the editor offers: auto, the
+// ones the engine says this computer has, and the one the sandbox is set
+// to, whatever it is. Before the engine has answered they are the ones
+// rungvx has for goos.
+func backendChoices(available []string, current, goos string) []string {
+	if len(available) == 0 {
+		switch goos {
+		case "darwin":
+			available = []string{"hvf"}
+		case "windows":
+			available = []string{"whpx", "systrap"}
+		default:
+			available = []string{"systrap", "kvm"}
+		}
+	}
+	out := []string{"auto"}
+	for _, b := range append(slices.Clone(available), current) {
+		if b != "" && !slices.Contains(out, b) {
+			out = append(out, b)
+		}
+	}
+	return out
 }

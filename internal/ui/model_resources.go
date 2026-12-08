@@ -1146,27 +1146,32 @@ type Draft struct {
 	WorkspaceRO              bool
 	WorkspaceSymlinks        bool
 	WorkspaceOverlay         bool
-	Umask, CPUProfile        string
-	Restart                  string
-	RootfsVolume             string
-	ReadOnlyRoot             bool
-	Memory, CPUs, PidsLimit  string
-	GPU, GPUMemoryLimit      string
-	Network, WGConf          string
-	IsolateLAN               bool
-	NetTX, NetRX             string
-	NATPolicyFile            string
-	DynamicPortAddrs         string
-	AutoPublish              bool
-	AutoPublishAddr          string
-	Backend                  string
-	Hostname, User, Workdir  string
-	Privileged, HostCACerts  bool
-	Pull                     string
-	Checkpoint, AutoStart    bool
-	ReadyPattern, ExtraArgs  string
-	Recipe                   string
-	CreatedAt                time.Time
+	WorkspaceScratch         bool
+	WorkspaceHostPerms       bool
+	// HostUser runs the guest as the user of this computer that runs the
+	// sandbox, whatever User says: a spec's User of "host".
+	HostUser                bool
+	Umask, CPUProfile       string
+	Restart                 string
+	RootfsVolume            string
+	ReadOnlyRoot            bool
+	Memory, CPUs, PidsLimit string
+	GPU, GPUMemoryLimit     string
+	Network, WGConf         string
+	IsolateLAN              bool
+	NetTX, NetRX            string
+	NATPolicyFile           string
+	DynamicPortAddrs        string
+	AutoPublish             bool
+	AutoPublishAddr         string
+	Backend                 string
+	Hostname, User, Workdir string
+	Privileged, HostCACerts bool
+	Pull                    string
+	Checkpoint, AutoStart   bool
+	ReadyPattern, ExtraArgs string
+	Recipe                  string
+	CreatedAt               time.Time
 }
 
 // DraftFrom fills the form from a spec.
@@ -1201,6 +1206,10 @@ func DraftFrom(s sandbox.Spec) Draft {
 		d.Pull = "missing"
 	}
 	d.WorkspaceOverlay, d.Umask, d.CPUProfile = s.WorkspaceOverlay, s.Umask, s.CPUProfile
+	d.WorkspaceScratch, d.WorkspaceHostPerms = s.WorkspaceScratch, s.WorkspacePerms == sandbox.PermsHost
+	if s.UsesHostUser() {
+		d.HostUser, d.User = true, ""
+	}
 	if d.CPUProfile == "" {
 		d.CPUProfile = sandbox.CPUProfileHost
 	}
@@ -1214,7 +1223,7 @@ func DraftFrom(s sandbox.Spec) Draft {
 }
 
 // overlayMountLine writes an overlay mount as the form has it:
-// BASE:/guest/path[:upper=NAME][,size=1g].
+// BASE:/guest/path[:upper=NAME][,size=1g][,scratch][,perms=host].
 func overlayMountLine(mt sandbox.Mount) string {
 	l := mt.Source + ":" + mt.Target
 	var opts []string
@@ -1223,6 +1232,12 @@ func overlayMountLine(mt sandbox.Mount) string {
 	}
 	if mt.Size != "" {
 		opts = append(opts, "size="+mt.Size)
+	}
+	if mt.Scratch {
+		opts = append(opts, "scratch")
+	}
+	if mt.Perms != "" {
+		opts = append(opts, "perms="+mt.Perms)
 	}
 	if len(opts) > 0 {
 		l += ":" + strings.Join(opts, ",")
@@ -1235,7 +1250,7 @@ func overlayMountLine(mt sandbox.Mount) string {
 func parseOverlayMount(line string) (sandbox.Mount, error) {
 	i := strings.LastIndex(line, ":/")
 	if i <= 0 {
-		return sandbox.Mount{}, fmt.Errorf("mount %q: write BASE:/guest/path[:upper=NAME][,size=1g], where BASE is a host folder or a volume name", line)
+		return sandbox.Mount{}, fmt.Errorf("mount %q: write BASE:/guest/path[:upper=NAME][,size=1g][,scratch][,perms=host], where BASE is a host folder or a volume name", line)
 	}
 	mt := sandbox.Mount{Type: sandbox.MountOverlay, Source: line[:i]}
 	dst, opts, _ := strings.Cut(line[i+1:], ":")
@@ -1252,8 +1267,14 @@ func parseOverlayMount(line string) (sandbox.Mount, error) {
 			if mt.Size = strings.TrimSpace(strings.TrimPrefix(opt, "size=")); mt.Size == "" {
 				return sandbox.Mount{}, fmt.Errorf("mount %q: size= needs a value such as 512m or 2g", line)
 			}
+		case opt == "scratch":
+			mt.Scratch = true
+		case strings.HasPrefix(opt, "perms="):
+			if mt.Perms = strings.TrimSpace(strings.TrimPrefix(opt, "perms=")); mt.Perms == "" {
+				return sandbox.Mount{}, fmt.Errorf("mount %q: perms= needs host or virtual", line)
+			}
 		default:
-			return sandbox.Mount{}, fmt.Errorf("mount %q: unknown overlay option %q (use upper=NAME or size=...)", line, opt)
+			return sandbox.Mount{}, fmt.Errorf("mount %q: unknown overlay option %q (use upper=NAME, size=..., scratch or perms=host)", line, opt)
 		}
 	}
 	return mt, nil
@@ -1597,6 +1618,13 @@ func (d Draft) Spec() (sandbox.Spec, error) {
 		s.WorkspaceSymlinks = sandbox.SymlinksContained
 	}
 	s.WorkspaceOverlay = s.Workspace != "" && d.WorkspaceOverlay
+	s.WorkspaceScratch = s.WorkspaceOverlay && d.WorkspaceScratch
+	if s.Workspace != "" && d.WorkspaceHostPerms {
+		s.WorkspacePerms = sandbox.PermsHost
+	}
+	if d.HostUser {
+		s.User = sandbox.UserHost
+	}
 	if c := strings.TrimSpace(d.CPUProfile); c != sandbox.CPUProfileHost {
 		s.CPUProfile = c
 	}

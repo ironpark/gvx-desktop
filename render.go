@@ -489,7 +489,7 @@ func renderAll(tmp, out, lang string) error {
 			demoMountsEditor(m)
 			m.AddMount(sandbox.MountOverlay)
 			m.MountForm.Update(func(f ui.MountForm) ui.MountForm {
-				f.Source, f.Target, f.Upper = "~/project", "/work", "branch"
+				f.Source, f.Target, f.Upper, f.Scratch = "~/project", "/work", "branch", true
 				return f
 			})
 		}},
@@ -1591,7 +1591,8 @@ func demoMountsEditor(m *ui.Model) {
 		d.Name = "postgres"
 		d.Volumes = "pgdata:/var/lib/postgresql/data:size=8g\n/scratch:ephemeral,size=1g"
 		d.Binds = "~/src/app:/src:ro,perms=host\n~/app.conf:/etc/app.conf:ro"
-		d.Overlays = "~/datasets:/data\nbase:/seed:upper=seed-branch\nseed"
+		d.Overlays = "~/datasets:/data:scratch,perms=host\nbase:/seed:upper=seed-branch\nseed"
+		d.Workspace, d.WorkspaceOverlay, d.WorkspaceScratch, d.HostUser = "~/src/site", true, true, true
 		d.Tmpfs = "/tmp:size=256m"
 		d.Restart = sandbox.RestartOnFailure
 		return d

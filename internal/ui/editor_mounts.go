@@ -48,8 +48,9 @@ func mountSummary(mt sandbox.Mount) string {
 	if mt.Ephemeral {
 		parts = append(parts, tr("discarded at exit"))
 	}
-	// With the host's permissions the links are the host's too, said or not.
-	if mt.Symlinks == sandbox.SymlinksContained || mt.Perms == sandbox.PermsHost {
+	// With the host's permissions a folder's links are the host's too,
+	// said or not; an overlay makes none in its base.
+	if mt.Symlinks == sandbox.SymlinksContained || mt.Perms == sandbox.PermsHost && mt.Type == sandbox.MountBind {
 		parts = append(parts, tr("host symbolic links"))
 	}
 	if mt.Perms == sandbox.PermsHost {
@@ -60,6 +61,9 @@ func mountSummary(mt sandbox.Mount) string {
 			parts = append(parts, tr("changes kept in volume %s", mt.Upper))
 		} else {
 			parts = append(parts, tr("changes kept in memory"))
+		}
+		if mt.Scratch {
+			parts = append(parts, tr("any user can write"))
 		}
 	}
 	if mt.Size != "" {
@@ -193,12 +197,21 @@ func mountFormView(m *Model) ggui.Widget {
 			return widget.Column(col...).Gap(12).Stretch()
 		case sandbox.MountOverlay:
 			inMemory := ggui.Map(f, func(x MountForm) bool { return strings.TrimSpace(x.Upper) == "" })
+			// A folder has modes and owners of its own, which a volume's
+			// files have in the guest already.
+			folder := ggui.Map(f, func(x MountForm) bool {
+				return runtime.GOOS != "windows" && sandbox.Mount{Type: sandbox.MountOverlay, Source: strings.TrimSpace(x.Source)}.HostBase()
+			})
 			return widget.Column(
 				ui.Field(tr("Base: a folder, or a volume's name"), browse("~/project", tr("Base: a folder, or a volume's name"))),
 				target,
 				ui.Field(tr("Volume that keeps the changes"), ui.TextField(str(func(x *MountForm) *string { return &x.Upper })).
 					Placeholder(tr("Empty keeps them in memory until the sandbox stops")).Name(tr("Volume that keeps the changes"))),
 				ggui.If(inMemory, func() ggui.Widget { return size(tr("Memory limit for the changes")) }),
+				ui.Switch(flag(func(x *MountForm) *bool { return &x.Scratch }), tr("Let every user of the guest write here, whatever the base's permissions (rungvx v0.35+)")).Small(),
+				ggui.If(folder, func() ggui.Widget {
+					return ui.Switch(flag(func(x *MountForm) *bool { return &x.HostPerms }), tr("Show the folder's own modes and owners (rungvx v0.35+)")).Small()
+				}),
 			).Gap(12).Stretch()
 		}
 		return widget.Column(target, size(tr("Size limit")), readOnly).Gap(12).Stretch()

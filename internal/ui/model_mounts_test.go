@@ -88,11 +88,13 @@ func TestMountFormWritesTheDraft(t *testing.T) {
 		t.Fatalf("after changing a volume: %q", d.Volumes)
 	}
 
-	// A mount whose kind changes leaves its field for the other's.
+	// A mount whose kind changes leaves its field for the other's. The
+	// host's permissions stay with the folder: an overlay shows them too,
+	// and its form has the switch.
 	m.EditMount(mountRows(d)[2])
 	m.MountForm.Update(func(f MountForm) MountForm { f.Type = sandbox.MountOverlay; return f })
 	m.SaveMount()
-	if d = ggui.Peek(m.Draft); d.Binds != "" || d.Overlays != "~/src:/src" {
+	if d = ggui.Peek(m.Draft); d.Binds != "" || d.Overlays != "~/src:/src:perms=host" {
 		t.Fatalf("after changing a kind: binds %q, overlays %q", d.Binds, d.Overlays)
 	}
 
