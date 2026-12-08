@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -273,5 +274,119 @@ func TestSyncBinaryToBinDir(t *testing.T) {
 	}
 	if !BinaryLinkedInBinDir(ext2, "rungv") {
 		t.Fatalf("BinaryLinkedInBinDir(ext2) = false after symlink update")
+	}
+}
+
+func TestEnsurePluginsConfiguredPreservesSymlinkAndCurrentContext(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("tests Unix symlink behavior")
+	}
+	home := t.TempDir()
+	realDir := filepath.Join(home, "dotfiles")
+	if err := os.MkdirAll(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	realCfg := filepath.Join(realDir, "docker-config.json")
+	if err := os.WriteFile(realCfg, []byte(`{"auths":{},"currentContext":"gvx"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dockerDir := filepath.Join(home, ".docker")
+	if err := os.MkdirAll(dockerDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfgLink := filepath.Join(dockerDir, "config.json")
+	if err := os.Symlink(realCfg, cfgLink); err != nil {
+		t.Fatal(err)
+	}
+
+	withEnv(t, filepath.Join(home, "app"), home, "darwin", nil)
+	plugDir := filepath.Join(home, ".gvx", "cli-plugins")
+	if err := EnsurePluginsConfigured(plugDir); err != nil {
+		t.Fatal(err)
+	}
+
+	fi, err := os.Lstat(cfgLink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("%s is no longer a symlink after EnsurePluginsConfigured", cfgLink)
+	}
+	b, err := os.ReadFile(realCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(b, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed["currentContext"] != "gvx" {
+		t.Fatalf("currentContext = %v, want gvx", parsed["currentContext"])
+	}
+	extra, _ := parsed["cliPluginsExtraDirs"].([]any)
+	if len(extra) != 1 || extra[0] != plugDir {
+		t.Fatalf("cliPluginsExtraDirs = %v, want [%s]", extra, plugDir)
+	}
+}
+
+func TestWithConfigLockSerializesConcurrentWrites(t *testing.T) {
+	home := t.TempDir()
+	dockerDir := filepath.Join(home, ".docker")
+	if err := os.MkdirAll(dockerDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dockerDir, "config.json")
+	if err := os.WriteFile(cfgPath, []byte(`{"auths":{},"currentContext":"desktop-linux"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	withEnv(t, filepath.Join(home, "app"), home, runtime.GOOS, nil)
+	plugDir := filepath.Join(home, ".gvx", "cli-plugins")
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if err := EnsurePluginsConfigured(plugDir); err != nil {
+			t.Errorf("EnsurePluginsConfigured: %v", err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		err := WithConfigLock(func() error {
+			b, err := os.ReadFile(cfgPath)
+			if err != nil {
+				return err
+			}
+			var raw map[string]json.RawMessage
+			if err := json.Unmarshal(b, &raw); err != nil {
+				return err
+			}
+			raw["currentContext"] = json.RawMessage(`"gvx"`)
+			out, err := json.Marshal(raw)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(cfgPath, out, 0o600)
+		})
+		if err != nil {
+			t.Errorf("WithConfigLock writer: %v", err)
+		}
+	}()
+	wg.Wait()
+
+	b, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(b, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed["currentContext"] != "gvx" {
+		t.Fatalf("currentContext = %v, want gvx", parsed["currentContext"])
+	}
+	extra, _ := parsed["cliPluginsExtraDirs"].([]any)
+	if len(extra) != 1 || extra[0] != plugDir {
+		t.Fatalf("cliPluginsExtraDirs = %v, want [%s]", extra, plugDir)
 	}
 }

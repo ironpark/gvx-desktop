@@ -206,7 +206,9 @@ func (m *Model) openSandboxEngine() {
 	set := ggui.Peek(m.Settings)
 	run := m.runCLI
 	sockPath := eng.BuilderSocket()
+	amd64Sock := m.amd64Socket()
 	dockerHost := m.dockerHost()
+	alreadyOpen := ggui.Peek(m.SandboxEngineStatus).Ready
 	var amd64Cfg *engine.Amd64Config
 	if set.Amd64Builds {
 		var err error
@@ -241,13 +243,22 @@ func (m *Model) openSandboxEngine() {
 		}
 		// Configure buildx before eng.Open binds buildkit.sock so buildx
 		// inspect/create probes do not lazily launch buildkitd at startup.
+		// When re-opening an already-open engine (for example after updating
+		// rungvx), stay probe-safe and preserve the amd64 node configuration.
 		if sockPath != "" {
 			bxChecked = true
 			if cli, ok := findCLI("docker", set.DockerPath); !ok {
 				bxStatus = BuildxStatus{Checked: true, NoCLI: true}
 			} else {
 				bxCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-				bxStatus, bxPrevSave, bxSavePrev, bxInstalledAlias = configureBuildx(bxCtx, cli, run, sockPath, dockerHost, set.DockerBuilderBefore)
+				if alreadyOpen {
+					bxStatus, bxPrevSave, bxSavePrev, bxInstalledAlias = configureBuildxWithAmd64(
+						bxCtx, cli, run, sockPath, dockerHost, set.DockerBuilderBefore,
+						set.Amd64Builds, amd64Sock, true,
+					)
+				} else {
+					bxStatus, bxPrevSave, bxSavePrev, bxInstalledAlias = configureBuildx(bxCtx, cli, run, sockPath, dockerHost, set.DockerBuilderBefore)
+				}
 				cancel()
 			}
 		}

@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -506,79 +507,97 @@ func copyFile(src, dst string, mode os.FileMode) (err error) {
 	return err
 }
 
+var dockerConfigMu sync.Mutex
+
+// WithConfigLock runs fn while holding a process-wide mutex guarding
+// read-modify-write mutations to Docker's config.json (EnsurePluginsConfigured,
+// docker context use, docker buildx install) so concurrent startup/update
+// tasks never clobber currentContext or other keys.
+func WithConfigLock(fn func() error) error {
+	dockerConfigMu.Lock()
+	defer dockerConfigMu.Unlock()
+	return fn()
+}
+
 // EnsurePluginsConfigured adds pluginsDir to cliPluginsExtraDirs in Docker's
-// config.json while preserving every other key in the file.
+// config.json while preserving every other key and any symlink on the file.
 func EnsurePluginsConfigured(pluginsDir string) error {
 	if strings.TrimSpace(pluginsDir) == "" {
 		return nil
 	}
-	cfgPath, err := DockerConfigFile()
-	if err != nil {
-		return err
-	}
-	raw := map[string]json.RawMessage{}
-	if b, err := os.ReadFile(cfgPath); err == nil {
-		trimmed := strings.TrimSpace(string(b))
-		if trimmed != "" {
-			if err := json.Unmarshal(b, &raw); err != nil {
-				return fmt.Errorf("reading %s: %w", cfgPath, err)
+	return WithConfigLock(func() error {
+		cfgPath, err := DockerConfigFile()
+		if err != nil {
+			return err
+		}
+		raw := map[string]json.RawMessage{}
+		if b, err := os.ReadFile(cfgPath); err == nil {
+			trimmed := strings.TrimSpace(string(b))
+			if trimmed != "" {
+				if err := json.Unmarshal(b, &raw); err != nil {
+					return fmt.Errorf("reading %s: %w", cfgPath, err)
+				}
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+
+		var dirs []string
+		if existing, ok := raw["cliPluginsExtraDirs"]; ok && len(existing) > 0 && string(existing) != "null" {
+			if err := json.Unmarshal(existing, &dirs); err != nil {
+				return fmt.Errorf("reading cliPluginsExtraDirs in %s: %w", cfgPath, err)
 			}
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-
-	var dirs []string
-	if existing, ok := raw["cliPluginsExtraDirs"]; ok && len(existing) > 0 && string(existing) != "null" {
-		if err := json.Unmarshal(existing, &dirs); err != nil {
-			return fmt.Errorf("reading cliPluginsExtraDirs in %s: %w", cfgPath, err)
+		cleanTarget := filepath.Clean(pluginsDir)
+		for _, d := range dirs {
+			if samePath(filepath.Clean(d), cleanTarget) {
+				return nil
+			}
 		}
-	}
-	cleanTarget := filepath.Clean(pluginsDir)
-	for _, d := range dirs {
-		if samePath(filepath.Clean(d), cleanTarget) {
-			return nil
+		dirs = append(dirs, cleanTarget)
+		encoded, err := json.Marshal(dirs)
+		if err != nil {
+			return err
 		}
-	}
-	dirs = append(dirs, cleanTarget)
-	encoded, err := json.Marshal(dirs)
-	if err != nil {
-		return err
-	}
-	raw["cliPluginsExtraDirs"] = encoded
+		raw["cliPluginsExtraDirs"] = encoded
 
-	out, err := json.MarshalIndent(raw, "", "\t")
-	if err != nil {
-		return err
-	}
-	out = append(out, '\n')
-	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(cfgPath), ".config-*.json")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	if _, err := tmp.Write(out); err != nil {
-		tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, cfgPath); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+		out, err := json.MarshalIndent(raw, "", "\t")
+		if err != nil {
+			return err
+		}
+		out = append(out, '\n')
+		targetPath := cfgPath
+		if resolved, err := filepath.EvalSymlinks(cfgPath); err == nil {
+			targetPath = resolved
+		}
+		if err := os.MkdirAll(filepath.Dir(targetPath), 0o700); err != nil {
+			return err
+		}
+		tmp, err := os.CreateTemp(filepath.Dir(targetPath), ".config-*.json")
+		if err != nil {
+			return err
+		}
+		tmpPath := tmp.Name()
+		if _, err := tmp.Write(out); err != nil {
+			tmp.Close()
+			_ = os.Remove(tmpPath)
+			return err
+		}
+		if err := tmp.Chmod(0o600); err != nil {
+			tmp.Close()
+			_ = os.Remove(tmpPath)
+			return err
+		}
+		if err := tmp.Close(); err != nil {
+			_ = os.Remove(tmpPath)
+			return err
+		}
+		if err := os.Rename(tmpPath, targetPath); err != nil {
+			_ = os.Remove(tmpPath)
+			return err
+		}
+		return nil
+	})
 }
 
 // SystemHasPlugin reports whether a Docker CLI plugin named name (for example

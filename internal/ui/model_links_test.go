@@ -429,3 +429,177 @@ func TestFollowLinks(t *testing.T) {
 	m.Go(PageDocker)
 	until(t, p, "a check for the Docker page", func() bool { return asked() > before })
 }
+
+// Selecting gvx records the user's intent so restarting the app keeps gvx
+// selected even if another tool (such as Docker Desktop) switched back to
+// desktop-linux, until the user explicitly reverts via SwitchLinkBack.
+func TestDockerContextKeptAcrossRestart(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	docker := filepath.Join(dir, "docker")
+	if err := os.WriteFile(docker, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	set := store.DefaultSettings()
+	set.DockerPath = docker
+	st := store.Store{Dir: dir}
+	if err := st.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+
+	f := &fakeDocker{
+		contexts: map[string]string{
+			"default":       "unix:///var/run/docker.sock",
+			"desktop-linux": "unix:///Users/me/.docker/run/docker.sock",
+		},
+		current: "desktop-linux",
+	}
+
+	launch := func() (*Model, *ggui.Probe) {
+		t.Helper()
+		var m *Model
+		p := ggui.ProbeBuilder(func() ggui.Widget { return Build(m) }, ggui.Sz(900, 700))
+		p.Setup(func() {
+			m = NewModel(st, dir)
+			m.runCLI = f.run
+			m.Attach(p)
+			m.followLinks()
+		})
+		t.Cleanup(p.Close)
+		p.Frame()
+		return m, p
+	}
+
+	// First session: user explicitly selects gvx.
+	m1, p1 := launch()
+	l1 := m1.DockerLink
+	until(t, p1, "initial check", func() bool { return ggui.Peek(l1.State).Checked && !l1.checking })
+	if s := ggui.Peek(l1.View).Status; s != ContextMissing {
+		t.Fatalf("initial status = %d, want ContextMissing", s)
+	}
+	m1.SetUpLink(l1)
+	until(t, p1, "setup gvx", func() bool {
+		cur, _ := f.state()
+		return cur == DockerContextName && !ggui.Peek(l1.State).Busy && !l1.checking
+	})
+	saved, err := st.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !saved.DockerContextActive || saved.DockerContextBefore != "desktop-linux" {
+		t.Fatalf("saved settings = (active=%v, before=%q), want (true, desktop-linux)", saved.DockerContextActive, saved.DockerContextBefore)
+	}
+	p1.Close()
+
+	// Something else (e.g. Docker Desktop) switches current context back to
+	// desktop-linux before GVX Desktop restarts.
+	f.mu.Lock()
+	f.current = "desktop-linux"
+	f.mu.Unlock()
+
+	// Second session: restart restores gvx and preserves desktop-linux as Back.
+	m2, p2 := launch()
+	l2 := m2.DockerLink
+	until(t, p2, "restore gvx on restart", func() bool {
+		cur, _ := f.state()
+		v := ggui.Peek(l2.View)
+		return cur == DockerContextName && v.Status == ContextInUse && !v.C.Busy && !l2.checking
+	})
+	if v := ggui.Peek(l2.View); v.Back != "desktop-linux" {
+		t.Fatalf("Back after restart restore = %q, want desktop-linux", v.Back)
+	}
+
+	// While running, a manual CLI switch is observed without fighting mid-session.
+	f.mu.Lock()
+	f.current = "desktop-linux"
+	f.mu.Unlock()
+	m2.CheckLink(l2)
+	until(t, p2, "mid-session check", func() bool { return !l2.checking && ggui.Peek(l2.View).Status == ContextElsewhere })
+	if cur, _ := f.state(); cur != "desktop-linux" {
+		t.Fatalf("mid-session CheckLink unexpectedly switched current context to %q", cur)
+	}
+	p2.Close()
+
+	// Third session: if the gvx context was also removed or became stale before
+	// restart, launch recreates/updates it and switches back to gvx.
+	f.mu.Lock()
+	delete(f.contexts, DockerContextName)
+	f.current = "desktop-linux"
+	f.mu.Unlock()
+	m3, p3 := launch()
+	l3 := m3.DockerLink
+	until(t, p3, "recreate gvx on restart", func() bool {
+		cur, gvx := f.state()
+		v := ggui.Peek(l3.View)
+		return cur == DockerContextName && gvx == m3.DockerHost() && v.Status == ContextInUse && !v.C.Busy && !l3.checking
+	})
+
+	// Explicit revert switches to desktop-linux and clears persisted intent.
+	m3.SwitchLinkBack(l3)
+	until(t, p3, "explicit revert", func() bool {
+		cur, _ := f.state()
+		return cur == "desktop-linux" && !ggui.Peek(l3.State).Busy && !l3.checking
+	})
+	saved, err = st.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.DockerContextActive || saved.DockerContextBefore != "" {
+		t.Fatalf("after revert: settings = (active=%v, before=%q), want (false, \"\")", saved.DockerContextActive, saved.DockerContextBefore)
+	}
+	p3.Close()
+
+	// Fourth session: after explicit revert, restarting stays on desktop-linux.
+	m4, p4 := launch()
+	l4 := m4.DockerLink
+	until(t, p4, "check after revert restart", func() bool {
+		return ggui.Peek(l4.State).Checked && !l4.checking
+	})
+	if cur, _ := f.state(); cur != "desktop-linux" {
+		t.Fatalf("after explicit revert + restart: current = %q, want desktop-linux", cur)
+	}
+	if v := ggui.Peek(l4.View); v.Status != ContextElsewhere {
+		t.Fatalf("after explicit revert + restart: status = %d, want ContextElsewhere", v.Status)
+	}
+}
+
+// Existing settings saved before DockerContextActive existed still record
+// DockerContextBefore, so upgrading keeps gvx selected across restarts.
+func TestDockerContextLegacySettingRestoredOnRestart(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	docker := filepath.Join(dir, "docker")
+	if err := os.WriteFile(docker, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	set := store.DefaultSettings()
+	set.DockerPath = docker
+	set.DockerContextBefore = "desktop-linux" // saved by an older version
+	st := store.Store{Dir: dir}
+	if err := st.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeDocker{
+		contexts: map[string]string{
+			"default":       "unix:///var/run/docker.sock",
+			"desktop-linux": "unix:///Users/me/.docker/run/docker.sock",
+		},
+		current: "desktop-linux",
+	}
+	var m *Model
+	p := ggui.ProbeBuilder(func() ggui.Widget { return Build(m) }, ggui.Sz(900, 700))
+	p.Setup(func() {
+		m = NewModel(st, dir)
+		m.runCLI = f.run
+		m.Attach(p)
+		m.followLinks()
+	})
+	t.Cleanup(p.Close)
+	p.Frame()
+
+	until(t, p, "legacy setting restore", func() bool {
+		cur, _ := f.state()
+		v := ggui.Peek(m.DockerLink.View)
+		return cur == DockerContextName && v.Status == ContextInUse && !v.C.Busy && !m.DockerLink.checking
+	})
+}

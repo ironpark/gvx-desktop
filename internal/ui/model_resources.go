@@ -885,6 +885,9 @@ func (m *Model) followLinks() {
 		}
 	})
 	// Each runs at once as well, which asks both tools at the start.
+	// If the user previously selected the gvx docker context without switching
+	// back, the first check restores it once when another tool changed it.
+	m.DockerLink.restoreOnCheck = true
 	ggui.Watch(m.DockerEndpoint, func(string) { m.CheckLink(m.DockerLink) })
 	ggui.Watch(m.KubeconfigReady, func(bool) { m.CheckLink(m.KubeLink) })
 }

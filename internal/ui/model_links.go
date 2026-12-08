@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -99,8 +100,14 @@ func (c CLIContext) Status(want string) ContextStatus {
 }
 
 // sameEndpoint compares two addresses as docker does: a slash at the end
-// changes nothing.
-func sameEndpoint(a, b string) bool { return strings.TrimRight(a, "/") == strings.TrimRight(b, "/") }
+// changes nothing. On Windows drive letters in unix:// paths may differ in case.
+func sameEndpoint(a, b string) bool {
+	a, b = strings.TrimRight(a, "/"), strings.TrimRight(b, "/")
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
 
 // back is the context to switch back to from gvx's: the one in use when
 // the app switched, while it is still there, and fallback otherwise.
@@ -141,8 +148,11 @@ type Link struct {
 	fallback  string   // the context to switch back to when the app knows none
 	before    func(store.Settings) string
 	setBefore func(*store.Settings, string)
+	active    func(store.Settings) bool
+	setActive func(*store.Settings, bool)
 
 	checking, again bool // a check runs; another is wanted after it
+	restoreOnCheck  bool // re-select Name once after launch while active is set
 }
 
 // linkWrite creates or updates a link's context in the background, running
@@ -209,6 +219,10 @@ func (m *Model) newLinks() {
 		setBefore: func(s *store.Settings, v string) {
 			s.DockerContextBefore = v
 		},
+		active: func(s store.Settings) bool { return s.KeepDockerContext() },
+		setActive: func(s *store.Settings, v bool) {
+			s.DockerContextActive = v
+		},
 	}
 	m.KubeLink = &Link{
 		Tool: "kubectl", Name: KubeContextName, Recipe: recipes.Kubernetes,
@@ -260,6 +274,21 @@ func (m *Model) CheckLink(l *Link) {
 		l.State.Set(c)
 		if l == m.DockerLink {
 			m.refreshBundledDockerState()
+		}
+		if l.restoreOnCheck && c.Checked && c.CLI != "" && c.Err == "" && !c.Busy {
+			l.restoreOnCheck = false
+			if l.active != nil && l.active(ggui.Peek(m.Settings)) {
+				want := ""
+				if l == m.DockerLink {
+					want = ggui.Peek(m.DockerEndpoint)
+				}
+				switch c.Status(want) {
+				case ContextMissing, ContextStale:
+					m.restoreLink(l, true)
+				case ContextElsewhere:
+					m.restoreLink(l, false)
+				}
+			}
 		}
 		if l.again {
 			l.again = false
@@ -372,7 +401,12 @@ func (m *Model) SwitchLinkBack(l *Link) {
 		_, err := run(args...)
 		return err
 	}, false, tr("Could not switch %s back", l.Tool), func(string) {
-		m.UpdateSettings(func(s *store.Settings) { l.setBefore(s, "") })
+		m.UpdateSettings(func(s *store.Settings) {
+			l.setBefore(s, "")
+			if l.setActive != nil {
+				l.setActive(s, false)
+			}
+		})
 		if v.Back == "" {
 			m.toastOK(tr("%s uses no context now", l.Tool), "")
 			return
@@ -393,6 +427,7 @@ func (m *Model) backHint(l *Link, back string) string {
 // the tool again. switching says work makes the gvx context the current
 // one: the context in use before it is remembered to switch back to.
 func (m *Model) changeLink(l *Link, work linkWrite, switching bool, failed string, done func(back string)) {
+	l.restoreOnCheck = false
 	before := ggui.Peek(l.View)
 	if before.C.Busy || m.Offline {
 		return
@@ -407,27 +442,94 @@ func (m *Model) changeLink(l *Link, work linkWrite, switching bool, failed strin
 	}
 	l.State.Update(func(c CLIContext) CLIContext { c.Busy = true; return c })
 	run := m.runCLI
+	lockConfig := l == m.DockerLink
 	m.async(func(ctx context.Context) error {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		return work(ctx, func(args ...string) ([]byte, error) { return run(ctx, cli, args...) })
+		execWork := func() error {
+			return work(ctx, func(args ...string) ([]byte, error) { return run(ctx, cli, args...) })
+		}
+		if lockConfig {
+			return dockercli.WithConfigLock(execWork)
+		}
+		return execWork()
 	}, func(err error) {
 		l.State.Update(func(c CLIContext) CLIContext { c.Busy = false; return c })
 		if err != nil {
 			m.toastError(failed, err)
 		} else {
 			back := before.Back
-			if switching && !before.C.InUse {
-				// The context in use until now is the one to go back to.
-				back = before.C.Current
-				if back != l.Name {
-					m.UpdateSettings(func(s *store.Settings) { l.setBefore(s, back) })
+			if switching {
+				prevCurrent := before.C.Current
+				saveBefore := !before.C.InUse && prevCurrent != l.Name
+				if !before.C.InUse {
+					// The context in use until now is the one to go back to.
+					back = prevCurrent
+					if back == "" {
+						back = l.fallback
+					}
 				}
-				if back == "" {
-					back = l.fallback
+				if l.setActive != nil || saveBefore {
+					m.UpdateSettings(func(s *store.Settings) {
+						if l.setActive != nil {
+							l.setActive(s, true)
+						}
+						if saveBefore {
+							l.setBefore(s, prevCurrent)
+						}
+					})
 				}
 			}
 			done(back)
+		}
+		m.CheckLink(l)
+	})
+}
+
+// restoreLink quietly brings a kept context back into use on app launch when
+// something else (such as Docker Desktop) changed the tool's current context
+// while GVX Desktop was closed. It keeps the saved DockerContextBefore intact
+// so an explicit Switch Back still returns to the original context.
+func (m *Model) restoreLink(l *Link, writeFirst bool) {
+	before := ggui.Peek(l.View)
+	if before.C.Busy || m.Offline {
+		return
+	}
+	cli := before.C.CLI
+	if cli == "" {
+		var ok bool
+		if cli, ok = findCLI(l.Tool, l.path(ggui.Peek(m.Settings))); !ok {
+			return
+		}
+	}
+	var write linkWrite
+	if writeFirst {
+		write = l.write()
+	}
+	l.State.Update(func(c CLIContext) CLIContext { c.Busy = true; return c })
+	run := m.runCLI
+	lockConfig := l == m.DockerLink
+	m.async(func(ctx context.Context) error {
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		execWork := func() error {
+			call := func(args ...string) ([]byte, error) { return run(ctx, cli, args...) }
+			if write != nil {
+				if err := write(ctx, call); err != nil {
+					return err
+				}
+			}
+			_, err := call(l.use(l.Name)...)
+			return err
+		}
+		if lockConfig {
+			return dockercli.WithConfigLock(execWork)
+		}
+		return execWork()
+	}, func(err error) {
+		l.State.Update(func(c CLIContext) CLIContext { c.Busy = false; return c })
+		if err == nil && l == m.DockerLink {
+			m.syncSandboxBuilder()
 		}
 		m.CheckLink(l)
 	})

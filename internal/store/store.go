@@ -77,6 +77,11 @@ type Settings struct {
 	// DockerContextBefore is the docker context that was in use when the app
 	// switched docker to gvx, to switch back to.
 	DockerContextBefore string `json:"dockerContextBefore,omitempty"`
+	// DockerContextActive records that the user selected the gvx docker context
+	// in GVX Desktop and has not explicitly switched back. On app launch the
+	// app re-selects gvx if something else (for example Docker Desktop) changed
+	// docker's current context while GVX Desktop was closed.
+	DockerContextActive bool `json:"dockerContextActive,omitempty"`
 	// DockerBuilderBefore is the buildx builder selected for the gvx context
 	// before the sandbox engine switched it to gvx-desktop.
 	DockerBuilderBefore string `json:"dockerBuilderBefore,omitempty"`
@@ -205,6 +210,13 @@ func (s Settings) Equal(o Settings) bool {
 	s.Resume, o.Resume = nil, nil
 	s.MicroVMImages, o.MicroVMImages = nil, nil
 	return reflect.DeepEqual(s, o)
+}
+
+// KeepDockerContext reports whether the user selected the gvx docker context
+// in GVX Desktop and has not explicitly switched back. Existing settings saved
+// before DockerContextActive existed still record DockerContextBefore.
+func (s Settings) KeepDockerContext() bool {
+	return s.DockerContextActive || s.DockerContextBefore != ""
 }
 
 // DefaultSettings are the settings of a first launch.

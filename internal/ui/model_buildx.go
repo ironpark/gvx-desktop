@@ -415,11 +415,14 @@ func configureBuildxWithAmd64(
 	// builders instead of forcing the daemon's built-in builder. Check first
 	// whether the user already had aliases.builder set so we neither overwrite
 	// an existing alias nor uninstall one the user configured themselves.
-	if dockerBuilderAlias(dockerConfigPath()) == "" {
-		if _, err := run(ctx, cli, "buildx", "install"); err == nil {
-			installedAlias = true
+	_ = dockercli.WithConfigLock(func() error {
+		if dockerBuilderAlias(dockerConfigPath()) == "" {
+			if _, err := run(ctx, cli, "buildx", "install"); err == nil {
+				installedAlias = true
+			}
 		}
-	}
+		return nil
+	})
 
 	// Set the per-endpoint default for dockerHost so `docker compose build`
 	// (which invokes buildx bake against the endpoint URL) and DOCKER_HOST
