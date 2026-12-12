@@ -19,6 +19,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/fonts/gofont"
 	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/wdfx"
 	"github.com/ironpark/ggwd"
 
 	"github.com/ironpark/gvx-desktop-vm/vmhelper"
@@ -1492,7 +1493,7 @@ func demoNetworks() []dockerapi.Network {
 // draws and reads back pixels only inside a frame.
 func offscreen(step func() (bool, error)) error {
 	var window *ggwd.Window
-	return ggwd.Run(ggwd.HandlerFunc(func(ev ggwd.Event) error {
+	return wdfx.Run(ggwd.HandlerFunc(func(ev ggwd.Event) error {
 		switch ev.(type) {
 		case ggwd.StartEvent:
 			w, err := ggwd.NewWindow(&ggwd.WindowOptions{Title: "render", Width: 64, Height: 64, Hidden: true})
@@ -1511,7 +1512,7 @@ func offscreen(step func() (bool, error)) error {
 			window.RequestFrame()
 		}
 		return nil
-	}), nil)
+	}), nil, nil)
 }
 
 func savePNG(name string, img *ggfx.Image) (err error) {
