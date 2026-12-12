@@ -534,9 +534,13 @@ func tileLine(mark ggui.Widget, name, note, value string, onTap func()) ggui.Wid
 		// Nothing between them: the value has the room the name leaves.
 		cells = append(cells, widget.Expanded(widget.Text(value).Size(13).Color(colorGray).NoWrap().Ellipsis().Align(1)))
 	} else {
-		cells = append(cells, widget.Expanded(widget.Text(note).Size(13).Color(colorGray).NoWrap().Ellipsis()))
+		// The note and the value each take what they need, the value at the
+		// end, and both give way, cut short, when the line has not the room:
+		// a long list of ports neither crowds the note out nor runs past
+		// the tile.
+		cells = append(cells, widget.Shrinkable(widget.Text(note).Size(13).Color(colorGray).NoWrap().Ellipsis()), widget.Spacer())
 		if value != "" {
-			cells = append(cells, widget.Text(value).Size(13).Color(colorGray).NoWrap())
+			cells = append(cells, widget.Shrinkable(widget.Text(value).Size(13).Color(colorGray).NoWrap().Ellipsis()))
 		}
 	}
 	return tileRow(widget.Row(cells...).Gap(10).Align(widget.AlignCenter), onTap)
