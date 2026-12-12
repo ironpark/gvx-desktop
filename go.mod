@@ -1,6 +1,6 @@
 module github.com/ironpark/gvx-desktop
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/BurntSushi/toml v1.6.0
@@ -10,7 +10,7 @@ require (
 	github.com/ebitengine/purego v0.11.3
 	github.com/gobwas/glob v1.1.0
 	github.com/ironpark/ggfx v0.9.1
-	github.com/ironpark/ggui v0.24.0
+	github.com/ironpark/ggui v0.24.1
 	github.com/ironpark/ggui/icons/lucide v0.0.0-20261206151508-b34a35fa5a3b
 	github.com/ironpark/ggwd v0.7.0
 	github.com/ironpark/gostty v0.0.0-20261108124048-de82fbcca291
@@ -24,7 +24,7 @@ require (
 	golang.zx2c4.com/wireguard v0.0.0-20261024220952-b3bc704ef0ee
 	google.golang.org/protobuf v1.36.11
 	sigs.k8s.io/yaml v1.4.0
-	z.gfire.dev/gvx v0.36.10002026113000
+	z.gfire.dev/gvx v0.39.10012026120704
 )
 
 require (

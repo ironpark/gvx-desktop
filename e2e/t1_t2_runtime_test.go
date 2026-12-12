@@ -196,7 +196,7 @@ func e2e2BuildLinuxSDKBinary(t *testing.T, sourceGoCode string) string {
 	t.Helper()
 	root := repoRoot(t)
 	buildDir := t.TempDir()
-	goMod := fmt.Sprintf("module example.com/e2elinuxfixture\n\ngo 1.27.4\n\nrequire github.com/ironpark/gvx-desktop v0.0.0\n\nreplace github.com/ironpark/gvx-desktop => %s\n", root)
+	goMod := fmt.Sprintf("module example.com/e2elinuxfixture\n\ngo 1.27.5\n\nrequire github.com/ironpark/gvx-desktop v0.0.0\n\nreplace github.com/ironpark/gvx-desktop => %s\n", root)
 	if err := os.WriteFile(filepath.Join(buildDir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatalf("write go.mod: %v", err)
 	}

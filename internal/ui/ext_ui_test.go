@@ -179,7 +179,7 @@ func extUIBuildSDKBinary(t *testing.T, src string) []byte {
 	t.Helper()
 	dir := t.TempDir()
 	root := extUIRepoRoot(t)
-	goMod := fmt.Sprintf("module example.com/extuifixture\n\ngo 1.27.4\n\nrequire github.com/ironpark/gvx-desktop v0.0.0\n\nreplace github.com/ironpark/gvx-desktop => %s\n", root)
+	goMod := fmt.Sprintf("module example.com/extuifixture\n\ngo 1.27.5\n\nrequire github.com/ironpark/gvx-desktop v0.0.0\n\nreplace github.com/ironpark/gvx-desktop => %s\n", root)
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatalf("write go.mod: %v", err)
 	}

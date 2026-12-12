@@ -1493,6 +1493,8 @@ func demoNetworks() []dockerapi.Network {
 // draws and reads back pixels only inside a frame.
 func offscreen(step func() (bool, error)) error {
 	var window *ggwd.Window
+	// ggwd draws through no renderer of its own: wdfx gives the hidden
+	// window ggfx, which the frames' drawing and read-back need.
 	return wdfx.Run(ggwd.HandlerFunc(func(ev ggwd.Event) error {
 		switch ev.(type) {
 		case ggwd.StartEvent:
