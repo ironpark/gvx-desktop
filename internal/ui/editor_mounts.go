@@ -48,6 +48,9 @@ func mountSummary(mt sandbox.Mount) string {
 	if mt.Ephemeral {
 		parts = append(parts, tr("discarded at exit"))
 	}
+	if mt.NoAtime {
+		parts = append(parts, tr("no access times"))
+	}
 	// With the host's permissions a folder's links are the host's too,
 	// said or not; an overlay makes none in its base.
 	if mt.Symlinks == sandbox.SymlinksContained || mt.Perms == sandbox.PermsHost && mt.Type == sandbox.MountBind {
@@ -182,6 +185,7 @@ func mountFormView(m *Model) ggui.Widget {
 				target,
 				size(tr("Size limit")),
 				ui.Switch(flag(func(x *MountForm) *bool { return &x.Ephemeral }), tr("Discard at exit: a scratch volume, which needs no name (rungvx v0.22+)")).Small(),
+				ui.Switch(flag(func(x *MountForm) *bool { return &x.NoAtime }), tr("Don't record access times (noatime): reads write nothing to the volume (rungvx v0.38+)")).Small(),
 				ggui.If(ggui.Map(scratch, func(v bool) bool { return !v }), func() ggui.Widget { return readOnly }),
 			).Gap(12).Stretch()
 		case sandbox.MountBind:

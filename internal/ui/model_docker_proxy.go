@@ -445,3 +445,9 @@ func (m *Model) CloseDockerProxy() {
 		_ = m.dockerProxy.Close()
 	}
 }
+
+// previewPaths are the Paths of a command line the app shows or copies:
+// none of a run's own, written in the flags the installed rungv takes.
+func (m *Model) previewPaths() sandbox.Paths {
+	return sandbox.Paths{NetSpec: ggui.Peek(m.RungvFeatures).NetSpec}
+}

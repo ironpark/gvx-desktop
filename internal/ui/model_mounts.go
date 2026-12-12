@@ -33,7 +33,7 @@ func (d *Draft) mountText(t sandbox.MountType) *string {
 func mountLine(mt sandbox.Mount) string {
 	switch mt.Type {
 	case sandbox.MountVolume:
-		return volumeMountLine(mt.Source, mt.Target, mt.ReadOnly, mt.Size, mt.Ephemeral)
+		return volumeMountLine(mt)
 	case sandbox.MountBind:
 		return bindMountLine(mt)
 	case sandbox.MountOverlay:
@@ -57,11 +57,7 @@ func mountLine(mt sandbox.Mount) string {
 func parseMountLine(t sandbox.MountType, line string) (sandbox.Mount, error) {
 	switch t {
 	case sandbox.MountVolume:
-		src, dst, ro, size, eph, err := parseVolumeMount(line)
-		if err != nil {
-			return sandbox.Mount{}, err
-		}
-		return sandbox.Mount{Type: t, Source: src, Target: dst, ReadOnly: ro, Size: size, Ephemeral: eph}, nil
+		return parseVolumeMount(line)
 	case sandbox.MountBind:
 		return parseBindMount(line)
 	case sandbox.MountOverlay:
@@ -129,6 +125,7 @@ type MountForm struct {
 	Source, Target      string
 	Size, Upper         string
 	ReadOnly, Ephemeral bool
+	NoAtime             bool
 	Symlinks, HostPerms bool
 	Scratch             bool
 }
@@ -137,7 +134,7 @@ type MountForm struct {
 func mountFormOf(mt sandbox.Mount) MountForm {
 	return MountForm{
 		Type: mt.Type, Source: mt.Source, Target: mt.Target, Size: mt.Size, Upper: mt.Upper,
-		ReadOnly: mt.ReadOnly, Ephemeral: mt.Ephemeral,
+		ReadOnly: mt.ReadOnly, Ephemeral: mt.Ephemeral, NoAtime: mt.NoAtime,
 		Symlinks: mt.Symlinks == sandbox.SymlinksContained, HostPerms: mt.Perms == sandbox.PermsHost,
 		Scratch: mt.Scratch,
 	}
@@ -149,7 +146,7 @@ func (f MountForm) Mount() sandbox.Mount {
 	src, size := strings.TrimSpace(f.Source), strings.TrimSpace(f.Size)
 	switch f.Type {
 	case sandbox.MountVolume:
-		mt.Source, mt.Size, mt.Ephemeral = src, size, f.Ephemeral
+		mt.Source, mt.Size, mt.Ephemeral, mt.NoAtime = src, size, f.Ephemeral, f.NoAtime
 		mt.ReadOnly = f.ReadOnly && !f.Ephemeral
 	case sandbox.MountBind:
 		mt.Source, mt.ReadOnly = src, f.ReadOnly

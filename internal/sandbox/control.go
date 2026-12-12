@@ -628,7 +628,7 @@ func ComputeLiveDiff(running, edited Spec, st State) (LiveDiff, bool) {
 		case MountBind:
 			return st.Control && (st.BindAttach || st.LiveMounts) && m.Symlinks == "" && m.Perms == ""
 		case MountVolume:
-			return st.Control && st.VolumeAttach && !m.Ephemeral && m.Size == ""
+			return st.Control && st.VolumeAttach && !m.Ephemeral && m.Size == "" && !m.NoAtime
 		default:
 			return false
 		}
@@ -665,7 +665,7 @@ func ComputeLiveDiff(running, edited Spec, st State) (LiveDiff, bool) {
 }
 
 func mountsEqual(a, b Mount) bool {
-	if a.Type != b.Type || a.Target != b.Target || a.ReadOnly != b.ReadOnly || a.Size != b.Size || a.Ephemeral != b.Ephemeral || a.Symlinks != b.Symlinks ||
+	if a.Type != b.Type || a.Target != b.Target || a.ReadOnly != b.ReadOnly || a.Size != b.Size || a.Ephemeral != b.Ephemeral || a.NoAtime != b.NoAtime || a.Symlinks != b.Symlinks ||
 		a.Perms != b.Perms || a.Upper != b.Upper {
 		return false
 	}

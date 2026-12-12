@@ -88,7 +88,10 @@ type Mount struct {
 	ReadOnly  bool      `json:"readOnly,omitempty"`
 	Size      string    `json:"size,omitempty"`      // tmpfs or ext4lite volume size cap, such as 64m or 2g
 	Ephemeral bool      `json:"ephemeral,omitempty"` // volume mounts only: scratch ext4lite image discarded at exit (rungvx v0.22+)
-	Symlinks  string    `json:"symlinks,omitempty"`  // bind mounts only: "", "virtual", or "contained" (rungvx v0.26+)
+	// NoAtime mounts an ext4lite volume with MS_NOATIME: reads leave its
+	// access times, and its inodes, as they were (rungvx v0.38+).
+	NoAtime  bool   `json:"noatime,omitempty"`
+	Symlinks string `json:"symlinks,omitempty"` // bind mounts only: "", "virtual", or "contained" (rungvx v0.26+)
 	// Perms is "", "virtual", or "host": of a bind mount (rungvx v0.32+),
 	// or of an overlay whose base is a host folder, which then shows the
 	// folder's own modes and owners (rungvx v0.35+).
@@ -658,6 +661,16 @@ func (s Spec) UsesVolumeOptions() bool {
 	return false
 }
 
+// UsesNoAtime reports whether a volume mount of the spec takes noatime.
+func (s Spec) UsesNoAtime() bool {
+	for _, m := range s.Mounts {
+		if m.Type == MountVolume && m.NoAtime {
+			return true
+		}
+	}
+	return false
+}
+
 // UsesGPU reports whether the spec enables virtio-gpu acceleration (-gpu).
 func (s Spec) UsesGPU() bool {
 	mode := strings.ToLower(strings.TrimSpace(s.GPU))
@@ -688,6 +701,9 @@ func (m Mount) Validate() error {
 	}
 	if m.Ephemeral && m.Type != MountVolume {
 		return fmt.Errorf("Mount at %s: ephemeral applies to volume mounts only.", m.Target)
+	}
+	if m.NoAtime && m.Type != MountVolume {
+		return fmt.Errorf("Mount at %s: noatime applies to volume mounts only.", m.Target)
 	}
 	switch m.Perms {
 	case "", SymlinksVirtual, PermsHost:
@@ -904,6 +920,11 @@ type Paths struct {
 	// sandbox afterwards (rungv exec, a terminal) the user it is told
 	// here: without it, root.
 	RestoreUser bool
+	// NetSpec reports that rungv takes structured -net options and quoted
+	// spec values (rungv v0.39+): the network goes in one -net, in place
+	// of the standalone flags it deprecates, and a mount's paths are
+	// quoted where a comma or a quote would split them.
+	NetSpec bool
 }
 
 // RunArgs is the argument vector of rungv run for the spec, without the
@@ -1065,6 +1086,7 @@ func (s Spec) RestoreArgs(dir string, p Paths) []string {
 		AllowBindAttach:   p.AllowBindAttach,
 		AllowVolumeAttach: p.AllowVolumeAttach,
 		RestoreUser:       p.RestoreUser,
+		NetSpec:           p.NetSpec,
 	}, true, skipMounts)...)
 	for _, ab := range attachBinds {
 		args = append(args, "--attach-bind", ab)
@@ -1147,28 +1169,36 @@ func (s Spec) flags(p Paths, restore bool, skipMounts map[string]bool) []string 
 	if u := strings.TrimSpace(s.Umask); u != "" {
 		add("--umask", u)
 	}
-	switch s.Network {
-	case "", "nat":
-	default:
-		add("-net", s.Network)
-	}
-	if s.Network == "wg" && s.WGConf != "" {
-		add("-wg-conf", rungv.ExpandHome(s.WGConf))
-	}
-	if s.IsolateLAN {
-		add("-isolate-lan")
-	}
 	isNAT := s.Network == "" || s.Network == "nat"
+	if p.NetSpec {
+		if n := s.netSpec(); n != "" {
+			add("-net", n)
+		}
+	} else {
+		switch s.Network {
+		case "", "nat":
+		default:
+			add("-net", s.Network)
+		}
+		if s.Network == "wg" && s.WGConf != "" {
+			add("-wg-conf", rungv.ExpandHome(s.WGConf))
+		}
+		if s.IsolateLAN {
+			add("-isolate-lan")
+		}
+		if isNAT {
+			if s.NetTXBPS > 0 {
+				add("--net-tx-bps", strconv.FormatUint(s.NetTXBPS, 10))
+			}
+			if s.NetRXBPS > 0 {
+				add("--net-rx-bps", strconv.FormatUint(s.NetRXBPS, 10))
+			}
+			if f := strings.TrimSpace(s.NATPolicyFile); f != "" {
+				add("--nat-policy-file", rungv.ExpandHome(f))
+			}
+		}
+	}
 	if isNAT {
-		if s.NetTXBPS > 0 {
-			add("--net-tx-bps", strconv.FormatUint(s.NetTXBPS, 10))
-		}
-		if s.NetRXBPS > 0 {
-			add("--net-rx-bps", strconv.FormatUint(s.NetRXBPS, 10))
-		}
-		if f := strings.TrimSpace(s.NATPolicyFile); f != "" {
-			add("--nat-policy-file", rungv.ExpandHome(f))
-		}
 		if !restore {
 			if a := strings.TrimSpace(s.AutoPublishAddr); a != "" && HasAutoPublish(s) {
 				add("--auto-publish-addr", a)
@@ -1193,9 +1223,9 @@ func (s Spec) flags(p Paths, restore bool, skipMounts map[string]bool) []string 
 	}
 	if s.Workspace != "" && !skipMounts["/workspace"] {
 		if s.WorkspaceOverlay {
-			add(Mount{Type: MountOverlay, Source: s.Workspace, Target: "/workspace", Scratch: s.WorkspaceScratch, Perms: s.WorkspacePerms}.overlayArgs(true)...)
+			add(Mount{Type: MountOverlay, Source: s.Workspace, Target: "/workspace", Scratch: s.WorkspaceScratch, Perms: s.WorkspacePerms}.overlayArgs(true, p.NetSpec)...)
 		} else if s.WorkspaceSymlinks == SymlinksContained || s.WorkspacePerms != "" {
-			add(bindMountArgs(rungv.ExpandHome(s.Workspace), "/workspace", s.WorkspaceRO, s.WorkspaceSymlinks, s.WorkspacePerms)...)
+			add(bindMountArgs(rungv.ExpandHome(s.Workspace), "/workspace", s.WorkspaceRO, s.WorkspaceSymlinks, s.WorkspacePerms, p.NetSpec)...)
 		} else {
 			add("-workspace", rungv.ExpandHome(s.Workspace))
 			if s.WorkspaceRO {
@@ -1210,7 +1240,7 @@ func (s Spec) flags(p Paths, restore bool, skipMounts map[string]bool) []string 
 		if len(skipMounts) > 0 && skipMounts[path.Clean(strings.TrimSpace(m.Target))] {
 			continue
 		}
-		add(m.args()...)
+		add(m.args(p.NetSpec)...)
 	}
 	if p.AllowBindAttach {
 		add("--allow-bind-attach")
@@ -1234,7 +1264,11 @@ func (s Spec) flags(p Paths, restore bool, skipMounts map[string]bool) []string 
 	return a
 }
 
-func (m Mount) args() []string {
+// args are the rungv flags of the mount. quote says that rungv reads
+// --mount values with quotes (rungv v0.39+), so a path that holds a comma
+// or starts with a quote goes in quotes.
+func (m Mount) args(quote bool) []string {
+	kv := func(v string) string { return kvValue(v, quote) }
 	switch m.Type {
 	case MountTmpfs:
 		v := m.Target
@@ -1250,7 +1284,7 @@ func (m Mount) args() []string {
 		}
 		return []string{"--tmpfs", v}
 	case MountVolume:
-		if strings.ContainsAny(m.Source, `/\`) || m.Size != "" || m.Ephemeral {
+		if strings.ContainsAny(m.Source, `/\`) || m.Size != "" || m.Ephemeral || m.NoAtime {
 			// An .ext4 image at a host path, or volume options (size=, ephemeral),
 			// go through --mount type=volume,...
 			v := "type=volume"
@@ -1259,14 +1293,17 @@ func (m Mount) args() []string {
 				if strings.ContainsAny(src, `/\`) {
 					src = rungv.ExpandHome(src)
 				}
-				v += ",src=" + src
+				v += ",src=" + kv(src)
 			}
-			v += ",dst=" + m.Target
+			v += ",dst=" + kv(m.Target)
 			if m.Size != "" {
 				v += ",size=" + m.Size
 			}
 			if m.Ephemeral {
 				v += ",ephemeral"
+			}
+			if m.NoAtime {
+				v += ",noatime"
 			}
 			if m.ReadOnly {
 				v += ",readonly"
@@ -1275,11 +1312,11 @@ func (m Mount) args() []string {
 		}
 		return []string{"-v", volumeSpec(m.Source, m.Target, m.ReadOnly)}
 	case MountOverlay:
-		return m.overlayArgs(m.HostBase())
+		return m.overlayArgs(m.HostBase(), quote)
 	default:
 		src := rungv.ExpandHome(m.Source)
 		if m.Symlinks != "" || m.Perms != "" {
-			return bindMountArgs(src, m.Target, m.ReadOnly, m.Symlinks, m.Perms)
+			return bindMountArgs(src, m.Target, m.ReadOnly, m.Symlinks, m.Perms, quote)
 		}
 		return []string{"-v", volumeSpec(src, m.Target, m.ReadOnly)}
 	}
@@ -1288,17 +1325,17 @@ func (m Mount) args() []string {
 // overlayArgs is the --mount of an overlay: its base read-only, a host
 // directory when hostBase says so and a named volume otherwise, under the
 // volume Upper, or under memory that Size caps.
-func (m Mount) overlayArgs(hostBase bool) []string {
+func (m Mount) overlayArgs(hostBase, quote bool) []string {
 	src := m.Source
 	if hostBase {
 		src = rungv.ExpandHome(src)
 	}
-	v := "type=overlay,src=" + src + ",dst=" + m.Target
+	v := "type=overlay,src=" + kvValue(src, quote) + ",dst=" + kvValue(m.Target, quote)
 	if hostBase {
 		v += ",driver=hostfs"
 	}
 	if m.Upper != "" {
-		v += ",upper=" + m.Upper
+		v += ",upper=" + kvValue(m.Upper, quote)
 	} else if m.Size != "" {
 		v += ",tmpfs-size=" + m.Size
 	}
@@ -1311,8 +1348,8 @@ func (m Mount) overlayArgs(hostBase bool) []string {
 	return []string{"--mount", v}
 }
 
-func bindMountArgs(src, dst string, ro bool, symlinks, perms string) []string {
-	v := "type=bind,src=" + src + ",dst=" + dst
+func bindMountArgs(src, dst string, ro bool, symlinks, perms string, quote bool) []string {
+	v := "type=bind,src=" + kvValue(src, quote) + ",dst=" + kvValue(dst, quote)
 	if ro {
 		v += ",readonly"
 	}
@@ -1323,6 +1360,53 @@ func bindMountArgs(src, dst string, ro bool, symlinks, perms string) []string {
 		v += ",perms=" + perms
 	}
 	return []string{"--mount", v}
+}
+
+// netSpec is the spec's network as one structured -net value (rungv
+// v0.39+): "" of the default NAT network with no options. LAN isolation
+// is of the NAT network only, which is all rungv ever applied it to.
+func (s Spec) netSpec() string {
+	switch s.Network {
+	case "", "nat":
+		parts := []string{"nat"}
+		if s.IsolateLAN {
+			parts = append(parts, "isolate-lan")
+		}
+		if f := strings.TrimSpace(s.NATPolicyFile); f != "" {
+			parts = append(parts, "policy="+kvValue(rungv.ExpandHome(f), true))
+		}
+		if s.NetTXBPS > 0 {
+			parts = append(parts, "tx-bps="+strconv.FormatUint(s.NetTXBPS, 10))
+		}
+		if s.NetRXBPS > 0 {
+			parts = append(parts, "rx-bps="+strconv.FormatUint(s.NetRXBPS, 10))
+		}
+		if len(parts) == 1 {
+			return ""
+		}
+		return strings.Join(parts, ",")
+	case "wg":
+		if s.WGConf != "" {
+			return "wg,conf=" + kvValue(rungv.ExpandHome(s.WGConf), true)
+		}
+	}
+	return s.Network
+}
+
+// kvValue writes v as a value of a comma-separated key=value spec. With
+// quote, a value that a comma would split, or whose leading quote or
+// outer spaces rungv would read as syntax, goes in double quotes, a
+// quote in it doubled; rungv takes backslashes as they are, so Windows
+// paths need none. Without quote it is v, as rungv before v0.39 reads it.
+func kvValue(v string, quote bool) string {
+	if !quote || v == "" {
+		return v
+	}
+	if !strings.ContainsAny(v, ",=") && v[0] != '"' && v[0] != '\'' &&
+		strings.TrimSpace(v) == v {
+		return v
+	}
+	return `"` + strings.ReplaceAll(v, `"`, `""`) + `"`
 }
 
 func volumeSpec(src, dst string, ro bool) string {

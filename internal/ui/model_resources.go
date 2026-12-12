@@ -1283,20 +1283,23 @@ func parseOverlayMount(line string) (sandbox.Mount, error) {
 	return mt, nil
 }
 
-func volumeMountLine(src, dst string, ro bool, size string, ephemeral bool) string {
-	l := dst
-	if src != "" {
-		l = src + ":" + dst
+func volumeMountLine(mt sandbox.Mount) string {
+	l := mt.Target
+	if mt.Source != "" {
+		l = mt.Source + ":" + mt.Target
 	}
 	var opts []string
-	if ro {
+	if mt.ReadOnly {
 		opts = append(opts, "ro")
 	}
-	if size != "" {
-		opts = append(opts, "size="+size)
+	if mt.Size != "" {
+		opts = append(opts, "size="+mt.Size)
 	}
-	if ephemeral {
+	if mt.Ephemeral {
 		opts = append(opts, "ephemeral")
+	}
+	if mt.NoAtime {
+		opts = append(opts, "noatime")
 	}
 	if len(opts) > 0 {
 		l += ":" + strings.Join(opts, ",")
@@ -1304,27 +1307,29 @@ func volumeMountLine(src, dst string, ro bool, size string, ephemeral bool) stri
 	return l
 }
 
-func parseVolumeMount(line string) (src, dst string, ro bool, size string, ephemeral bool, err error) {
+func parseVolumeMount(line string) (sandbox.Mount, error) {
 	// Support scratch ephemeral volumes written as "/guest/path:ephemeral[,size=512m]"
-	// as well as "NAME:/guest/path[:ro][,size=512m][,ephemeral]".
+	// as well as "NAME:/guest/path[:ro][,size=512m][,ephemeral][,noatime]".
+	const usage = "write NAME:/guest/path[:ro][,size=512m][,ephemeral][,noatime]"
+	mt := sandbox.Mount{Type: sandbox.MountVolume}
 	var rest string
 	if strings.HasPrefix(line, "/") && !strings.Contains(line[1:], ":/") {
-		src = ""
 		rest = line
 	} else {
 		i := strings.LastIndex(line, ":/")
 		if i < 0 {
-			return "", "", false, "", false, fmt.Errorf("mount %q: write NAME:/guest/path[:ro][,size=512m][,ephemeral]", line)
+			return sandbox.Mount{}, fmt.Errorf("mount %q: %s", line, usage)
 		}
-		src = line[:i]
+		mt.Source = line[:i]
 		rest = line[i+1:]
 	}
 	dst, opts, hasOpts := strings.Cut(rest, ":")
+	mt.Target = dst
 	if !hasOpts {
-		if src == "" {
-			return "", "", false, "", false, fmt.Errorf("mount %q: write NAME:/guest/path[:ro][,size=512m][,ephemeral]", line)
+		if mt.Source == "" {
+			return sandbox.Mount{}, fmt.Errorf("mount %q: %s", line, usage)
 		}
-		return src, dst, false, "", false, nil
+		return mt, nil
 	}
 	for opt := range strings.SplitSeq(opts, ",") {
 		opt = strings.TrimSpace(opt)
@@ -1333,24 +1338,26 @@ func parseVolumeMount(line string) (src, dst string, ro bool, size string, ephem
 		}
 		switch {
 		case opt == "ro":
-			ro = true
+			mt.ReadOnly = true
 		case opt == "rw":
-			ro = false
+			mt.ReadOnly = false
 		case opt == "ephemeral":
-			ephemeral = true
+			mt.Ephemeral = true
+		case opt == "noatime":
+			mt.NoAtime = true
 		case strings.HasPrefix(opt, "size="):
-			size = strings.TrimSpace(strings.TrimPrefix(opt, "size="))
-			if size == "" {
-				return "", "", false, "", false, fmt.Errorf("mount %q: size= needs a value such as 512m or 2g", line)
+			mt.Size = strings.TrimSpace(strings.TrimPrefix(opt, "size="))
+			if mt.Size == "" {
+				return sandbox.Mount{}, fmt.Errorf("mount %q: size= needs a value such as 512m or 2g", line)
 			}
 		default:
-			return "", "", false, "", false, fmt.Errorf("mount %q: unknown volume option %q (use ro, rw, size=..., or ephemeral)", line, opt)
+			return sandbox.Mount{}, fmt.Errorf("mount %q: unknown volume option %q (use ro, rw, size=..., ephemeral, or noatime)", line, opt)
 		}
 	}
-	if src == "" && !ephemeral {
-		return "", "", false, "", false, fmt.Errorf("mount %q: write NAME:/guest/path[:ro][,size=512m][,ephemeral]", line)
+	if mt.Source == "" && !mt.Ephemeral {
+		return sandbox.Mount{}, fmt.Errorf("mount %q: %s", line, usage)
 	}
-	return src, dst, ro, size, ephemeral, nil
+	return mt, nil
 }
 
 func bindMountLine(mt sandbox.Mount) string {

@@ -1121,9 +1121,9 @@ func NewModel(st store.Store, dataDir string) *Model {
 		if err != nil {
 			return "# " + err.Error()
 		}
-		p := sandbox.Paths{}
+		p := m.previewPaths()
 		if spec.Checkpoint {
-			p = sandbox.Paths{ControlSocket: "<control.sock>", CheckpointDir: "<snapshot-dir>"}
+			p.ControlSocket, p.CheckpointDir = "<control.sock>", "<snapshot-dir>"
 		}
 		return wrapCommand(spec.RunArgs(p))
 	})

@@ -10,6 +10,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **WebSocket container attach (`GET /containers/{id}/attach/ws`)**: Docker clients, SDKs, and web terminals can attach to containers over WebSocket with raw binary output frames, stdin forwarding, log replay, and TTY `detachKeys` support.
 - **Automatic TCP port publishing for `--network=host`**: containers created with `--network=host` on the `gvx` runtime now enable `rungvx --auto-publish` (honoring **Settings → Docker → Publish ports on LAN** via `--auto-publish-addr=0.0.0.0`) so guest TCP listeners become reachable on the host without explicit `-p` flags.
+- **Volumes without access times**: a volume mount can be set not to record access times (`noatime`, rungvx v0.38), so reads write nothing to the volume: a switch in the form of a volume mount, or `:noatime` in its line.
+
+### Changed
+
+- **Structured network options**: with rungvx v0.39 or later, a sandbox's network goes to rungvx as one `-net` (`nat,isolate-lan,policy=…,tx-bps=…,rx-bps=…` or `wg,conf=…`) in place of `-isolate-lan`, `--nat-policy-file`, `--net-tx-bps`, `--net-rx-bps` and `-wg-conf`, which rungvx v0.39 deprecates and warns of on every start and restore. An older rungvx is given the flags it knows. The command line the app shows and copies follows the installed rungvx.
+- **Mount paths with commas**: with rungvx v0.39 or later, a path in a `--mount` that holds a comma or an equals sign, or starts with a quote, goes in quotes, so rungvx's stricter spec parser reads it whole.
+- **gvx SDK**: upgraded `z.gfire.dev/gvx` to `v0.39`, with its `ext4lite` fix that keeps a file's data flag when a flush misses a write.
+- **Go toolchain**: release builds use Go `1.27.5`, with its six standard-library security fixes.
+- **UI framework**: upgraded `ggui` to `v0.24.1`, with `ggfx` `v0.9.1` and `ggwd` `v0.7.0`; the preview renderer (`-render-dir`) draws through `wdfx`, as ggwd now needs a renderer it is given.
+
+### Fixed
+
+- **Chart axes with long decimals**: a chart over small values, such as a CPU history under 1%, labelled its axis `0.30000000000000004` and `0.07500000000000001`. Its figures are now rounded (`0.3`, `0.075`).
+- **Published ports past the tile's edge**: on Overview, a long list of ports, such as k3s's, cut the source beside it down to "…" and ran past the tile. The source and the ports now share the line, each cut short with an ellipsis where there is not room for both.
 
 ## [0.15.0] - 2026-12-08
 

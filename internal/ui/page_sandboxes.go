@@ -74,7 +74,7 @@ func rowMenu(m *Model, r Row) ggui.Widget {
 		ui.MenuItem(tr("Logs"), func() { m.ShowSandbox(id, 0) }),
 		ui.MenuItem(tr("Edit…"), func() { m.EditSandbox(id) }),
 		ui.MenuItem(tr("Duplicate…"), func() { m.Duplicate(id) }),
-		ui.MenuItem(tr("Copy command line"), func() { m.Copy(r.Spec.CommandLine(sandbox.Paths{}), tr("rungvx command line")) }),
+		ui.MenuItem(tr("Copy command line"), func() { m.Copy(r.Spec.CommandLine(m.previewPaths()), tr("rungvx command line")) }),
 	}
 	switch sandboxPauseAction(r.State) {
 	case "pause":
@@ -427,7 +427,7 @@ func registryConnect(m *Model, r Row) ggui.Widget {
 
 // configView shows the spec in the words of the rungv command line.
 func configView(m *Model, s sandbox.Spec) ggui.Widget {
-	line := wrapCommand(s.RunArgs(sandbox.Paths{}))
+	line := wrapCommand(s.RunArgs(m.previewPaths()))
 	join := func(v []string) string {
 		if len(v) == 0 {
 			return ""
@@ -449,6 +449,9 @@ func configView(m *Model, s sandbox.Spec) ggui.Widget {
 			}
 			if mt.Ephemeral {
 				opts = append(opts, "ephemeral")
+			}
+			if mt.NoAtime {
+				opts = append(opts, "noatime")
 			}
 			if mt.Symlinks != "" {
 				opts = append(opts, "symlinks="+mt.Symlinks)

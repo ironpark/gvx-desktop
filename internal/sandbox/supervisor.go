@@ -530,6 +530,9 @@ func CheckFeatures(spec Spec, feat rungv.Features) error {
 	if spec.UsesCPUProfile() && !feat.CPUProfile {
 		return errors.New("CPU profiles (--cpu-profile) require rungvx v0.34 or later.")
 	}
+	if spec.UsesNoAtime() && !feat.NoAtime {
+		return errors.New("Volumes without access times (noatime) require rungvx v0.38 or later.")
+	}
 	if spec.UsesVolumeOptions() && !feat.VolumeOptions {
 		return errors.New("Volume size limits and ephemeral volumes require rungvx v0.22 or later.")
 	}
@@ -609,6 +612,7 @@ func (s *Supervisor) launch(spec Spec, restoreDir string) error {
 	paths.AllowVolumeAttach = feat.VolumeAttach && runtime.GOOS != "windows" && spec.ContainerID == ""
 	paths.RestoreLiveMounts = feat.RestoreLiveMounts
 	paths.RestoreUser = feat.RestoreUser
+	paths.NetSpec = feat.NetSpec
 	if HasAutoPublish(spec) && !feat.AutoPublish {
 		// An older rungv would refuse the run: it starts without, and
 		// reaches this computer through the ports it publishes.

@@ -117,6 +117,15 @@ type Features struct {
 	// RestoreUser: restore takes --user, the user of what is started in
 	// the restored sandbox afterwards.
 	RestoreUser bool
+	// NetSpec: run/restore take structured -net options
+	// (nat[,isolate-lan,policy=FILE,tx-bps=N,rx-bps=N], wg[,conf=FILE]),
+	// and the comma-separated specs of -mount, -tmpfs and -unix-forward
+	// take quoted values (rungvx v0.39+). The standalone -wg-conf,
+	// -isolate-lan, --nat-policy-file and --net-tx/rx-bps flags of run
+	// and restore warn that they are deprecated there.
+	NetSpec bool
+	// NoAtime: --mount type=volume takes noatime (rungvx v0.38+).
+	NoAtime bool
 }
 
 // Features reports what this rungv binary can do. A zero Features (v0.19,
@@ -154,6 +163,8 @@ func (c *Client) Features(ctx context.Context) Features {
 		CPUProfile:       hasRunFlag("cpu-profile"),
 		HostUser:         strings.Contains(runUsage, `"host" on Unix`),
 		OverlayOptions:   strings.Contains(runUsage, ",scratch]"),
+		NetSpec:          strings.Contains(runUsage, "nat[,isolate-lan"),
+		NoAtime:          strings.Contains(runUsage, "[,noatime]"),
 	}
 	if f.Control && f.KeepBlobs {
 		if restoreUsage, ok := commandUsage(ctx, &restoreFlags, "restore", c.Path); ok {

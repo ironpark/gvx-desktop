@@ -67,18 +67,25 @@ func TestDraftRoundTripNewCLIFlags(t *testing.T) {
 }
 
 func TestParseVolumeMountValidation(t *testing.T) {
-	src, dst, ro, size, eph, err := parseVolumeMount("/scratch:ephemeral,size=256m")
+	mt, err := parseVolumeMount("/scratch:ephemeral,size=256m")
 	if err != nil {
 		t.Fatalf("parseVolumeMount(ephemeral) error = %v", err)
 	}
-	if src != "" || dst != "/scratch" || ro || size != "256m" || !eph {
-		t.Fatalf("got (%q,%q,%v,%q,%v)", src, dst, ro, size, eph)
+	if want := (sandbox.Mount{Type: sandbox.MountVolume, Target: "/scratch", Size: "256m", Ephemeral: true}); mt != want {
+		t.Fatalf("got %+v, want %+v", mt, want)
+	}
+	mt, err = parseVolumeMount("pgdata:/var/lib/postgresql/data:noatime")
+	if err != nil || !mt.NoAtime || mt.Source != "pgdata" || mt.Target != "/var/lib/postgresql/data" {
+		t.Fatalf("parseVolumeMount(noatime) = %+v, %v", mt, err)
+	}
+	if line := volumeMountLine(mt); line != "pgdata:/var/lib/postgresql/data:noatime" {
+		t.Fatalf("volumeMountLine(noatime) = %q", line)
 	}
 
-	if _, _, _, _, _, err := parseVolumeMount("bad-line"); err == nil {
+	if _, err := parseVolumeMount("bad-line"); err == nil {
 		t.Fatal("expected error for malformed volume line")
 	}
-	if _, _, _, _, _, err := parseVolumeMount("data:/mnt:unknown=1"); err == nil {
+	if _, err := parseVolumeMount("data:/mnt:unknown=1"); err == nil {
 		t.Fatal("expected error for unknown volume option")
 	}
 }
@@ -109,13 +116,13 @@ func TestEditorActionLivePidsAndVolumeAttach(t *testing.T) {
 }
 
 func TestVolumeMountLineAnonymousEphemeralAndNewestReleaseSemver(t *testing.T) {
-	line := volumeMountLine("", "/work", false, "512m", true)
+	want := sandbox.Mount{Type: sandbox.MountVolume, Target: "/work", Size: "512m", Ephemeral: true}
+	line := volumeMountLine(want)
 	if line != "/work:size=512m,ephemeral" {
 		t.Fatalf("volumeMountLine(anonymous) = %q, want /work:size=512m,ephemeral", line)
 	}
-	src, dst, ro, size, eph, err := parseVolumeMount(line)
-	if err != nil || src != "" || dst != "/work" || ro || size != "512m" || !eph {
-		t.Fatalf("parseVolumeMount(%q) = (%q, %q, %v, %q, %v, %v)", line, src, dst, ro, size, eph, err)
+	if mt, err := parseVolumeMount(line); err != nil || mt != want {
+		t.Fatalf("parseVolumeMount(%q) = %+v, %v", line, mt, err)
 	}
 
 	got := newestRelease([]rungv.Release{
