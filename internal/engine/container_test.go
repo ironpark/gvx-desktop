@@ -901,8 +901,11 @@ func TestContainerRestartPolicies(t *testing.T) {
 
 func TestStopCancelsInFlightRestart(t *testing.T) {
 	te := newTestEngine(t)
-	te.ctr.restartBase = 5 * time.Millisecond
-	te.ctr.restartMax = 10 * time.Millisecond
+	// The wait below has to see the container while it is restarting, and
+	// it looks every 5 ms: a backoff as short as that is over between two
+	// looks on a busy machine, and the container is then running for good.
+	te.ctr.restartBase = 250 * time.Millisecond
+	te.ctr.restartMax = 500 * time.Millisecond
 	te.fake.addImage("alpine", ImageConfig{Cmd: []string{"/bin/sh"}})
 
 	var runs atomic.Int32
