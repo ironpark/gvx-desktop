@@ -9,10 +9,10 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/ebitengine/purego v0.11.3
 	github.com/gobwas/glob v1.1.0
-	github.com/ironpark/ggfx v0.7.0
-	github.com/ironpark/ggui v0.20.0
+	github.com/ironpark/ggfx v0.9.1
+	github.com/ironpark/ggui v0.24.0
 	github.com/ironpark/ggui/icons/lucide v0.0.0-20261206151508-b34a35fa5a3b
-	github.com/ironpark/ggwd v0.3.0
+	github.com/ironpark/ggwd v0.7.0
 	github.com/ironpark/gostty v0.0.0-20261108124048-de82fbcca291
 	github.com/ironpark/gvx-desktop-vm v0.2.0
 	github.com/ironpark/keychain v0.1.1
