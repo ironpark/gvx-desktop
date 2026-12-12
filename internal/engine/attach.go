@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/net/websocket"
+
 	"github.com/ironpark/gvx-desktop/internal/netx"
 )
 
@@ -428,6 +430,227 @@ func (e *Engine) containerAttach(w http.ResponseWriter, r *http.Request) {
 	wg.Wait()
 }
 
+// containerAttachWS serves GET /containers/{id}/attach/ws, streaming raw
+// container output in binary WebSocket frames (no 8-byte multiplex header,
+// matching Docker Engine) and forwarding incoming frames to container stdin.
+func (e *Engine) containerAttachWS(w http.ResponseWriter, r *http.Request) {
+	c, err := e.streamLookup(r.PathValue("id"))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	wantStream := queryBool(r, "stream")
+	wantLogs := queryBool(r, "logs")
+	wantStdin := queryBool(r, "stdin")
+	wantStdout := queryBool(r, "stdout")
+	wantStderr := queryBool(r, "stderr")
+
+	var detachSeq []byte
+	if c.Config.Tty {
+		rawDetach := r.URL.Query().Get("detachKeys")
+		if rawDetach == "" {
+			detachSeq = []byte{16, 17} // ctrl-p, ctrl-q
+		} else {
+			detachSeq, err = attachParseDetachKeys(rawDetach)
+			if err != nil {
+				writeError(w, r, err)
+				return
+			}
+		}
+	}
+
+	// Subscribe before the WebSocket upgrade so attach-before-start cannot miss
+	// the start of the container's output.
+	var (
+		hist  []logsEntry
+		sub   *streamSub
+		unsub = func() {}
+	)
+	if wantLogs || wantStream {
+		hist, sub, unsub = e.streamReadAndSubscribe(c.ID, wantStream)
+	}
+	defer unsub()
+
+	tty := c.Config.Tty
+	wsSrv := websocket.Server{
+		// Docker clients and SDKs frequently omit Origin or connect over Unix
+		// sockets; accept the upgrade regardless of Origin like Docker Engine.
+		Handshake: func(*websocket.Config, *http.Request) error { return nil },
+		Handler: func(ws *websocket.Conn) {
+			defer ws.Close()
+			ws.PayloadType = websocket.BinaryFrame
+
+			writeOut := func(ent logsEntry) error {
+				if len(ent.Log) == 0 {
+					return nil
+				}
+				if tty {
+					if !wantStdout && !wantStderr {
+						return nil
+					}
+				} else if ent.Stream == "stdout" {
+					if !wantStdout {
+						return nil
+					}
+				} else {
+					if !wantStderr {
+						return nil
+					}
+				}
+				_, err := ws.Write([]byte(ent.Log))
+				return err
+			}
+
+			if wantLogs {
+				for _, ent := range hist {
+					if err := writeOut(ent); err != nil {
+						return
+					}
+				}
+			}
+			if !wantStream || sub == nil {
+				return
+			}
+
+			done := make(chan struct{})
+			var closeDone sync.Once
+			stop := func() {
+				closeDone.Do(func() {
+					close(done)
+					_ = ws.SetReadDeadline(time.Now())
+					_ = ws.SetWriteDeadline(time.Now())
+				})
+			}
+
+			cs := e.streamGetOrCreate(c.ID)
+
+			var wg sync.WaitGroup
+			// Output pump: container -> WebSocket client.
+			wg.Go(func() {
+				defer stop()
+				for {
+					batch, eof := sub.drain()
+					if len(batch) > 0 {
+						for _, ent := range batch {
+							if err := writeOut(ent); err != nil {
+								return
+							}
+						}
+						continue
+					}
+					if eof {
+						return
+					}
+					select {
+					case <-done:
+						return
+					case <-sub.notify:
+					}
+				}
+			})
+
+			// Input pump / disconnect watcher: WebSocket client -> container stdin.
+			// Always read from ws even when stdin is disabled so incoming ping
+			// frames are answered and client close frames terminate promptly.
+			wg.Go(func() {
+				defer stop()
+				var (
+					stdinW     io.Writer
+					sinkClosed bool
+					scanner    = detachScanner{seq: detachSeq}
+					buf        = make([]byte, 32*1024)
+				)
+				forwardStdin := wantStdin && c.Config.OpenStdin
+				ensureStdin := func() io.Writer {
+					if stdinW != nil {
+						return stdinW
+					}
+					stdinW = e.attachWaitForStdin(c.ID, cs, done)
+					return stdinW
+				}
+				writeData := func(p []byte) {
+					if !forwardStdin || sinkClosed || len(p) == 0 {
+						return
+					}
+					w := ensureStdin()
+					if w == nil {
+						sinkClosed = true
+						return
+					}
+					if _, err := w.Write(p); err != nil {
+						sinkClosed = true
+					}
+				}
+				for {
+					n, err := ws.Read(buf)
+					if n > 0 && forwardStdin {
+						out, detached := scanner.feed(buf[:n])
+						writeData(out)
+						if detached {
+							return
+						}
+					}
+					if err != nil {
+						if errors.Is(err, io.EOF) && forwardStdin {
+							writeData(scanner.flush())
+							if !sinkClosed && c.Config.StdinOnce && ensureStdin() != nil {
+								_ = e.ctrCloseStdin(c.ID)
+							}
+						}
+						return
+					}
+				}
+			})
+
+			wg.Wait()
+		},
+	}
+	wsSrv.ServeHTTP(w, r)
+}
+
+// detachScanner matches a Docker detach key sequence across arbitrary read
+// boundaries, returning any non-matching bytes to forward and whether the full
+// sequence was matched.
+type detachScanner struct {
+	seq     []byte
+	matched int
+}
+
+func (s *detachScanner) feed(chunk []byte) (out []byte, detached bool) {
+	if len(s.seq) == 0 {
+		return chunk, false
+	}
+	for _, b := range chunk {
+		if b == s.seq[s.matched] {
+			s.matched++
+			if s.matched == len(s.seq) {
+				s.matched = 0
+				return out, true
+			}
+			continue
+		}
+		if s.matched > 0 {
+			out = append(out, s.seq[:s.matched]...)
+			s.matched = 0
+			if b == s.seq[0] {
+				s.matched = 1
+				continue
+			}
+		}
+		out = append(out, b)
+	}
+	return out, false
+}
+
+func (s *detachScanner) flush() []byte {
+	if s.matched == 0 {
+		return nil
+	}
+	out := s.seq[:s.matched]
+	s.matched = 0
+	return out
+}
+
 // hijackStdinConfig configures the two-phase hijacked stdin state machine
 // shared by container attach and exec start:
 //   - Phase 1: read client bytes, scan for detachSeq, and forward to writeSink.
@@ -447,7 +670,7 @@ type hijackStdinConfig struct {
 
 func runHijackStdin(cfg hijackStdinConfig) {
 	var (
-		matched    int
+		scanner    = detachScanner{seq: cfg.detachSeq}
 		sinkClosed bool
 		buf        = make([]byte, 32*1024)
 	)
@@ -471,43 +694,18 @@ func runHijackStdin(cfg hijackStdinConfig) {
 	for {
 		n, err := cfg.br.Read(buf)
 		if n > 0 {
-			chunk := buf[:n]
-			if len(cfg.detachSeq) > 0 {
-				var out []byte
-				for _, b := range chunk {
-					if b == cfg.detachSeq[matched] {
-						matched++
-						if matched == len(cfg.detachSeq) {
-							if len(out) > 0 {
-								writeData(out)
-							}
-							if cfg.onDetach != nil {
-								cfg.onDetach()
-							}
-							return
-						}
-						continue
-					}
-					if matched > 0 {
-						out = append(out, cfg.detachSeq[:matched]...)
-						matched = 0
-						if b == cfg.detachSeq[0] {
-							matched = 1
-							continue
-						}
-					}
-					out = append(out, b)
+			out, detached := scanner.feed(buf[:n])
+			writeData(out)
+			if detached {
+				if cfg.onDetach != nil {
+					cfg.onDetach()
 				}
-				writeData(out)
-			} else {
-				writeData(chunk)
+				return
 			}
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				if matched > 0 {
-					writeData(cfg.detachSeq[:matched])
-				}
+				writeData(scanner.flush())
 				if !sinkClosed && cfg.onEOF != nil {
 					cfg.onEOF()
 				}

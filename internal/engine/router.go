@@ -70,7 +70,7 @@ var routes = []route{
 	{"POST", "/containers/{id}/update", (*Engine).containerUpdate},
 	{"POST", "/containers/{id}/pause", (*Engine).containerPause},
 	{"POST", "/containers/{id}/unpause", (*Engine).containerUnpause},
-	{"GET", "/containers/{id}/attach/ws", unsupported("Attaching over a WebSocket")},
+	{"GET", "/containers/{id}/attach/ws", (*Engine).containerAttachWS},
 	{"HEAD", "/containers/{id}/archive", (*Engine).containerArchiveHead},
 	{"GET", "/containers/{id}/archive", (*Engine).containerArchiveGet},
 	{"PUT", "/containers/{id}/archive", (*Engine).containerArchivePut},

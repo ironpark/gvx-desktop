@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **WebSocket container attach (`GET /containers/{id}/attach/ws`)**: Docker clients, SDKs, and web terminals can attach to containers over WebSocket with raw binary output frames, stdin forwarding, log replay, and TTY `detachKeys` support.
+- **Automatic TCP port publishing for `--network=host`**: containers created with `--network=host` on the `gvx` runtime now enable `rungvx --auto-publish` (honoring **Settings → Docker → Publish ports on LAN** via `--auto-publish-addr=0.0.0.0`) so guest TCP listeners become reachable on the host without explicit `-p` flags.
+
 ## [0.15.0] - 2026-12-08
 
 ### Added

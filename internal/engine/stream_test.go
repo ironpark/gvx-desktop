@@ -18,7 +18,10 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/websocket"
+
 	"github.com/ironpark/gvx-desktop/internal/dockerapi"
+	"github.com/ironpark/gvx-desktop/internal/dockerproxy"
 	"github.com/ironpark/gvx-desktop/internal/sandbox"
 )
 
@@ -871,4 +874,195 @@ func TestAttachPeerDisconnectAndOpenStdinGating(t *testing.T) {
 	_, _ = io.WriteString(c3, "typed-into-detached-container\n")
 	_ = c3.Close()
 	waitSubCount(t, te.Engine, id3, 0)
+}
+
+func dialTestWS(t *testing.T, baseURL, path string) *websocket.Conn {
+	t.Helper()
+	wsURL := "ws" + strings.TrimPrefix(baseURL, "http") + path
+	ws, err := websocket.Dial(wsURL, "", "http://localhost/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ws.Close() })
+	return ws
+}
+
+func TestAttachWebSocket(t *testing.T) {
+	te, st := newStreamTestEngine(t)
+
+	// 1. Error responses before WebSocket upgrade: 404 missing container, 400 bad detachKeys, 400 non-WS request.
+	if code, _ := te.do(t, http.MethodGet, "/v1.52/containers/nope/attach/ws?stream=1&stdout=1", nil); code != http.StatusNotFound {
+		t.Fatalf("missing container attach/ws = %d, want 404", code)
+	}
+	badID := fakeHex("ws-bad-detach")
+	st.set(Container{ID: badID, Name: "bad", Config: ContainerConfig{Tty: true}, State: ContainerState{Status: StatusRunning}})
+	if code, _ := te.do(t, http.MethodGet, "/v1.52/containers/"+badID+"/attach/ws?stream=1&stdout=1&detachKeys=ctrl-invalid", nil); code != http.StatusBadRequest {
+		t.Fatalf("bad detachKeys attach/ws = %d, want 400", code)
+	}
+	if code, _ := te.do(t, http.MethodGet, "/v1.52/containers/"+badID+"/attach/ws?stream=1&stdout=1", nil); code != http.StatusBadRequest {
+		t.Fatalf("non-upgrade attach/ws = %d, want 400", code)
+	}
+
+	// 2. Non-TTY container: logs replay + live raw binary frames (no 8-byte mux header),
+	// stdout/stderr filtering, stdin forwarding (both binary and text frames), and clean exit on container EOF.
+	id := fakeHex("ws-non-tty")
+	st.set(Container{
+		ID:     id,
+		Name:   "ws1",
+		Config: ContainerConfig{Tty: false, OpenStdin: true, StdinOnce: true},
+		State:  ContainerState{Status: StatusRunning},
+	})
+	te.fake.Script = func(p *fakeProc) int {
+		buf := make([]byte, 64)
+		n, _ := p.stdin.Read(buf)
+		p.Write(sandbox.Stdout, "echo:"+string(buf[:n]))
+		p.Write(sandbox.Stderr, "err:ignored\n")
+		return 0
+	}
+	te.onRunnerOutput(id, sandbox.Output{Stream: sandbox.Stdout, Data: []byte("hist-out\n")})
+	te.onRunnerOutput(id, sandbox.Output{Stream: sandbox.Stderr, Data: []byte("hist-err\n")})
+	if err := te.fake.Start(sandbox.Spec{ID: id, Name: "ws1", Image: "alpine", Interactive: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	ws := dialTestWS(t, te.srv.URL, "/v1.52/containers/"+id+"/attach/ws?logs=1&stream=1&stdin=1&stdout=1&stderr=0")
+	if err := websocket.Message.Send(ws, []byte("hello-ws\n")); err != nil {
+		t.Fatal(err)
+	}
+	var got strings.Builder
+	for {
+		var frame []byte
+		if err := websocket.Message.Receive(ws, &frame); err != nil {
+			break
+		}
+		got.Write(frame)
+	}
+	want := "hist-out\necho:hello-ws\n"
+	if got.String() != want {
+		t.Fatalf("ws non-tty output = %q, want %q", got.String(), want)
+	}
+	waitSubCount(t, te.Engine, id, 0)
+
+	// 3. TTY container with detachKeys: detaching closes WS without stopping the container.
+	ttyID := fakeHex("ws-tty-detach")
+	st.set(Container{
+		ID:     ttyID,
+		Name:   "wstty",
+		Config: ContainerConfig{Tty: true, OpenStdin: true},
+		State:  ContainerState{Status: StatusRunning},
+	})
+	var ttyStdin strings.Builder
+	var ttyMu sync.Mutex
+	ttyGotPing := make(chan struct{}, 1)
+	te.fake.Script = func(p *fakeProc) int {
+		buf := make([]byte, 64)
+		for {
+			n, err := p.stdin.Read(buf)
+			if n > 0 {
+				ttyMu.Lock()
+				ttyStdin.Write(buf[:n])
+				ttyMu.Unlock()
+				p.Write(sandbox.Stdout, string(buf[:n]))
+				select {
+				case ttyGotPing <- struct{}{}:
+				default:
+				}
+			}
+			if err != nil {
+				return 0
+			}
+		}
+	}
+	if err := te.fake.Start(sandbox.Spec{ID: ttyID, Name: "wstty", Image: "alpine", Interactive: true, TTY: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	wsTTY := dialTestWS(t, te.srv.URL, "/v1.52/containers/"+ttyID+"/attach/ws?stream=1&stdin=1&stdout=1&detachKeys=ctrl-a,x")
+	if err := websocket.Message.Send(wsTTY, "ping"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ttyGotPing:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for TTY stdin")
+	}
+	var echo []byte
+	if err := websocket.Message.Receive(wsTTY, &echo); err != nil || string(echo) != "ping" {
+		t.Fatalf("tty echo = (%q, %v), want %q", string(echo), err, "ping")
+	}
+	// Send detach sequence (ctrl-a = 0x01, 'x') across two writes.
+	if err := websocket.Message.Send(wsTTY, []byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := websocket.Message.Send(wsTTY, []byte{'x'}); err != nil {
+		t.Fatal(err)
+	}
+	waitSubCount(t, te.Engine, ttyID, 0)
+	_ = wsTTY.Close()
+	// Container must still be running after detach.
+	if te.fake.proc(ttyID) == nil {
+		t.Fatal("tty container stopped on WebSocket detach")
+	}
+	ttyMu.Lock()
+	gotIn := ttyStdin.String()
+	ttyMu.Unlock()
+	if gotIn != "ping" {
+		t.Fatalf("detach sequence leaked to stdin: got %q, want %q", gotIn, "ping")
+	}
+
+	// 4. Silent non-stdin container through dockerproxy.Proxy: client close cleans up subscriber.
+	silentID := fakeHex("ws-silent-proxy")
+	st.set(Container{
+		ID:     silentID,
+		Name:   "wssilent",
+		Config: ContainerConfig{OpenStdin: false},
+		State:  ContainerState{Status: StatusRunning},
+	})
+	te.fake.Script = nil
+	if err := te.fake.Start(sandbox.Spec{ID: silentID, Name: "wssilent", Image: "alpine"}); err != nil {
+		t.Fatal(err)
+	}
+	proxy := dockerproxy.New(func(context.Context) (net.Conn, error) { return nil, io.EOF })
+	proxy.SetLocal(te.Handler())
+	t.Cleanup(func() { _ = proxy.Close() })
+	proxySrv := httptest.NewServer(proxy)
+	t.Cleanup(proxySrv.Close)
+
+	wsSilent := dialTestWS(t, proxySrv.URL, "/v1.52/containers/"+silentID+"/attach/ws?stream=1&stdout=1")
+	waitSubCount(t, te.Engine, silentID, 1)
+	_ = wsSilent.Close()
+	waitSubCount(t, te.Engine, silentID, 0)
+
+	// 5. Origin-less WebSocket upgrade (common in non-browser Docker clients/SDKs) succeeds.
+	u, err := url.Parse(proxySrv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawConn, err := net.DialTimeout("tcp", u.Host, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawConn.Close()
+	rawReq := "GET /v1.52/containers/" + silentID + "/attach/ws?stream=1&stdout=1 HTTP/1.1\r\n" +
+		"Host: " + u.Host + "\r\n" +
+		"Upgrade: websocket\r\n" +
+		"Connection: Upgrade\r\n" +
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+		"Sec-WebSocket-Version: 13\r\n\r\n"
+	if _, err := io.WriteString(rawConn, rawReq); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(rawConn), &http.Request{Method: http.MethodGet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("origin-less attach/ws status = %d, want 101", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Sec-WebSocket-Accept"); got != "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" {
+		t.Fatalf("Sec-WebSocket-Accept = %q, want RFC 6455 test vector", got)
+	}
+	waitSubCount(t, te.Engine, silentID, 1)
+	_ = rawConn.Close()
+	waitSubCount(t, te.Engine, silentID, 0)
 }

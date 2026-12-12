@@ -5,11 +5,13 @@ package engine
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -1160,6 +1162,9 @@ func TestContainerHostNetworkWarningAndCrashLoad(t *testing.T) {
 	if rec.Spec.Network != "nat" {
 		t.Fatalf("host network spec.Network = %q, want nat", rec.Spec.Network)
 	}
+	if sandbox.HasAutoPublish(rec.Spec) {
+		t.Fatalf("host network enabled -auto-publish on rungvx without AutoPublish feature: %q", rec.Spec.ExtraArgs)
+	}
 
 	// Simulate an unclean shutdown by marking status=running in containers.json directly.
 	te.srv.Close()
@@ -1188,6 +1193,97 @@ func TestContainerHostNetworkWarningAndCrashLoad(t *testing.T) {
 	}
 	if rec2.State.Status != StatusExited || rec2.State.ExitCode != 255 || rec2.State.FinishedAt.IsZero() {
 		t.Fatalf("unclean crash container state = %+v, want exited with code 255", rec2.State)
+	}
+}
+
+func TestContainerHostNetworkAutoPublish(t *testing.T) {
+	dir := t.TempDir()
+	fake := newFakeRunner()
+	fake.features = rungv.Features{AutoPublish: true, AutoPublishAddr: true}
+	fake.addImage("alpine", ImageConfig{Cmd: []string{"/bin/sh"}})
+
+	var allowLAN atomic.Bool
+	e := New(Config{
+		Dir:           dir,
+		Runner:        fake,
+		Version:       "test",
+		AllowLANPorts: allowLAN.Load,
+	})
+	if err := e.Open(context.Background()); err != nil {
+		t.Fatalf("engine.Open: %v", err)
+	}
+	srv := httptest.NewServer(e.Handler())
+	te := &testEngine{Engine: e, fake: fake, srv: srv}
+	t.Cleanup(func() {
+		srv.Close()
+		_ = e.Close(time.Second)
+	})
+
+	status, created, raw := createTestContainer(t, te, "gvxd-host-ap", map[string]any{
+		"Image":      "alpine",
+		"HostConfig": map[string]any{"NetworkMode": "host"},
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("create host net: %d %s", status, raw)
+	}
+	if len(created.Warnings) == 0 || !strings.Contains(created.Warnings[0], "--auto-publish") {
+		t.Fatalf("expected --auto-publish warning, got %v", created.Warnings)
+	}
+	rec, _ := te.lookup(created.ID)
+	if !sandbox.HasAutoPublish(rec.Spec) || rec.Spec.AutoPublishAddr != "" {
+		t.Fatalf("created spec = (extra=%q, addr=%q), want -auto-publish and empty addr", rec.Spec.ExtraArgs, rec.Spec.AutoPublishAddr)
+	}
+
+	// Start with AllowLANPorts=false: -auto-publish on loopback (no --auto-publish-addr).
+	if status, raw := te.do(t, http.MethodPost, "/containers/"+created.ID+"/start", nil); status != http.StatusNoContent {
+		t.Fatalf("start 1: %d %s", status, raw)
+	}
+	fake.mu.Lock()
+	spec1 := fake.started[len(fake.started)-1]
+	fake.mu.Unlock()
+	args1 := spec1.RunArgs(sandbox.Paths{})
+	if !sandbox.HasAutoPublish(spec1) || !slices.Contains(args1, "-auto-publish") {
+		t.Fatalf("start 1 missing -auto-publish: spec=%+v args=%v", spec1, args1)
+	}
+	if slices.Contains(args1, "--auto-publish-addr") {
+		t.Fatalf("start 1 unexpectedly set --auto-publish-addr while AllowLANPorts=false: %v", args1)
+	}
+
+	// Stop, enable AllowLANPorts=true, start again: passes --auto-publish-addr 0.0.0.0.
+	if status, raw := te.do(t, http.MethodPost, "/containers/"+created.ID+"/stop?t=1", nil); status != http.StatusNoContent {
+		t.Fatalf("stop 1: %d %s", status, raw)
+	}
+	allowLAN.Store(true)
+	if status, raw := te.do(t, http.MethodPost, "/containers/"+created.ID+"/start", nil); status != http.StatusNoContent {
+		t.Fatalf("start 2: %d %s", status, raw)
+	}
+	fake.mu.Lock()
+	spec2 := fake.started[len(fake.started)-1]
+	fake.mu.Unlock()
+	args2 := spec2.RunArgs(sandbox.Paths{})
+	if !sandbox.HasAutoPublish(spec2) || spec2.AutoPublishAddr != "0.0.0.0" {
+		t.Fatalf("start 2 = (extra=%q, addr=%q), want -auto-publish + 0.0.0.0", spec2.ExtraArgs, spec2.AutoPublishAddr)
+	}
+	idx := slices.Index(args2, "--auto-publish-addr")
+	if idx < 0 || idx+1 >= len(args2) || args2[idx+1] != "0.0.0.0" {
+		t.Fatalf("start 2 args missing --auto-publish-addr 0.0.0.0: %v", args2)
+	}
+
+	// Stop, simulate downgrade to rungvx without AutoPublish, start again: strips -auto-publish.
+	if status, raw := te.do(t, http.MethodPost, "/containers/"+created.ID+"/stop?t=1", nil); status != http.StatusNoContent {
+		t.Fatalf("stop 2: %d %s", status, raw)
+	}
+	fake.mu.Lock()
+	fake.features = rungv.Features{}
+	fake.mu.Unlock()
+	if status, raw := te.do(t, http.MethodPost, "/containers/"+created.ID+"/start", nil); status != http.StatusNoContent {
+		t.Fatalf("start 3: %d %s", status, raw)
+	}
+	fake.mu.Lock()
+	spec3 := fake.started[len(fake.started)-1]
+	fake.mu.Unlock()
+	if sandbox.HasAutoPublish(spec3) || spec3.AutoPublishAddr != "" {
+		t.Fatalf("start 3 kept auto-publish after rungvx downgrade: extra=%q addr=%q", spec3.ExtraArgs, spec3.AutoPublishAddr)
 	}
 }
 

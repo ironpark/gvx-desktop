@@ -177,7 +177,7 @@ gh attestation verify "gvx-desktop-$V-macos-arm64.dmg" \
   - *우회 방법 (macOS)*: **실험실 → 크로스 아키텍처 및 마이크로 VM**을 켜고 해당 컨테이너를 `--runtime=microvm`(Compose의 `runtime: microvm` 또는 이미지별 자동 라우팅 규칙)으로 실행하면 컨테이너 전용 Linux 커널 마이크로 VM에서 구동됩니다. Windows와 Linux에서는 아직 마이크로 VM 폴백을 지원하지 않습니다.
 - **바인드 마운트 및 시스콜 집약 I/O 성능** — 사용자 공간 시스콜 처리와 호스트 바인드 마운트 중개 특성상, 대량의 작은 파일을 다루는 빌드나 DB 워크로드는 네이티브 Linux나 공유 커널 VM보다 느릴 수 있습니다. 데이터베이스나 패키지 캐시는 호스트 바인드 마운트 대신 명명된 `ext4lite` 볼륨 사용을 권장합니다.
 - **크로스 아키텍처 이미지** — `rungvx`는 호스트와 동일한 아키텍처의 Linux 바이너리만 직접 실행합니다. `arm64`에서 `linux/amd64` 이미지를 빌드·실행하는 기능은 현재 **Apple Silicon macOS**(실험실 Rosetta 연동)에서만 지원되며, Windows와 Linux에서는 네이티브 아키텍처 이미지만 실행할 수 있습니다.
-- **Docker Engine API 차이점** — Docker Swarm, 엔진 플러그인, WebSocket attach, `--network=container:<id>`는 지원하지 않습니다. `--network=host`는 경고와 함께 기본 NAT 네트워크로 대체되므로 필요한 포트를 명시적으로 게시해야 합니다. 또한 `microvm` 런타임에서는 현재 TCP 포트 게시만 지원됩니다(UDP 포트 포워딩 및 체크포인트 스냅샷 미지원).
+- **Docker Engine API 차이점** — Docker Swarm, 엔진 플러그인, `--network=container:<id>`는 지원하지 않습니다. `--network=host`는 호스트 네트워크 네임스페이스를 직접 공유하는 대신 기본 NAT 네트워크에서 TCP 포트를 자동 게시(`--auto-publish`)합니다(UDP 자동 게시 미지원, 호스트 서비스 접근은 `host.docker.internal` 사용). `microvm` 런타임에서는 `--network=host`가 기본 NAT로 대체되며 TCP 포트 게시만 지원됩니다(UDP 포트 포워딩 및 체크포인트 스냅샷 미지원).
 - **플랫폼 및 GPU 제약** — macOS는 Apple Silicon(`arm64`, macOS 13 이상) 전용이며 Intel Mac은 지원하지 않습니다. Windows는 **Windows 하이퍼바이저 플랫폼** 활성화가 필요하며 Linux 컨테이너만 실행합니다. 실험적 VirtIO-GPU(`venus`/`virgl`) 가속은 GPU 지원 `rungvx` 빌드가 필요하며, 체크포인트/복원과 동시에 쓸 수 없고 NVIDIA CUDA 패스스루는 지원하지 않습니다.
 
 ## rungvx 엔진 관리

@@ -664,10 +664,26 @@ func (e *Engine) startContainerWithRestartGen(id string, restartGen uint64, isRe
 	spec := snapshot.Spec.Clone()
 	spec.Name = snapshot.Name
 	spec.Ports = specPorts
-	if !snapshot.isMicroVM() && snapshot.HostConfig.PidsLimit != nil && *snapshot.HostConfig.PidsLimit > 0 && e.hasRunFlag("pids-limit") {
-		if extra, err := rungv.SplitArgs(spec.ExtraArgs); err == nil {
-			extra = append(extra, "-pids-limit", strconv.FormatInt(*snapshot.HostConfig.PidsLimit, 10))
-			spec.ExtraArgs = rungv.FormatArgs(extra)
+	if !snapshot.isMicroVM() {
+		feat := e.runner.Features()
+		if snapshot.HostConfig.NetworkMode == "host" {
+			if feat.AutoPublish {
+				spec = sandbox.WithAutoPublish(spec, true)
+				if allowLAN && feat.AutoPublishAddr {
+					spec.AutoPublishAddr = "0.0.0.0"
+				} else {
+					spec.AutoPublishAddr = ""
+				}
+			} else {
+				spec = sandbox.WithAutoPublish(spec, false)
+				spec.AutoPublishAddr = ""
+			}
+		}
+		if snapshot.HostConfig.PidsLimit != nil && *snapshot.HostConfig.PidsLimit > 0 && e.hasRunFlag("pids-limit") {
+			if extra, err := rungv.SplitArgs(spec.ExtraArgs); err == nil {
+				extra = append(extra, "-pids-limit", strconv.FormatInt(*snapshot.HostConfig.PidsLimit, 10))
+				spec.ExtraArgs = rungv.FormatArgs(extra)
+			}
 		}
 	}
 
@@ -1106,13 +1122,21 @@ func (e *Engine) containerCreate(w http.ResponseWriter, r *http.Request) {
 		targets = append(targets, netTarget{ref: ref, aliases: slices.Clone(aliases), ipv4: ep.ipv4()})
 	}
 
+	feat := e.runner.Features()
 	netMode := strings.TrimSpace(hc.NetworkMode)
 	if strings.HasPrefix(netMode, "container:") {
 		writeError(w, r, errInvalid("container network mode is not supported"))
 		return
 	}
 	if netMode == "host" {
-		warnings = append(warnings, "Host networking is not supported; running on the default NAT network instead")
+		switch {
+		case isMicroVM:
+			warnings = append(warnings, "Host networking is not supported in the micro-VM runtime; running on the default NAT network instead")
+		case feat.AutoPublish:
+			warnings = append(warnings, "Host networking runs on NAT with automatic TCP port publishing (--auto-publish); reach host services via host.docker.internal")
+		default:
+			warnings = append(warnings, "Host networking is not supported on this rungvx version; running on the default NAT network instead (update rungvx for automatic TCP port publishing)")
+		}
 	}
 	var endpoints map[string]*endpointConfig
 	if req.NetworkingConfig != nil {
@@ -1202,7 +1226,6 @@ func (e *Engine) containerCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Plan and validate mounts before creating any volumes.
-	feat := e.runner.Features()
 	mountOpts := mountPlanOptions{
 		unixForward:   !isMicroVM && feat.UnixForward,
 		dockerSocket:  e.cfg.DockerSocket,
@@ -1301,6 +1324,12 @@ func (e *Engine) containerCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		spec.RootfsVolume = e.rootfsPath(id)
+	}
+	if !isMicroVM && hc.NetworkMode == "host" && feat.AutoPublish {
+		spec = sandbox.WithAutoPublish(spec, true)
+		if e.allowLANPorts() && feat.AutoPublishAddr {
+			spec.AutoPublishAddr = "0.0.0.0"
+		}
 	}
 
 	storedRuntime := ""
