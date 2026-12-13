@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Mount paths with commas**: with rungvx v0.39 or later, a path in a `--mount` that holds a comma or an equals sign, or starts with a quote, goes in quotes, so rungvx's stricter spec parser reads it whole.
 - **gvx SDK**: upgraded `z.gfire.dev/gvx` to `v0.39`, with its `ext4lite` fix that keeps a file's data flag when a flush misses a write.
 - **Go toolchain**: release builds use Go `1.27.5`, with its six standard-library security fixes.
+- **Build tool**: release builds use the `ggui` command `v0.22.0`, which compiles with Go's `simd` experiment.
 - **UI framework**: upgraded `ggui` to `v0.27.4`, with `ggfx` `v0.13.0` and `ggwd` `v0.8.1`. Looping motion, such as spinners, the text caret and animated icons, is handed to the OS compositor; spare heap memory goes back to the system once the windows stop drawing; and the system's fallback fonts no longer decide how tall a line of text is, which moves some text by a pixel. The preview renderer (`-render-dir`) draws through `wdfx`, as ggwd now needs a renderer it is given.
 
 ### Fixed
