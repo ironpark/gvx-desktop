@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-14
+
 ### Added
 
 - **WebSocket container attach (`GET /containers/{id}/attach/ws`)**: Docker clients, SDKs, and web terminals can attach to containers over WebSocket with raw binary output frames, stdin forwarding, log replay, and TTY `detachKeys` support.
@@ -437,7 +439,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Initial release of GVX Desktop for Apple silicon macOS with Homebrew cask distribution.
 - Sandbox management, image registry search (Docker Hub & Quay), `ext4lite`/`hostfs` volumes, checkpoint snapshots, `rungv` installer/updater, and English & Korean UI.
 
-[Unreleased]: https://github.com/ironpark/gvx-desktop/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/ironpark/gvx-desktop/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/ironpark/gvx-desktop/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/ironpark/gvx-desktop/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/ironpark/gvx-desktop/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/ironpark/gvx-desktop/compare/v0.13.2...v0.14.0
