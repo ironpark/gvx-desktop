@@ -1371,7 +1371,7 @@ func (e *Engine) containerCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ep.EndpointID = randomHex64()
-		ep.DNSNames = buildDNSNames(name, id[:12], rn.aliases)
+		ep.DNSNames = buildDNSNames(name, id[:12], rn.aliases, cfg.Hostname)
 		if ep.IPAddress != "" {
 			ep.MacAddress = containerMAC(id)
 		}
@@ -1428,7 +1428,10 @@ func isBuildkitImage(ref string) bool {
 	return s == "moby/buildkit"
 }
 
-func buildDNSNames(name, shortID string, aliases []string) []string {
+// buildDNSNames are the names a container answers to on a network, as
+// docker's buildEndpointDNSNames has them: its name, its aliases there, its
+// short ID and its hostname. The DNS server matches them case-insensitively.
+func buildDNSNames(name, shortID string, aliases []string, hostname string) []string {
 	seen := map[string]bool{}
 	var out []string
 	add := func(s string) {
@@ -1443,6 +1446,7 @@ func buildDNSNames(name, shortID string, aliases []string) []string {
 		add(a)
 	}
 	add(shortID)
+	add(hostname)
 	return out
 }
 
@@ -2083,7 +2087,7 @@ func (e *Engine) containerRename(w http.ResponseWriter, r *http.Request) {
 	c.Name = newName
 	c.Spec.Name = newName
 	for netName, ep := range c.Networks {
-		ep.DNSNames = buildDNSNames(newName, shortHex(c.ID), ep.Aliases)
+		ep.DNSNames = buildDNSNames(newName, shortHex(c.ID), ep.Aliases, c.Config.Hostname)
 		c.Networks[netName] = ep
 	}
 	id := c.ID

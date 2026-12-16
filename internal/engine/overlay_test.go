@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/ironpark/gvx-desktop/internal/overlay/guestcfg"
 	"github.com/ironpark/gvx-desktop/internal/rungv"
 	"github.com/ironpark/gvx-desktop/internal/sandbox"
+	"golang.org/x/net/dns/dnsmessage"
 )
 
 func TestWithOverlayRunsNetinitInFront(t *testing.T) {
@@ -443,4 +445,111 @@ func waitFor(t *testing.T, cond func() bool) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// A container on a user network answers to its hostname in any case, as
+// docker's resolver has it, and netinit relays docker's embedded DNS
+// address to the DNS relay: nginx's "resolver 127.0.0.11" and a Node
+// fetch("http://platypus") of a container whose hostname is Platypus (#27).
+func TestHostnameAndEmbeddedDNSOnUserNetworks(t *testing.T) {
+	te := newTestEngine(t)
+	te.fake.addImage("alpine:latest", ImageConfig{Cmd: []string{"sh"}})
+	if st, body := te.do(t, http.MethodPost, "/networks/create", map[string]any{"Name": "gvxd-27"}); st != http.StatusCreated {
+		t.Fatalf("network create = %d %s", st, body)
+	}
+	start := func(name string, body map[string]any) string {
+		t.Helper()
+		st, c, raw := createTestContainer(t, te, name, body)
+		if st != http.StatusCreated {
+			t.Fatalf("create %s = %d %s", name, st, raw)
+		}
+		if st, b := te.do(t, http.MethodPost, "/containers/"+c.ID+"/start", nil); st != http.StatusNoContent {
+			t.Fatalf("start %s = %d %s", name, st, b)
+		}
+		return c.ID
+	}
+	next := start("gvxd-27-next", map[string]any{
+		"Image": "alpine", "Cmd": []string{"sleep", "100"}, "Hostname": "Platypus",
+		"HostConfig": map[string]any{"NetworkMode": "gvxd-27"},
+	})
+	proxy := start("gvxd-27-nginx", map[string]any{
+		"Image": "alpine", "Cmd": []string{"sleep", "100"},
+		"HostConfig": map[string]any{"NetworkMode": "gvxd-27"},
+	})
+
+	for _, id := range []string{next, proxy} {
+		if _, cfg, ok := startedConfig(t, te, id); !ok || cfg.EmbeddedDNS != "10.0.2.3:53" {
+			t.Errorf("%s: embedded DNS = %q (netinit %v), want 10.0.2.3:53", shortHex(id), cfg.EmbeddedDNS, ok)
+		}
+	}
+	// Extra hosts alone join no network, so there is nothing to relay to.
+	hostsOnly := start("gvxd-27-hosts", map[string]any{
+		"Image": "alpine", "Cmd": []string{"sleep", "100"},
+		"HostConfig": map[string]any{"ExtraHosts": []string{"db:10.0.0.5"}},
+	})
+	if _, cfg, ok := startedConfig(t, te, hostsOnly); !ok || cfg.EmbeddedDNS != "" {
+		t.Errorf("extra hosts only: embedded DNS = %q (netinit %v), want none", cfg.EmbeddedDNS, ok)
+	}
+
+	st, body := te.do(t, http.MethodGet, "/containers/"+next+"/json", nil)
+	if st != http.StatusOK {
+		t.Fatalf("inspect = %d %s", st, body)
+	}
+	var ins containerInspectResponse
+	if err := json.Unmarshal(body, &ins); err != nil {
+		t.Fatal(err)
+	}
+	ep := ins.NetworkSettings.Networks["gvxd-27"]
+	if !slices.Contains(ep.DNSNames, "Platypus") {
+		t.Fatalf("DNSNames = %v, want the hostname", ep.DNSNames)
+	}
+
+	// The proxy's DNS server, which its relay asks, finds the hostname in
+	// lower case.
+	spec, _, _ := startedConfig(t, te, proxy)
+	_, server, ok := strings.Cut(spec.ExtraArgs, "-host-dns ")
+	if !ok {
+		t.Fatalf("proxy has no DNS server: %q", spec.ExtraArgs)
+	}
+	server, _, _ = strings.Cut(server, " ")
+	if got := lookupA(t, server, "platypus"); !slices.Equal(got, []string{ep.IPAddress}) {
+		t.Fatalf("platypus = %v, want %s", got, ep.IPAddress)
+	}
+}
+
+// lookupA asks the DNS server at addr, over UDP, for name's A records.
+func lookupA(t *testing.T, addr, name string) []string {
+	t.Helper()
+	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: 27, RecursionDesired: true})
+	_ = b.StartQuestions()
+	_ = b.Question(dnsmessage.Question{Name: dnsmessage.MustNewName(name + "."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET})
+	q, err := b.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := net.Dial("udp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := c.Write(q); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 1500)
+	n, err := c.Read(buf)
+	if err != nil {
+		t.Fatalf("query %s: %v", name, err)
+	}
+	var m dnsmessage.Message
+	if err := m.Unpack(buf[:n]); err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, a := range m.Answers {
+		if r, ok := a.Body.(*dnsmessage.AResource); ok {
+			out = append(out, netip.AddrFrom4(r.A).String())
+		}
+	}
+	return out
 }

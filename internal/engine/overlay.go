@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/netip"
 	"path"
 	"slices"
@@ -214,6 +215,9 @@ func (e *Engine) joinOverlay(c *Container, spec sandbox.Spec) sandbox.Spec {
 			if !mountsResolvConf(spec.Mounts) {
 				cfg.DNS = overlay.DNSRelay
 			}
+			// docker's embedded DNS server, which configs name by its
+			// address (nginx's "resolver 127.0.0.11"), is a relay to the same.
+			cfg.EmbeddedDNS = net.JoinHostPort(overlay.DNSRelay, "53")
 		}
 	}
 	cfg.Hosts = hosts
@@ -370,10 +374,13 @@ func (e *Engine) syncOverlay() {
 	if fab == nil {
 		return
 	}
-	names := map[string]string{}
+	// What each container answers to: its name and, as docker's own
+	// resolver has it, its hostname.
+	type naming struct{ name, hostname string }
+	names := map[string]naming{}
 	e.ctr.mu.Lock()
 	for id, c := range e.ctr.byID {
-		names[id] = c.Name
+		names[id] = naming{c.Name, c.Config.Hostname}
 	}
 	e.ctr.mu.Unlock()
 
@@ -388,7 +395,7 @@ func (e *Engine) syncOverlay() {
 			if err != nil {
 				continue
 			}
-			name, ok := names[cid]
+			nm, ok := names[cid]
 			if !ok {
 				continue
 			}
@@ -397,7 +404,7 @@ func (e *Engine) syncOverlay() {
 				m = &overlay.Member{ID: cid, Endpoints: map[string]overlay.Endpoint{}}
 				members[cid] = m
 			}
-			m.Endpoints[n.ID] = overlay.Endpoint{Addr: a, Names: buildDNSNames(name, shortHex(cid), aliases)}
+			m.Endpoints[n.ID] = overlay.Endpoint{Addr: a, Names: buildDNSNames(nm.name, shortHex(cid), aliases, nm.hostname)}
 		}
 	}
 	e.net.mu.Unlock()

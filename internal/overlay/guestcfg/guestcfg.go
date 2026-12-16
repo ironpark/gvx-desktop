@@ -36,6 +36,15 @@ const Path = MountDir + "/" + BinaryName
 // connect/disconnect on a running container via rungv exec).
 const ApplyArg = "--gvx-apply"
 
+// RelayArg is argv[1] of the netinit process that serves EmbeddedDNSAddr:
+// netinit starts it before it runs the container's command.
+const RelayArg = "--gvx-dns-relay"
+
+// EmbeddedDNSAddr is where docker's embedded DNS server listens in a
+// container on a user network, which images and configs name directly
+// (nginx's "resolver 127.0.0.11"). netinit relays it to Config.EmbeddedDNS.
+const EmbeddedDNSAddr = "127.0.0.11:53"
+
 // LinkName is the name of the link netinit makes.
 const LinkName = "gvx0"
 
@@ -75,6 +84,10 @@ type Config struct {
 	// one (Debian's names 1.1.1.1) would ask past the relay. "" leaves the
 	// file as it is.
 	DNS string `json:"dns,omitempty"`
+	// EmbeddedDNS is the server, IP:PORT, that a relay netinit leaves
+	// running answers EmbeddedDNSAddr from, over UDP and TCP: rungv's DNS
+	// relay, as DNS names it. "" starts no relay.
+	EmbeddedDNS string `json:"embeddedDNS,omitempty"`
 }
 
 // HasLink reports whether c makes a WireGuard link.
@@ -369,4 +382,42 @@ func AllowedIPs(addrs, routes []netip.Prefix) []netip.Prefix {
 		return cmp.Compare(a.Bits(), b.Bits())
 	})
 	return out
+}
+
+// LowerHostnameLine is the /etc/hosts line that lets hostname be found in
+// lower case too, "IP lower", with the address of the first line of hosts
+// that names hostname as it is written. It is "" when hostname is in lower
+// case already, when no line names it, or when a line names the lower case
+// already. musl, the C library of Alpine images, reads /etc/hosts with
+// case, and a URL's host is always lower case: fetch("http://Platypus")
+// looks up "platypus".
+func LowerHostnameLine(hosts, hostname string) string {
+	lower := strings.ToLower(hostname)
+	if hostname == "" || lower == hostname {
+		return ""
+	}
+	addr := ""
+	for line := range strings.Lines(hosts) {
+		if i := strings.IndexByte(line, '#'); i >= 0 {
+			line = line[:i]
+		}
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			continue
+		}
+		for _, name := range f[1:] {
+			switch name {
+			case lower:
+				return ""
+			case hostname:
+				if addr == "" {
+					addr = f[0]
+				}
+			}
+		}
+	}
+	if addr == "" {
+		return ""
+	}
+	return addr + "\t" + lower
 }

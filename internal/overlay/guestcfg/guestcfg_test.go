@@ -163,3 +163,22 @@ func TestReconcileHelpers(t *testing.T) {
 		t.Errorf("allowed = %v, want %v", allowed, wantAllowed)
 	}
 }
+
+func TestLowerHostnameLine(t *testing.T) {
+	hosts := "127.0.0.1\tlocalhost localhost.localdomain\n::1\t\tlocalhost\n10.0.2.15\tPlatypus\n10.0.2.2\thost.docker.internal\n"
+	for _, c := range []struct {
+		name, hosts, hostname, want string
+	}{
+		{"capitals", hosts, "Platypus", "10.0.2.15\tplatypus"},
+		{"lower already", hosts, "platypus", ""},
+		{"no line names it", hosts, "Wombat", ""},
+		{"lower named already", hosts + "10.0.2.15 platypus\n", "Platypus", ""},
+		{"first line wins", "10.0.0.9 Platypus\n10.0.2.15 Platypus\n", "Platypus", "10.0.0.9\tplatypus"},
+		{"comment is not a name", "# 10.0.0.9 Platypus\n10.0.2.15 x # Platypus\n", "Platypus", ""},
+		{"no hostname", hosts, "", ""},
+	} {
+		if got := LowerHostnameLine(c.hosts, c.hostname); got != c.want {
+			t.Errorf("%s: LowerHostnameLine = %q, want %q", c.name, got, c.want)
+		}
+	}
+}

@@ -31,6 +31,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, "netinit: no command")
 		os.Exit(127)
 	}
+	if os.Args[1] == guestcfg.RelayArg {
+		if len(os.Args) != 4 {
+			fmt.Fprintf(os.Stderr, "netinit: %s ADDR UPSTREAM\n", guestcfg.RelayArg)
+			os.Exit(2)
+		}
+		os.Exit(runDNSRelay(os.Args[2], os.Args[3]))
+	}
 	raw := os.Getenv(guestcfg.EnvVar)
 	os.Unsetenv(guestcfg.EnvVar)
 
@@ -68,6 +75,16 @@ func main() {
 			}
 			if err := addHosts(cfg.Hosts); err != nil {
 				fmt.Fprintf(os.Stderr, "gvx: warning: extra hosts are not in /etc/hosts: %v\n", err)
+			}
+			if cfg.HasLink() {
+				if err := addLowerHostname(); err != nil {
+					fmt.Fprintf(os.Stderr, "gvx: warning: the hostname is not in /etc/hosts in lower case: %v\n", err)
+				}
+			}
+			if cfg.EmbeddedDNS != "" {
+				if err := startDNSRelay(cfg.EmbeddedDNS); err != nil {
+					fmt.Fprintf(os.Stderr, "gvx: warning: nothing answers DNS at %s: %v\n", guestcfg.EmbeddedDNSAddr, err)
+				}
 			}
 			if err := useDNS(resolvConf, resolvConfCopy, cfg.DNS); err != nil {
 				fmt.Fprintf(os.Stderr, "gvx: warning: %s does not name %s, so container names may not resolve: %v\n", resolvConf, cfg.DNS, err)
@@ -108,6 +125,26 @@ func main() {
 // isolatedKeep are the addresses an isolated container still reaches
 // through the NAT: its host, where the hub listens, and its DNS relay.
 var isolatedKeep = []netip.Addr{netip.AddrFrom4([4]byte{10, 0, 2, 2}), netip.AddrFrom4([4]byte{10, 0, 2, 3})}
+
+// addLowerHostname adds the hostname to /etc/hosts in lower case when it
+// has capitals: the container's DNS server answers it in any case, with
+// the container's address on its networks, while /etc/hosts has it at the
+// sandbox's own address, as written. Without the line a lookup of the lower
+// case would find the one and a lookup as written the other.
+func addLowerHostname() error {
+	hostname, err := os.Hostname()
+	if err != nil {
+		return err
+	}
+	hosts, err := os.ReadFile("/etc/hosts")
+	if err != nil {
+		return err
+	}
+	if l := guestcfg.LowerHostnameLine(string(hosts), hostname); l != "" {
+		return addHosts([]string{l})
+	}
+	return nil
+}
 
 // addHosts appends lines to /etc/hosts.
 func addHosts(lines []string) error {

@@ -857,7 +857,7 @@ func (e *Engine) networkConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ep.EndpointID = randomHex64()
-	ep.DNSNames = buildDNSNames(c.Name, cid[:12], aliases)
+	ep.DNSNames = buildDNSNames(c.Name, cid[:12], aliases, c.Config.Hostname)
 	if ep.IPAddress != "" {
 		ep.MacAddress = containerMAC(cid)
 	}
