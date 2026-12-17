@@ -170,3 +170,28 @@ func TestKeysAndPastesFollowTheModes(t *testing.T) {
 		t.Fatal("a shell asked for keys as codes")
 	}
 }
+
+// A program's OSC 52 write reaches the clipboard; one to another selection,
+// or one asking to read the clipboard, does not.
+func TestAProgramCopiesWithOSC52(t *testing.T) {
+	s := shell(t, 80, 24, Options{})
+	// "aGVsbG8gY2xpcA==" is "hello clip"; "p" is the primary selection.
+	// The others come after it, so taking either would replace it.
+	if _, err := s.Write([]byte(`printf '\033]52;c;aGVsbG8gY2xpcA==\007\033]52;p;b3RoZXI=\007\033]52;c;?\007'` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if text, ok := s.TakeCopied(); ok {
+			if text != "hello clip" {
+				t.Fatalf("copied %q, want hello clip", text)
+			}
+			if again, ok := s.TakeCopied(); ok {
+				t.Fatalf("copied twice: %q", again)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("nothing was copied")
+}

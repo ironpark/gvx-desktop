@@ -13,7 +13,7 @@ require (
 	github.com/ironpark/ggui v0.32.0
 	github.com/ironpark/ggui/icons/lucide v0.0.0-20261217095647-8da0119b3f2a
 	github.com/ironpark/ggwd v0.10.0
-	github.com/ironpark/gostty v0.0.0-20261108124048-de82fbcca291
+	github.com/ironpark/gostty v0.1.0
 	github.com/ironpark/gvx-desktop-vm v0.2.0
 	github.com/ironpark/keychain v0.1.1
 	github.com/ironpark/svgx v0.2.1

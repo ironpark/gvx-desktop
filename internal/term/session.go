@@ -126,7 +126,7 @@ func New(prog Program, o Options) (*Session, error) {
 		if text, ok := clipboardText(req); ok {
 			s.copied = &text // under mu, which feeding holds
 		}
-		_ = req.Allow(false)
+		answerClipboard(req)
 	})
 	go s.pump()
 	go s.writeReplies()
@@ -851,23 +851,29 @@ func (s *Session) TakeCopied() (string, bool) {
 }
 
 // clipboardText is the plain text of a clipboard write, the standard
-// clipboard's only.
-func clipboardText(req *gostty.ClipboardRequest) (string, bool) {
-	if loc, err := req.Location(); err != nil || loc != gostty.ClipboardLocationStandard {
+// clipboard's only. gostty's accessors panic where they failed before; a
+// request they cannot read carries no text.
+func clipboardText(req *gostty.ClipboardRequest) (text string, ok bool) {
+	defer func() {
+		if recover() != nil {
+			text, ok = "", false
+		}
+	}()
+	if req.Location() != gostty.ClipboardLocationStandard {
 		return "", false
 	}
-	n, err := req.ContentCount()
-	if err != nil {
-		return "", false
-	}
-	for i := range n {
-		mime, err := req.ContentMime(i)
-		if err != nil || !strings.HasPrefix(mime, "text/plain") {
+	for i := range req.ContentCount() {
+		if !strings.HasPrefix(req.ContentMime(i), "text/plain") {
 			continue
 		}
-		if data, err := req.ContentData(i); err == nil {
-			return string(data), true
-		}
+		return string(req.ContentData(i)), true
 	}
 	return "", false
+}
+
+// answerClipboard accepts a write, which the session serves itself, and
+// leaves a request that cannot be answered as it is.
+func answerClipboard(req *gostty.ClipboardRequest) {
+	defer func() { _ = recover() }()
+	req.Allow(false)
 }
