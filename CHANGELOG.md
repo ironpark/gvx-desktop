@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - **UI framework**: upgraded `ggui` to `v0.32.0`, with `ggfx` `v0.14.0` and `ggwd` `v0.10.0`, and moved the app to its new API. The page behind a dialog, a sheet or the command palette is dimmed and no longer blurred, and a dialog's buttons sit on the dialog's own surface in place of a band.
+- **Build tool**: release builds use the `ggui` command `v0.25.0`.
 
 ### Fixed
 
