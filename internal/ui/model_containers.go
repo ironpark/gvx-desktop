@@ -188,14 +188,14 @@ func projectTargets(action string, members []dockerapi.Container) []dockerapi.Co
 
 // ProjectAction runs start, stop, restart or remove on the containers of
 // a Compose project, all at once, and says which failed.
-func (m *Model) ProjectAction(action, project string, members []dockerapi.Container) {
+func (m *Model) ProjectAction(u ggui.UI, action, project string, members []dockerapi.Container) {
 	targets := projectTargets(action, members)
 	busyKey := "proj:" + project
 	if len(targets) == 0 || m.Offline || m.isBusy(busyKey) {
 		return
 	}
-	m.setBusy(busyKey, true)
-	host := m.dockerBackendHost()
+	m.setBusy(u, busyKey, true)
+	host := compute(func(r ggui.Read) string { return m.dockerBackendHost(r) })
 	m.async(func(ctx context.Context) error {
 		c, err := dockerapi.New(host)
 		if err != nil {
@@ -224,14 +224,14 @@ func (m *Model) ProjectAction(action, project string, members []dockerapi.Contai
 		}
 		wg.Wait()
 		return errors.Join(errs...)
-	}, func(err error) {
-		m.setBusy(busyKey, false)
+	}, func(u ggui.UI, err error) {
+		m.setBusy(u, busyKey, false)
 		if err != nil {
-			m.toastError(projectActionErrorTitle(action, project), err)
+			m.toastError(u, projectActionErrorTitle(action, project), err)
 		}
-		m.LoadDocker()
-		if ggui.Peek(m.Page) == PageContainers && ggui.Peek(m.Container).Project() == project {
-			m.LoadContainerLogs()
+		m.LoadDocker(u)
+		if u.Peek(m.Page) == PageContainers && u.Peek(m.Container).Project() == project {
+			m.LoadContainerLogs(u)
 		}
 	})
 }
@@ -252,35 +252,35 @@ func projectActionErrorTitle(action, project string) string {
 
 // AskRemoveProject confirms and removes the containers of a Compose
 // project.
-func (m *Model) AskRemoveProject(project string, members []dockerapi.Container) {
-	m.Confirm(tr("Remove project %s?", project),
+func (m *Model) AskRemoveProject(u ggui.UI, project string, members []dockerapi.Container) {
+	m.Confirm(u, tr("Remove project %s?", project),
 		trn(len(members), "Its %d container is stopped and removed from the engine. Its volumes, networks and images stay.",
 			"Its %d containers are stopped and removed from the engine. Its volumes, networks and images stay."),
-		tr("Remove containers"), func() { m.ProjectAction("remove", project, members) })
+		tr("Remove containers"), func(u ggui.UI) { m.ProjectAction(u, "remove", project, members) })
 }
 
 // SelectContainer shows a container in the details under the table.
-func (m *Model) SelectContainer(id string) {
-	if ggui.Peek(m.SelectedContainer) == id {
+func (m *Model) SelectContainer(u ggui.UI, id string) {
+	if u.Peek(m.SelectedContainer) == id {
 		return
 	}
-	m.SelectedContainer.Set(id)
+	u.Set(m.SelectedContainer, id)
 }
 
 // ShowContainer opens the Containers page on a container and detail tab,
 // clearing active filters so the target container is visible.
-func (m *Model) ShowContainer(id string, tab int) {
-	m.Scope.Set(ScopeAll)
-	m.Query.Set("")
-	m.SandboxStatus.Set("all")
-	m.SelectContainer(id)
-	m.ContainerDetail.Set(tab)
-	m.Go(PageContainers)
+func (m *Model) ShowContainer(u ggui.UI, id string, tab int) {
+	u.Set(m.Scope, ScopeAll)
+	u.Set(m.Query, "")
+	u.Set(m.SandboxStatus, "all")
+	m.SelectContainer(u, id)
+	u.Set(m.ContainerDetail, tab)
+	m.Go(u, PageContainers)
 }
 
 // ShowContainerLogs opens the Containers page on a container's logs.
-func (m *Model) ShowContainerLogs(id string) {
-	m.ShowContainer(id, 0)
+func (m *Model) ShowContainerLogs(u ggui.UI, id string) {
+	m.ShowContainer(u, id, 0)
 }
 
 // ContainerLogs are the last lines a container wrote.
@@ -335,13 +335,13 @@ func timedLines(n int, line func(i int) (time.Time, string, bool)) []sandbox.Log
 
 // LoadContainerLogs reads the last lines of the chosen container. Asked for
 // while a reading runs, it reads them again after it.
-func (m *Model) LoadContainerLogs() {
+func (m *Model) LoadContainerLogs(u ggui.UI) {
 	if m.Offline {
 		return // the lines shown are made up
 	}
-	ctr := ggui.Peek(m.Container)
-	if ctr.ID == "" || ggui.Peek(m.ContainersAccess) != ContainersOpen {
-		m.ContainerLogs.Set(ContainerLogs{})
+	ctr := u.Peek(m.Container)
+	if ctr.ID == "" || u.Peek(m.ContainersAccess) != ContainersOpen {
+		u.Set(m.ContainerLogs, ContainerLogs{})
 		return
 	}
 	if m.logsLoading {
@@ -349,10 +349,10 @@ func (m *Model) LoadContainerLogs() {
 		return
 	}
 	m.logsLoading = true
-	if ggui.Peek(m.ContainerLogs).ID != ctr.ID {
-		m.ContainerLogs.Set(ContainerLogs{ID: ctr.ID})
+	if u.Peek(m.ContainerLogs).ID != ctr.ID {
+		u.Set(m.ContainerLogs, ContainerLogs{ID: ctr.ID})
 	}
-	host := m.dockerBackendHost()
+	host := compute(func(r ggui.Read) string { return m.dockerBackendHost(r) })
 	var lines []dockerapi.LogLine
 	m.async(func(ctx context.Context) error {
 		c, err := dockerapi.New(host)
@@ -364,26 +364,26 @@ func (m *Model) LoadContainerLogs() {
 		defer cancel()
 		lines, err = c.Logs(ctx, ctr.ID, containerLogTail)
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		m.logsLoading = false
 		if m.logsAgain {
 			m.logsAgain = false
-			m.LoadContainerLogs()
+			m.LoadContainerLogs(u)
 			return
 		}
-		if ggui.Peek(m.Container).ID != ctr.ID {
+		if u.Peek(m.Container).ID != ctr.ID {
 			return
 		}
 		l := ContainerLogs{ID: ctr.ID, Lines: containerLogLines(lines), Loaded: true}
 		if err != nil {
 			l.Err = err.Error()
 		}
-		m.ContainerLogs.Set(l)
+		u.Set(m.ContainerLogs, l)
 	})
 }
 
 // followsContainerLogs reports whether the chosen container's logs are on
 // screen, and are to be read as often as the containers are.
-func (m *Model) followsContainerLogs() bool {
-	return m.Page.Get() == PageContainers && m.ContainerDetail.Get() == 0 && m.Container.Get().ID != ""
+func (m *Model) followsContainerLogs(r ggui.Read) bool {
+	return r.Get(m.Page) == PageContainers && r.Get(m.ContainerDetail) == 0 && r.Get(m.Container).ID != ""
 }

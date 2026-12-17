@@ -153,11 +153,13 @@ func TestAContainerTerminalLivesWithItsTab(t *testing.T) {
 	})
 	defer p.Close()
 	p.Frame()
-	m.RungvFeatures.Set(rungv.Features{Control: true}) // a shell is an exec over the container's control socket
-	m.States.Set(map[string]sandbox.State{docker.ID: {Status: sandbox.Running}})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.RungvFeatures, rungv.Features{Control: true}) }) // a shell is an exec over the container's control socket
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.States, map[string]sandbox.State{docker.ID: {Status: sandbox.Running}}) })
 	web := dockerapi.Container{ID: "3f2a9c1b7d4e5f60", Names: []string{"/web"}, Image: "nginx:alpine", State: "running"}
-	m.DockerContainers.Set(Listing[dockerapi.Container]{Loaded: true, Items: []dockerapi.Container{web}})
-	m.Go(PageContainers)
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.DockerContainers, Listing[dockerapi.Container]{Loaded: true, Items: []dockerapi.Container{web}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageContainers) })
 	p.Frame()
 
 	live := func() []*term.Session {
@@ -192,13 +194,13 @@ func TestAContainerTerminalLivesWithItsTab(t *testing.T) {
 	if n := len(live()); n != 0 {
 		t.Fatalf("%d shells before the tab opened", n)
 	}
-	m.ContainerDetail.Set(containerTerminalTab)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ContainerDetail, containerTerminalTab) })
 	settle("a shell", func() bool { return len(live()) == 1 })
 	s := live()[0]
 	settle("its screen", func() bool { return strings.Contains(s.Text(), "uname -a") })
 
 	// Another tab ends it.
-	m.ContainerDetail.Set(0)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ContainerDetail, 0) })
 	settle("the shell to end", func() bool { return len(live()) == 0 })
 	select {
 	case <-s.Done():
@@ -208,10 +210,12 @@ func TestAContainerTerminalLivesWithItsTab(t *testing.T) {
 
 	// Back on the tab, a new one; the container stopping ends it, and the
 	// tab says why there is none.
-	m.ContainerDetail.Set(containerTerminalTab)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ContainerDetail, containerTerminalTab) })
 	settle("a second shell", func() bool { return len(live()) == 1 && live()[0] != s })
 	web.State = "exited"
-	m.DockerContainers.Set(Listing[dockerapi.Container]{Loaded: true, Items: []dockerapi.Container{web}})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.DockerContainers, Listing[dockerapi.Container]{Loaded: true, Items: []dockerapi.Container{web}})
+	})
 	settle("the shell to end with its container", func() bool { return len(live()) == 0 })
 	if !shows("The container is not running") {
 		t.Errorf("the tab does not say the container stopped:\n%s", p.Semantics())
@@ -219,7 +223,9 @@ func TestAContainerTerminalLivesWithItsTab(t *testing.T) {
 
 	// Running again, a shell; one that ends on its own says so.
 	web.State = "running"
-	m.DockerContainers.Set(Listing[dockerapi.Container]{Loaded: true, Items: []dockerapi.Container{web}})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.DockerContainers, Listing[dockerapi.Container]{Loaded: true, Items: []dockerapi.Container{web}})
+	})
 	settle("a third shell", func() bool { return len(live()) == 1 })
 	third := live()[0]
 	third.Close() // as an exit would end it
@@ -231,9 +237,9 @@ func TestAContainerTerminalLivesWithItsTab(t *testing.T) {
 	})
 
 	// Leaving the page ends it too, and quitting ends what is left.
-	m.Go(PageDashboard)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageDashboard) })
 	settle("the shell to end with the page", func() bool { return len(live()) == 0 })
-	m.Go(PageContainers)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageContainers) })
 	settle("a shell on coming back", func() bool { return len(live()) == 1 })
 	last := live()[0]
 	m.CloseTerminals()

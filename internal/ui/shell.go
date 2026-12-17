@@ -42,10 +42,10 @@ var TitlebarHidden = runtime.GOOS == "darwin"
 // the language's Localizer, which sets the language text is shaped in, and
 // the words of ggui's own controls.
 func Build(m *Model) ggui.Widget {
-	return ggui.View(m.Lang, func(lang string) ggui.Widget {
+	return Mounted(m, ggui.View(m.Lang, func(lang string) ggui.Widget {
 		SetLanguage(lang)
 		return i18n.Provide(localizer(lang), ui.ProvideStrings(controlStrings(lang), build(m)))
-	})
+	}))
 }
 
 func build(m *Model) ggui.Widget {
@@ -87,7 +87,7 @@ func build(m *Model) ggui.Widget {
 	// under it: the brand over the sidebar, the page's title over its
 	// content. The page is a panel set into that surface, with the status
 	// bar at its foot.
-	var menubar ggui.Widget = widget.Box()
+	var menubar ggui.Widget = widget.EmptyBox()
 	if !ggui.NativeMenuSupported() && m.appMenu != nil {
 		menubar = ggui.View(m.Menus, func(MenuState) ggui.Widget { return ui.AppMenubar(m.appMenus()) })
 	}
@@ -104,7 +104,7 @@ func build(m *Model) ggui.Widget {
 		).Align(widget.AlignStretch)),
 	).Stretch()).Fill(colorChrome)
 
-	var updateDlg ggui.Widget = widget.Box()
+	var updateDlg ggui.Widget = widget.EmptyBox()
 	if m.UpdateCtrl != nil {
 		updateDlg = updater.Dialog(m.UpdateCtrl)
 	}
@@ -128,7 +128,6 @@ func build(m *Model) ggui.Widget {
 		helmInstallDialog(m),
 		quitDialog(m),
 		palette(m),
-		m.Toasts,
 	).Expand()
 }
 
@@ -166,10 +165,10 @@ type sidebarKey struct {
 // Extensions items come or go, which a sidebar's entries are only as it is
 // made; the sidebar carries its highlight and hover across.
 func sidebar(m *Model) ggui.Widget {
-	state := ggui.Derived(func() sidebarKey {
-		lang := m.Lang.Get()
+	state := ggui.Derived(func(r ggui.Read) sidebarKey {
+		lang := r.Get(m.Lang)
 		var extItems []sidebarExtKey
-		for _, info := range m.Extensions.Get() {
+		for _, info := range r.Get(m.Extensions) {
 			if !info.State.CanRun() || len(info.Views) == 0 {
 				continue
 			}
@@ -193,9 +192,9 @@ func sidebar(m *Model) ggui.Widget {
 				})
 			}
 		}
-		settings := m.Settings.Get()
+		settings := r.Get(m.Settings)
 		return sidebarKey{
-			docker:       m.ContainersOpen.Get(),
+			docker:       r.Get(m.ContainersOpen),
 			extEnabled:   settings.Extensions,
 			hideOverview: settings.HideOverview,
 			extItems:     extItems,
@@ -238,7 +237,7 @@ func sidebarPage(page string) string {
 // Sources. docker says the Docker Engine runs, whose networks open then.
 // The settings are not a place among these: the header opens them.
 func sidebarFor(m *Model, docker, extEnabled, hideOverview bool, extItems []sidebarExtKey) ggui.Widget {
-	nav := ggui.Bind(func() string { return sidebarPage(m.Page.Get()) }, m.Go)
+	nav := ggui.Bind(func(r ggui.Read) string { return sidebarPage(r.Get(m.Page)) }, m.Go)
 	item := func(key, label string, g *icons.Glyph) ui.SidebarEntry {
 		return ui.SidebarItem(key, label).Leading(glyph(g, 16)).Tooltip(label)
 	}
@@ -251,7 +250,7 @@ func sidebarFor(m *Model, docker, extEnabled, hideOverview bool, extItems []side
 		entries = append(entries, item(PageDashboard, tr("Overview"), lucide.LayoutDashboard))
 	}
 	entries = append(entries,
-		item(PageSandboxes, tr("Sandboxes"), lucide.Box).Action(runningBadge(ggui.Derived(func() int { return sandboxCounts(m).running }), func(n int) string { return trn(n, "%d sandbox running", "%d sandboxes running") })),
+		item(PageSandboxes, tr("Sandboxes"), lucide.Box).Action(runningBadge(ggui.Derived(func(r ggui.Read) int { return sandboxCounts(r, m).running }), func(n int) string { return trn(n, "%d sandbox running", "%d sandboxes running") })),
 		ui.SidebarSection(tr("Resources")),
 		// What is kept, then what makes it and what joins it: the first
 		// three are ⌘3 to ⌘5, in this order.
@@ -297,7 +296,7 @@ func sidebarFor(m *Model, docker, extEnabled, hideOverview bool, extItems []side
 
 	// One surface with the header: the sidebar has the chrome's color and
 	// no line at its edge, which the panel beside it draws.
-	return uitheme.Override(func(t *uitheme.Theme) { t.SidebarBorder = t.Sidebar },
+	return uitheme.Override(func(t *uitheme.Tokens) { t.SidebarBorder = t.Sidebar },
 		ui.Sidebar(nav, entries...).
 			FooterItems(footer...).
 			Width(sidebarWidth).
@@ -407,7 +406,7 @@ func header(m *Model) ggui.Widget {
 	// room before it, over the sidebar, is the window's buttons' where the
 	// title bar is hidden.
 	brand := dragRegion(widget.Box(widget.Row(
-		widget.Box().Width(sidebarWidth),
+		widget.EmptyBox().Width(sidebarWidth),
 		widget.Row(
 			widget.Image(brandMark()).Size(26, 26),
 			widget.Text("GVX Desktop").Size(15).Weight(ggui.WeightSemibold).NoWrap(),
@@ -420,14 +419,14 @@ func header(m *Model) ggui.Widget {
 		glyph(lucide.Search, 14).Color(colorDim),
 		widget.Expanded(widget.Text(tr("Search or run a command…")).Size(13).Weight(ggui.WeightRegular).Color(colorDim).NoWrap().Ellipsis()),
 		widget.Box(widget.Text(modKey()+"K").Size(11).Weight(ggui.WeightRegular).Color(colorGray).NoWrap()).Pad(1, 6).Radius(4).Fill(uitheme.Secondary),
-	).Gap(8).Align(widget.AlignCenter), func() { m.PaletteQuery.Set(""); m.PaletteOpen.Set(true) }).
+	).Gap(8).Align(widget.AlignCenter), func(u ggui.UI) { u.Set(m.PaletteQuery, ""); u.Set(m.PaletteOpen, true) }).
 		Outline().Name(tr("Command palette"))
 
 	// The settings open from here, and the button shows that they are open.
 	settings := ggui.View(ggui.Map(m.Page, func(p string) bool { return p == PageSettings }), func(open bool) ggui.Widget {
 		// Not named Settings alone: a page of an extension has a button of
 		// that name for its own.
-		b := iconButton(lucide.Settings, tr("Open Settings"), func() { m.Go(PageSettings) })
+		b := iconButton(lucide.Settings, tr("Open Settings"), func(u ggui.UI) { m.Go(u, PageSettings) })
 		if open {
 			b = b.Secondary()
 		}
@@ -441,14 +440,14 @@ func header(m *Model) ggui.Widget {
 		case "dark":
 			g, next, label = lucide.Moon, "system", tr("Theme: dark")
 		}
-		return tip(iconButton(g, label, func() { m.UpdateSettings(func(s *storeSettings) { s.Theme = next }) }), label)
+		return tip(iconButton(g, label, func(u ggui.UI) { m.UpdateSettings(u, func(s *storeSettings) { s.Theme = next }) }), label)
 	})
-	room := widget.Expanded(dragRegion(widget.Box().Height(headerHeight)))
+	room := widget.Expanded(dragRegion(widget.EmptyBox().Height(headerHeight)))
 	return widget.Box(widget.Row(
 		brand,
 		room,
 		widget.Box(search).Width(searchWidth),
-		widget.Box().Width(8),
+		widget.EmptyBox().Width(8),
 		// The settings are the last of the header, at the window's end.
 		widget.Row(theme, settings).Gap(2).Align(widget.AlignCenter),
 	).Align(widget.AlignCenter)).Pad(0, panelGap, 0, 0).Height(headerHeight)
@@ -501,7 +500,7 @@ func statusBar(m *Model) ggui.Widget {
 			c, text = colorRed, tr("No backend")
 		}
 		pill := ui.ButtonWith(widget.Row(dot(c, 6), widget.Text(text).Size(11.5).Color(colorDim).NoWrap()).Gap(7).Align(widget.AlignCenter),
-			func() { m.Go(PageSettings) }).Ghost().Size(ui.ButtonExtraSmall).Name(text)
+			func(u ggui.UI) { m.Go(u, PageSettings) }).Ghost().Size(ui.ButtonExtraSmall).Name(text)
 		return tip(pill, engineTooltip(e))
 	})
 	engine := ui.CaptionOf(ggui.Map(m.Engine, func(e Engine) string {
@@ -510,8 +509,8 @@ func statusBar(m *Model) ggui.Widget {
 		}
 		return fmt.Sprintf(tr("rungvx %s · %s · %s lockdown"), engineVersion(e), e.Info.DefaultBackend, e.Info.HostLockdown)
 	})).Size(11.5).Color(colorDim).NoWrap()
-	usage := ui.CaptionOf(ggui.Derived(func() string {
-		return usageTotal(m.SandboxUsage.Get(), m.ContainerUsage.Get())
+	usage := ui.CaptionOf(ggui.Derived(func(r ggui.Read) string {
+		return usageTotal(r.Get(m.SandboxUsage), r.Get(m.ContainerUsage))
 	})).Size(11.5).Color(colorDim).NoWrap()
 	disk := ui.CaptionOf(ggui.Map(m.Disk, func(rows []rungv.DiskUsage) string {
 		var parts []string
@@ -562,132 +561,146 @@ func confirmDialog(m *Model) ggui.Widget {
 		}),
 		widget.Expanded(ui.HeadingOf(m.ConfirmTitle).Size(17)),
 	).Gap(10).Align(widget.AlignCenter)
-	return ui.Dialog(m.ConfirmOpen, widget.Column(
+	return presented(m.ConfirmOpen, ui.Dialog("", widget.Column(
 		head,
 		ui.CaptionOf(m.ConfirmText),
 	).Gap(12).Stretch()).Width(440).Dismissible(false).Name(tr("Confirm")).Footer(
-		ui.Button(tr("Cancel"), func() { m.ConfirmOpen.Set(false) }).Outline(),
+		ui.Button(tr("Cancel"), func(u ggui.UI) { u.Set(m.ConfirmOpen, false) }).Outline(),
 		ggui.View(m.ConfirmSafe, func(safe bool) ggui.Widget {
-			b := ui.ButtonWith(widget.TextOf(m.ConfirmLabel), func() {
-				m.ConfirmOpen.Set(false)
-				m.RunConfirmed()
+			b := ui.ButtonWith(widget.TextOf(m.ConfirmLabel), func(u ggui.UI) {
+				u.Set(m.ConfirmOpen, false)
+				m.RunConfirmed(u)
 			}).BindName(m.ConfirmLabel)
 			if !safe {
 				b = b.Destructive()
 			}
 			return b
 		}),
-	)
+	))
 }
 
 func pullDialog(m *Model) ggui.Widget {
-	// What is typed is searched for, once the typing pauses.
-	ggui.Watch(m.PullRef, func(string) { m.SearchTyped() })
-	ggui.Watch(m.PullOpen, func(bool) { m.SearchTyped() })
-	ggui.Watch(m.Pulling, func(bool) { m.SearchTyped() })
-	ggui.Watch(ggui.Debounced(m.searchWaiting(), searchDelay), m.searchPaused)
-	source := ggui.Bind(m.SearchSource, func(v registry.Source) {
-		m.UpdateSettings(func(s *storeSettings) { s.SearchRegistry = string(v) })
-		m.SearchTyped()
-	})
+	return ggui.Component(func(b ggui.Build) ggui.Widget {
+		// What is typed is searched for, once the typing pauses.
+		b.Watch(m.PullRef, func(u ggui.UI, _ string) ggui.Cleanup {
+			m.SearchTyped(u)
+			return nil
+		})
+		b.Watch(m.PullOpen, func(u ggui.UI, _ bool) ggui.Cleanup {
+			m.SearchTyped(u)
+			return nil
+		})
+		b.Watch(m.Pulling, func(u ggui.UI, _ bool) ggui.Cleanup {
+			m.SearchTyped(u)
+			return nil
+		})
+		b.Watch(ggui.Debounced(m.searchWaiting(), searchDelay), func(u ggui.UI, a *searchAsk) ggui.Cleanup {
+			m.searchPaused(u, a)
+			return nil
+		})
+		source := ggui.Bind(m.SearchSource, func(u ggui.UI, v registry.Source) {
+			m.UpdateSettings(u, func(s *storeSettings) { s.SearchRegistry = string(v) })
+			m.SearchTyped(u)
+		})
 
-	field := ui.TextField(m.PullRef).Placeholder(tr("Search, or a reference: nginx, ghcr.io/org/app:1.0")).
-		Name(tr("Image reference")).OnSubmit(func(string) { m.Pull() }).BindDisabled(m.Pulling)
-	searchBar := widget.Row(
-		ui.Caption(tr("Search in")).Size(12),
-		ui.ToggleGroup[registry.Source](source).Options(registry.Sources()).Format(registry.Source.Title).
-			Outline().Size(ui.ButtonExtraSmall).Spacing(0).Name(tr("Registry to search")),
-		ggui.If(m.SearchBusy, func() ggui.Widget { return ui.Spinner().Size(12) }),
-		widget.Spacer(),
-		ui.CaptionOf(ggui.Combine(m.SearchResults, m.SearchFor, func(r []registry.Result, q string) string {
-			if q == "" {
-				return ""
-			}
-			return tr("%d for “%s”", len(r), q)
-		})).Size(12).NoWrap(),
-	).Gap(8).Align(widget.AlignCenter)
-
-	suggestions := widget.Wrap(
-		suggestion(m, "alpine:3.20"), suggestion(m, "nginx:alpine"), suggestion(m, "python:3.12-alpine"),
-		suggestion(m, "postgres:17-alpine"), suggestion(m, "redis:alpine"),
-	).Gap(6)
-
-	// 0: nothing searched, 1: results, 2: none found, 3: the search failed.
-	state := ggui.Combine3(m.SearchResults, m.SearchFor, m.SearchErr, func(r []registry.Result, q, err string) int {
-		switch {
-		case err != "":
-			return 3
-		case q == "":
-			return 0
-		case len(r) == 0:
-			return 2
-		}
-		return 1
-	})
-	found := ggui.View(state, func(s int) ggui.Widget {
-		switch s {
-		case 1:
-			return widget.Box(widget.Scroll(ggui.View(m.SearchResults, func(rs []registry.Result) ggui.Widget {
-				rows := make([]ggui.Widget, len(rs))
-				for i, r := range rs {
-					rows[i] = searchResult(m, r)
+		field := ui.TextField(m.PullRef).Placeholder(tr("Search, or a reference: nginx, ghcr.io/org/app:1.0")).
+			Name(tr("Image reference")).OnSubmit(func(string) { ggui.RunAction(func(u ggui.UI) { m.Pull(u) }) }).BindDisabled(m.Pulling)
+		searchBar := widget.Row(
+			ui.Caption(tr("Search in")).Size(12),
+			ui.ToggleGroup[registry.Source](source).Options(registry.Sources()).Format(registry.Source.Title).
+				Outline().Size(ui.ButtonExtraSmall).Spacing(0).Name(tr("Registry to search")),
+			ggui.If(m.SearchBusy, func() ggui.Widget { return ui.Spinner().Size(12) }),
+			widget.Spacer(),
+			ui.CaptionOf(ggui.Combine(m.SearchResults, m.SearchFor, func(r []registry.Result, q string) string {
+				if q == "" {
+					return ""
 				}
-				return widget.Column(rows...).Gap(2).Stretch()
-			})).FadeEdges(10)).Height(248)
-		case 2:
-			return ui.CaptionOf(ggui.Map(m.SearchFor, func(q string) string {
-				return tr("Nothing found for “%s”. A full reference can still be pulled.", q)
-			}))
-		case 3:
-			return ui.CaptionOf(ggui.Map(m.SearchErr, func(e string) string { return tr("The search failed: %s", e) })).Color(colorRed)
-		}
-		return suggestions
+				return tr("%d for “%s”", len(r), q)
+			})).Size(12).NoWrap(),
+		).Gap(8).Align(widget.AlignCenter)
+
+		suggestions := widget.Wrap(
+			suggestion(m, "alpine:3.20"), suggestion(m, "nginx:alpine"), suggestion(m, "python:3.12-alpine"),
+			suggestion(m, "postgres:17-alpine"), suggestion(m, "redis:alpine"),
+		).Gap(6)
+
+		// 0: nothing searched, 1: results, 2: none found, 3: the search failed.
+		state := ggui.Combine3(m.SearchResults, m.SearchFor, m.SearchErr, func(r []registry.Result, q, err string) int {
+			switch {
+			case err != "":
+				return 3
+			case q == "":
+				return 0
+			case len(r) == 0:
+				return 2
+			}
+			return 1
+		})
+		found := ggui.View(state, func(s int) ggui.Widget {
+			switch s {
+			case 1:
+				return widget.Box(widget.Scroll(ggui.View(m.SearchResults, func(rs []registry.Result) ggui.Widget {
+					rows := make([]ggui.Widget, len(rs))
+					for i, r := range rs {
+						rows[i] = searchResult(m, r)
+					}
+					return widget.Column(rows...).Gap(2).Stretch()
+				})).FadeEdges(10)).Height(248)
+			case 2:
+				return ui.CaptionOf(ggui.Map(m.SearchFor, func(q string) string {
+					return tr("Nothing found for “%s”. A full reference can still be pulled.", q)
+				}))
+			case 3:
+				return ui.CaptionOf(ggui.Map(m.SearchErr, func(e string) string { return tr("The search failed: %s", e) })).Color(colorRed)
+			}
+			return suggestions
+		})
+		tags := ggui.View(ggui.Combine(m.SearchTags, m.SearchTagsBusy, func(t []string, busy bool) int {
+			if busy {
+				return -1
+			}
+			return len(t)
+		}), func(n int) ggui.Widget {
+			switch {
+			case n < 0:
+				return widget.Row(ui.Spinner().Size(12), ui.Caption(tr("Reading tags…")).Size(12)).Gap(8).Align(widget.AlignCenter)
+			case n == 0:
+				return ggui.Empty()
+			}
+			chips := make([]ggui.Widget, 0, n)
+			for _, t := range snapshot(m.SearchTags) {
+				chips = append(chips, ui.Badge(t).Outline().OnTap(func() { ggui.RunAction(func(u ggui.UI) { m.PickTag(u, t) }) }))
+			}
+			return widget.Column(
+				ui.CaptionOf(ggui.Map(m.SearchTagsOf, func(ref string) string { return tr("Tags of %s, newest first", ref) })).Size(12),
+				widget.Wrap(chips...).Gap(6),
+			).Gap(6).Stretch()
+		})
+		// While a pull runs, its output has the room.
+		browse := ggui.If(m.Pulling, func() ggui.Widget { return widget.EmptyBox() }).Else(func() ggui.Widget {
+			return widget.Column(searchBar, found, tags).Gap(10).Stretch()
+		})
+		logs := ggui.If(ggui.Map(m.PullLog, func(s string) bool { return s != "" }), func() ggui.Widget {
+			return ui.CodeBlockOf(m.PullLog).Height(180).Small().CopyButton(false)
+		})
+		heading := ui.Heading(tr("Pull an image")).Size(17)
+		help := ui.Caption(tr("Images run natively on this CPU (linux/%s). Layers are compiled to read-only EROFS files once and cached.", goarch())).Size(12)
+		return presented(m.PullOpen, ui.Dialog("", widget.Column(
+			heading,
+			widget.Column(
+				ui.Field(tr("Image"), field),
+				help,
+			).Gap(6).Stretch(),
+			browse,
+			logs,
+		).Gap(14).Stretch()).Name(tr("Pull an image")).Width(600).Footer(
+			ui.Button(tr("Close"), func(u ggui.UI) { u.Set(m.PullOpen, false) }).Outline(),
+			ui.ButtonWith(ggui.If(m.Pulling, func() ggui.Widget {
+				return widget.Row(ui.Spinner().Size(14), widget.Text(tr("Pulling…"))).Gap(8)
+			}).Else(func() ggui.Widget { return widget.Text(tr("Pull")) }), m.Pull).
+				Name(tr("Pull")).BindDisabled(ggui.Or(m.Pulling, ggui.Map(m.PullRef, func(s string) bool { return strings.TrimSpace(s) == "" }))),
+		))
 	})
-	tags := ggui.View(ggui.Combine(m.SearchTags, m.SearchTagsBusy, func(t []string, busy bool) int {
-		if busy {
-			return -1
-		}
-		return len(t)
-	}), func(n int) ggui.Widget {
-		switch {
-		case n < 0:
-			return widget.Row(ui.Spinner().Size(12), ui.Caption(tr("Reading tags…")).Size(12)).Gap(8).Align(widget.AlignCenter)
-		case n == 0:
-			return ggui.Empty()
-		}
-		chips := make([]ggui.Widget, 0, n)
-		for _, t := range ggui.Peek(m.SearchTags) {
-			chips = append(chips, ui.Badge(t).Outline().OnTap(func() { m.PickTag(t) }))
-		}
-		return widget.Column(
-			ui.CaptionOf(ggui.Map(m.SearchTagsOf, func(ref string) string { return tr("Tags of %s, newest first", ref) })).Size(12),
-			widget.Wrap(chips...).Gap(6),
-		).Gap(6).Stretch()
-	})
-	// While a pull runs, its output has the room.
-	browse := ggui.If(m.Pulling, func() ggui.Widget { return widget.Box() }).Else(func() ggui.Widget {
-		return widget.Column(searchBar, found, tags).Gap(10).Stretch()
-	})
-	logs := ggui.If(ggui.Map(m.PullLog, func(s string) bool { return s != "" }), func() ggui.Widget {
-		return ui.CodeBlockOf(m.PullLog).Height(180).Small().CopyButton(false)
-	})
-	heading := ui.Heading(tr("Pull an image")).Size(17)
-	help := ui.Caption(tr("Images run natively on this CPU (linux/%s). Layers are compiled to read-only EROFS files once and cached.", goarch())).Size(12)
-	return ui.Dialog(m.PullOpen, widget.Column(
-		heading,
-		widget.Column(
-			ui.Field(tr("Image"), field),
-			help,
-		).Gap(6).Stretch(),
-		browse,
-		logs,
-	).Gap(14).Stretch()).Name(tr("Pull an image")).Width(600).Footer(
-		ui.Button(tr("Close"), func() { m.PullOpen.Set(false) }).Outline(),
-		ui.ButtonWith(ggui.If(m.Pulling, func() ggui.Widget {
-			return widget.Row(ui.Spinner().Size(14), widget.Text(tr("Pulling…"))).Gap(8)
-		}).Else(func() ggui.Widget { return widget.Text(tr("Pull")) }), m.Pull).
-			Name(tr("Pull")).BindDisabled(ggui.Or(m.Pulling, ggui.Map(m.PullRef, func(s string) bool { return strings.TrimSpace(s) == "" }))),
-	)
 }
 
 // searchResult is one repository a registry search found: choosing it puts
@@ -712,7 +725,7 @@ func searchResult(m *Model, r registry.Result) ggui.Widget {
 		widget.Expanded(widget.Column(text...).Gap(2)),
 		widget.Row(stats...).Gap(5).Align(widget.AlignCenter),
 	).Gap(12).Align(widget.AlignCenter)
-	return hoverRow(row, func() { m.PickResult(r) })
+	return hoverRow(row, func(u ggui.UI) { m.PickResult(u, r) })
 }
 
 // compact writes a count in a few characters: 950, 21k, 1.4M, 13B.
@@ -742,22 +755,22 @@ func goarch() string {
 }
 
 func suggestion(m *Model, ref string) ggui.Widget {
-	return ui.Badge(ref).Outline().OnTap(func() { m.PullRef.Set(ref) })
+	return ui.Badge(ref).Outline().OnTap(func() { ggui.RunAction(func(u ggui.UI) { u.Set(m.PullRef, ref) }) })
 }
 
 func volumeDialog(m *Model) ggui.Widget {
-	disabled := ggui.Derived(func() bool {
-		return !isValidVolumeName(m.VolumeName.Get()) || m.BusyOps.Get()["vol:create"]
+	disabled := ggui.Derived(func(r ggui.Read) bool {
+		return !isValidVolumeName(r.Get(m.VolumeName)) || r.Get(m.BusyOps)["vol:create"]
 	})
-	return ui.Dialog(m.VolumeOpen, widget.Column(
-		ui.Field(tr("Name"), ui.TextField(m.VolumeName).Placeholder("pgdata").Name(tr("Volume name")).OnSubmit(func(string) { m.CreateVolume() })).
+	return presented(m.VolumeOpen, ui.Dialog(tr("Create a volume"), widget.Column(
+		ui.Field(tr("Name"), ui.TextField(m.VolumeName).Placeholder("pgdata").Name(tr("Volume name")).OnSubmit(func(string) { ggui.RunAction(func(u ggui.UI) { m.CreateVolume(u) }) })).
 			Help(tr("Letters, digits, '-', '_' and '.'. Mount it in a sandbox as name:/guest/path.")),
 		ui.Field(tr("Driver"), ui.ToggleGroup(m.VolumeDriver).Options([]string{"ext4lite", "hostfs"}).Outline().Name(tr("Volume driver"))).
 			Help(tr("ext4lite keeps a journaled ext4 image in one file: real POSIX semantics, fast. hostfs keeps plain host files, slower.")),
-	).Gap(14).Stretch()).Title(tr("Create a volume")).Width(460).Footer(
-		ui.Button(tr("Cancel"), func() { m.VolumeOpen.Set(false) }).Outline(),
+	).Gap(14).Stretch()).Width(460).Footer(
+		ui.Button(tr("Cancel"), func(u ggui.UI) { u.Set(m.VolumeOpen, false) }).Outline(),
 		ui.Button(tr("Create"), m.CreateVolume).BindDisabled(disabled),
-	)
+	))
 }
 
 // networkDialog makes a network: its name, whether it has a way out, and
@@ -767,18 +780,18 @@ func networkDialog(m *Model) ggui.Widget {
 		ok      bool
 		problem string
 	}
-	st := ggui.Derived(func() form {
-		ok, problem := networkForm(m.NetworkName.Get(), m.NetworkSubnet.Get(), m.NetworkGateway.Get(), m.DockerNetworks.Get().Items)
+	st := ggui.Derived(func(r ggui.Read) form {
+		ok, problem := networkForm(r.Get(m.NetworkName), r.Get(m.NetworkSubnet), r.Get(m.NetworkGateway), r.Get(m.DockerNetworks).Items)
 		return form{ok, problem}
 	})
-	disabled := ggui.Derived(func() bool { return !st.Get().ok || m.BusyOps.Get()["net:create"] })
-	submit := func(string) { m.CreateNetwork() }
-	return ui.Dialog(m.NetworkOpen, widget.Column(
-		ui.Field(tr("Name"), ui.TextField(m.NetworkName).Placeholder("backend").Name(tr("Network name")).OnSubmit(submit)).
+	disabled := ggui.Derived(func(r ggui.Read) bool { return !r.Get(st).ok || r.Get(m.BusyOps)["net:create"] })
+	submit := func(u ggui.UI, _ string) { m.CreateNetwork(u) }
+	return presented(m.NetworkOpen, ui.Dialog(tr("Create a network"), widget.Column(
+		ui.Field(tr("Name"), ui.TextField(m.NetworkName).Placeholder("backend").Name(tr("Network name")).OnSubmit(act1(submit))).
 			Help(tr("Containers on it reach each other by name. Start one on it with docker run --network name, or connect one that runs.")),
 		widget.Row(
-			widget.Flex(ui.Field(tr("Subnet"), ui.TextField(m.NetworkSubnet).Placeholder("10.89.5.0/24").Name(tr("Subnet")).OnSubmit(submit)), 3),
-			widget.Flex(ui.Field(tr("Gateway"), ui.TextField(m.NetworkGateway).Placeholder("10.89.5.1").Name(tr("Gateway")).OnSubmit(submit)), 2),
+			widget.Flex(ui.Field(tr("Subnet"), ui.TextField(m.NetworkSubnet).Placeholder("10.89.5.0/24").Name(tr("Subnet")).OnSubmit(act1(submit))), 3),
+			widget.Flex(ui.Field(tr("Gateway"), ui.TextField(m.NetworkGateway).Placeholder("10.89.5.1").Name(tr("Gateway")).OnSubmit(act1(submit))), 2),
 		).Gap(10).Align(widget.AlignStart),
 		ui.Caption(tr("Leave both empty to have the engine pick a free subnet.")).Size(12),
 		widget.Row(
@@ -794,10 +807,10 @@ func networkDialog(m *Model) ggui.Widget {
 			}
 			return widget.Row(glyph(lucide.TriangleExclamationPoint, 14).Color(colorRed), widget.Expanded(widget.Text(problem).Size(12.5).Color(colorRed))).Gap(8).Align(widget.AlignStart)
 		}),
-	).Gap(14).Stretch()).Title(tr("Create a network")).Width(480).Footer(
-		ui.Button(tr("Cancel"), func() { m.NetworkOpen.Set(false) }).Outline(),
+	).Gap(14).Stretch()).Width(480).Footer(
+		ui.Button(tr("Cancel"), func(u ggui.UI) { u.Set(m.NetworkOpen, false) }).Outline(),
 		ui.Button(tr("Create"), m.CreateNetwork).BindDisabled(disabled),
-	)
+	))
 }
 
 // quitText says what quitting with n sandboxes running does to them.
@@ -836,16 +849,16 @@ func quitDialog(m *Model) ggui.Widget {
 		widget.Box(glyph(lucide.TriangleExclamationPoint, 16).Color(colorAmber)).Pad(7).Radius(8).Fill(rgbA(0xf59e0b, 0x1c)),
 		widget.Expanded(ui.HeadingOf(ggui.Combine(m.Active, m.EngineRunning, quitHeading)).Size(17)),
 	).Gap(10).Align(widget.AlignCenter)
-	return ui.Dialog(m.QuitOpen, widget.Column(
+	return presented(m.QuitOpen, ui.Dialog("", widget.Column(
 		head,
 		ui.CaptionOf(ggui.Combine(m.Active, m.EngineRunning, quitSummary)),
 	).Gap(12).Stretch()).Width(460).Dismissible(false).Name(tr("Quit")).Footer(
-		ui.Button(tr("Cancel"), func() { m.QuitOpen.Set(false) }).Outline(),
-		ui.Button(tr("Stop and quit"), func() {
-			m.QuitOpen.Set(false)
-			m.StopAllAndThen(func() { quitApp() })
+		ui.Button(tr("Cancel"), func(u ggui.UI) { u.Set(m.QuitOpen, false) }).Outline(),
+		ui.Button(tr("Stop and quit"), func(u ggui.UI) {
+			u.Set(m.QuitOpen, false)
+			m.StopAllAndThen(u, func() { quitApp() })
 		}).Destructive(),
-	)
+	))
 }
 
 // quitApp ends the app; main sets it.
@@ -884,136 +897,141 @@ func (a paletteState) equal(b paletteState) bool {
 }
 
 func palette(m *Model) ggui.Widget {
-	close := func(fn func()) func() {
-		return func() { m.PaletteOpen.Set(false); fn() }
-	}
-	ic := func(g *icons.Glyph) ggui.Widget { return glyph(g, 14).Color(colorGray) }
-	entries := func(st paletteState) []ui.CommandEntry {
-		dockerAction := ui.CommandItem(tr("Open Docker"), close(m.OpenDocker)).Icon(ic(dockerIcon)).Group(tr("Recipes")).Keywords("docker engine sandbox")
-		imagesNav := []ui.CommandEntry{
-			ui.CommandItem(tr("Images"), close(func() { m.GoImages(ImagesGVX) })).Icon(ic(lucide.Layers)).Group(tr("Go to")).Shortcut("cmd+3").Keywords("docker images rmi pull cache"),
+	return ggui.Component(func(b ggui.Build) ggui.Widget {
+		close := func(fn ggui.Action) ggui.Action {
+			return func(u ggui.UI) { u.Set(m.PaletteOpen, false); fn(u) }
 		}
-		out := []ui.CommandEntry{
-			ui.CommandItem(tr("New sandbox"), close(func() { m.NewSandbox("") })).Icon(ic(lucide.Plus)).Group(tr("Sandboxes")).Shortcut("cmd+n").Keywords("create run"),
-			ui.CommandItem(tr("Stop all sandboxes"), close(m.StopAll)).Icon(ic(lucide.Square)).Group(tr("Sandboxes")).Disabled(st.active == 0),
-			ui.CommandItem(tr("Pull image"), close(func() { m.OpenPull("") })).Icon(ic(lucide.Download)).Group(tr("Images")).Shortcut("cmd+shift+p").Keywords("download"),
-			ui.CommandItem(tr("Prune images"), close(func() {
-				m.AskPruneCachedImages()
-			})).Icon(ic(lucide.Eraser)).Group(tr("Images")).Keywords("clean unused"),
-			dockerAction,
-			ui.CommandItem(tr("Start Kubernetes (k3s)"), close(func() { m.CreateFromRecipe(recipes.Kubernetes); m.Go(PageKubernetes) })).Icon(ic(lucide.ShipWheel)).Group(tr("Recipes")).Keywords("k8s cluster kubectl"),
-			ui.CommandItem(tr("New Kubernetes cluster…"), close(func() { m.Go(PageKubernetes); m.OpenNewCluster() })).Icon(ic(lucide.Plus)).Group(tr("Recipes")).Keywords("k8s k3s kind create"),
-			ui.CommandItem(tr("Change Kubernetes version…"), close(func() { m.Go(PageKubernetes); m.OpenClusterVersion() })).Icon(ic(lucide.ShipWheel)).Group(tr("Recipes")).Keywords("k8s k3s upgrade update downgrade").Disabled(len(recipes.Clusters(ggui.Peek(m.Specs))) == 0),
-			ui.CommandItem(tr("Create volume"), close(m.OpenVolumeDialog)).Icon(ic(lucide.HardDrive)).Group(tr("Volumes")),
-			ui.CommandItem(tr("Prune volumes"), close(m.AskPruneVolumes)).Icon(ic(lucide.Eraser)).Group(tr("Volumes")).Keywords("clean unused"),
-		}
-		if !st.hideOverview {
-			out = append(out, ui.CommandItem(tr("Overview"), close(func() { m.Go(PageDashboard) })).Icon(ic(lucide.LayoutDashboard)).Group(tr("Go to")).Shortcut("cmd+1").Keywords("dashboard home"))
-		}
-		sandboxesShortcut := "cmd+2"
-		if st.hideOverview {
-			sandboxesShortcut = "cmd+1"
-		}
-		out = append(out, ui.CommandItem(tr("Sandboxes"), close(func() { m.Go(PageSandboxes) })).Icon(ic(lucide.Box)).Group(tr("Go to")).Shortcut(sandboxesShortcut))
-		out = append(out, imagesNav...)
-		out = append(out,
-			ui.CommandItem(tr("Volumes"), close(func() { m.Go(PageVolumes) })).Icon(ic(lucide.HardDrive)).Group(tr("Go to")).Shortcut("cmd+4"),
-			ui.CommandItem(tr("Snapshots"), close(func() { m.Go(PageSnapshots) })).Icon(ic(lucide.Camera)).Group(tr("Go to")).Shortcut("cmd+5"),
-			ui.CommandItem(tr("Builds"), close(func() { m.Go(PageBuilds) })).Icon(ic(lucide.Hammer)).Group(tr("Go to")).Keywords("build buildx buildkit history logs trace"),
-			ui.CommandItem(tr("Networks"), close(func() { m.Go(PageNetworks) })).Icon(ic(lucide.Network)).Group(tr("Go to")).Keywords("docker network ls").Disabled(!st.containers),
-			ui.CommandItem("Docker", close(func() { m.Go(PageDocker) })).Icon(ic(dockerIcon)).Group(tr("Go to")).Shortcut("cmd+6").Keywords("docker engine containers"),
-			ui.CommandItem(tr("Containers"), close(func() { m.ShowScope(ScopeDocker) })).Icon(ic(lucide.Container)).Group(tr("Go to")).Shortcut("cmd+7").Keywords("docker ps sandboxes").Disabled(!st.containers),
-			ui.CommandItem(tr("Remove unused networks"), close(m.AskPruneNetworks)).Icon(ic(lucide.Eraser)).Group(tr("Networks")).Keywords("docker network prune clean").Disabled(!st.containers),
-			ui.CommandItem("Kubernetes", close(func() { m.Go(PageKubernetes) })).Icon(ic(lucide.ShipWheel)).Group(tr("Go to")).Shortcut("cmd+8").Keywords("k3s k8s"),
-			ui.CommandItem(tr("Pods"), close(m.ShowPods)).Icon(ic(lucide.Hexagon)).Group(tr("Go to")).Shortcut("cmd+9").Keywords("kubectl get pods k8s nodes sandboxes").Disabled(!st.pods),
-			ui.CommandItem(tr("Workloads"), close(func() { m.GoKube(KubeWorkloads) })).Icon(ic(lucide.Boxes)).Group(tr("Go to")).Keywords("k8s deployments statefulsets daemonsets jobs").Disabled(!st.pods),
-			ui.CommandItem(tr("Services"), close(func() { m.GoKube(KubeServices) })).Icon(ic(lucide.Waypoints)).Group(tr("Go to")).Keywords("k8s svc nodeport port-forward").Disabled(!st.pods),
-			ui.CommandItem(tr("Local registry"), close(m.OpenRegistry)).Icon(ic(lucide.Warehouse)).Group(tr("Go to")).Keywords("registry local push images cluster 5001"),
-			ui.CommandItem(tr("Settings"), close(func() { m.Go(PageSettings) })).Icon(ic(lucide.Settings)).Group(tr("Go to")).Shortcut("cmd+,"),
-		)
-		if LabsSupported() {
-			out = append(out, ui.CommandItem(tr("Labs"), close(func() { m.Go(PageLabs) })).Icon(ic(lucide.FlaskConical)).Group(tr("Go to")).Keywords("experimental local proxy https localhost mcp ai agent rosetta extensions"))
-		}
-		if st.extensionsEnabled {
-			out = append(out, ui.CommandItem(tr("Extensions"), close(func() { m.Go(PageExtensions) })).Icon(ic(lucide.Puzzle)).Group(tr("Go to")).Keywords("plugins extensions install github actions"))
-		}
-		out = append(out,
-			ui.CommandItem(tr("Refresh"), close(m.RefreshAll)).Icon(ic(lucide.RefreshCw)).Group(tr("App")).Shortcut("cmd+r"),
-			ui.CommandItem(tr("Check for updates"), close(func() { m.CheckAppUpdate(false) })).Icon(ic(lucide.CircleFadingArrowUp)).Group(tr("App")).Keywords("update version release"),
-			ui.CommandItem(tr("Toggle dark mode"), close(func() {
-				m.UpdateSettings(func(s *storeSettings) {
-					if s.Theme == "dark" {
-						s.Theme = "light"
-					} else {
-						s.Theme = "dark"
-					}
-				})
-			})).Icon(ic(lucide.Moon)).Group(tr("App")).Keywords("theme appearance"),
-		)
-		for _, sb := range st.sandboxes {
-			id := sb.id
-			state := sandbox.State{Status: sb.status, Paused: sb.paused}
-			kw := sb.status.String()
-			if sb.paused {
-				kw = "paused"
+		ic := func(g *icons.Glyph) ggui.Widget { return glyph(g, 14).Color(colorGray) }
+		entries := func(st paletteState) []ui.CommandEntry {
+			dockerAction := ui.CommandItem(tr("Open Docker"), close(m.OpenDocker)).Leading(ic(dockerIcon)).Group(tr("Recipes")).Keywords("docker engine sandbox")
+			imagesNav := []ui.CommandEntry{
+				ui.CommandItem(tr("Images"), close(func(u ggui.UI) { m.GoImages(u, ImagesGVX) })).Leading(ic(lucide.Layers)).Group(tr("Go to")).Shortcut("cmd+3").Keywords("docker images rmi pull cache"),
 			}
-			out = append(out, ui.CommandItem(sb.name, close(func() { m.ShowSandbox(id, 0) })).
-				Icon(widget.Box(dot(stateColor(state), 8)).Pad(3)).
-				Group(tr("Open sandbox")).
-				Keywords(sb.image, statusText(state), kw))
-		}
-		for _, c := range st.extCommands {
-			cmd := c
-			out = append(out, ui.CommandItem(cmd.title, close(func() { m.RunExtensionCommand(cmd.extID, cmd.cmdID) })).
-				Icon(extIcon(cmd.icon).Size(14).Color(colorGray)).
-				Group(cmd.extName).
-				Keywords(cmd.extID, cmd.cmdID, cmd.extName))
-		}
-		return out
-	}
-	cmd := ui.Command(m.PaletteQuery).Height(paletteHeight).StableHeight().Hints()
-	// The Containers and Pods entries are greyed out as the sidebar's
-	// items are, and existing sandboxes can be jumped to directly.
-	state := ggui.Derived(func() paletteState {
-		rows := m.Rows.Get()
-		sbs := make([]paletteSandbox, len(rows))
-		for i, r := range rows {
-			sbs[i] = paletteSandbox{id: r.Spec.ID, name: r.Spec.Name, image: r.Spec.Image, status: r.State.Status, paused: r.State.Paused}
-		}
-		lang := m.Lang.Get()
-		var extCmds []paletteExtCmd
-		for _, info := range m.Extensions.Get() {
-			if !info.State.CanRun() {
-				continue
+			out := []ui.CommandEntry{
+				ui.CommandItem(tr("New sandbox"), close(func(u ggui.UI) { m.NewSandbox(u, "") })).Leading(ic(lucide.Plus)).Group(tr("Sandboxes")).Shortcut("cmd+n").Keywords("create run"),
+				ui.CommandItem(tr("Stop all sandboxes"), close(m.StopAll)).Leading(ic(lucide.Square)).Group(tr("Sandboxes")).Disabled(st.active == 0),
+				ui.CommandItem(tr("Pull image"), close(func(u ggui.UI) { m.OpenPull(u, "") })).Leading(ic(lucide.Download)).Group(tr("Images")).Shortcut("cmd+shift+p").Keywords("download"),
+				ui.CommandItem(tr("Prune images"), close(func(u ggui.UI) {
+					m.AskPruneCachedImages(u)
+				})).Leading(ic(lucide.Eraser)).Group(tr("Images")).Keywords("clean unused"),
+				dockerAction,
+				ui.CommandItem(tr("Start Kubernetes (k3s)"), close(func(u ggui.UI) { m.CreateFromRecipe(u, recipes.Kubernetes); m.Go(u, PageKubernetes) })).Leading(ic(lucide.ShipWheel)).Group(tr("Recipes")).Keywords("k8s cluster kubectl"),
+				ui.CommandItem(tr("New Kubernetes cluster…"), close(func(u ggui.UI) { m.Go(u, PageKubernetes); m.OpenNewCluster(u) })).Leading(ic(lucide.Plus)).Group(tr("Recipes")).Keywords("k8s k3s kind create"),
+				ui.CommandItem(tr("Change Kubernetes version…"), close(func(u ggui.UI) { m.Go(u, PageKubernetes); m.OpenClusterVersion(u) })).Leading(ic(lucide.ShipWheel)).Group(tr("Recipes")).Keywords("k8s k3s upgrade update downgrade").Disabled(len(recipes.Clusters(snapshot(m.Specs))) == 0),
+				ui.CommandItem(tr("Create volume"), close(m.OpenVolumeDialog)).Leading(ic(lucide.HardDrive)).Group(tr("Volumes")),
+				ui.CommandItem(tr("Prune volumes"), close(m.AskPruneVolumes)).Leading(ic(lucide.Eraser)).Group(tr("Volumes")).Keywords("clean unused"),
 			}
-			extName := info.LocalizedName(lang)
-			for _, c := range info.Commands {
-				title := info.LocalizedCommandTitle(c.ID, lang)
-				extCmds = append(extCmds, paletteExtCmd{
-					extID:   info.ID,
-					cmdID:   c.ID,
-					title:   title,
-					extName: extName,
-					icon:    info.Icon,
-				})
+			if !st.hideOverview {
+				out = append(out, ui.CommandItem(tr("Overview"), close(func(u ggui.UI) { m.Go(u, PageDashboard) })).Leading(ic(lucide.LayoutDashboard)).Group(tr("Go to")).Shortcut("cmd+1").Keywords("dashboard home"))
 			}
+			sandboxesShortcut := "cmd+2"
+			if st.hideOverview {
+				sandboxesShortcut = "cmd+1"
+			}
+			out = append(out, ui.CommandItem(tr("Sandboxes"), close(func(u ggui.UI) { m.Go(u, PageSandboxes) })).Leading(ic(lucide.Box)).Group(tr("Go to")).Shortcut(sandboxesShortcut))
+			out = append(out, imagesNav...)
+			out = append(out,
+				ui.CommandItem(tr("Volumes"), close(func(u ggui.UI) { m.Go(u, PageVolumes) })).Leading(ic(lucide.HardDrive)).Group(tr("Go to")).Shortcut("cmd+4"),
+				ui.CommandItem(tr("Snapshots"), close(func(u ggui.UI) { m.Go(u, PageSnapshots) })).Leading(ic(lucide.Camera)).Group(tr("Go to")).Shortcut("cmd+5"),
+				ui.CommandItem(tr("Builds"), close(func(u ggui.UI) { m.Go(u, PageBuilds) })).Leading(ic(lucide.Hammer)).Group(tr("Go to")).Keywords("build buildx buildkit history logs trace"),
+				ui.CommandItem(tr("Networks"), close(func(u ggui.UI) { m.Go(u, PageNetworks) })).Leading(ic(lucide.Network)).Group(tr("Go to")).Keywords("docker network ls").Disabled(!st.containers),
+				ui.CommandItem("Docker", close(func(u ggui.UI) { m.Go(u, PageDocker) })).Leading(ic(dockerIcon)).Group(tr("Go to")).Shortcut("cmd+6").Keywords("docker engine containers"),
+				ui.CommandItem(tr("Containers"), close(func(u ggui.UI) { m.ShowScope(u, ScopeDocker) })).Leading(ic(lucide.Container)).Group(tr("Go to")).Shortcut("cmd+7").Keywords("docker ps sandboxes").Disabled(!st.containers),
+				ui.CommandItem(tr("Remove unused networks"), close(m.AskPruneNetworks)).Leading(ic(lucide.Eraser)).Group(tr("Networks")).Keywords("docker network prune clean").Disabled(!st.containers),
+				ui.CommandItem("Kubernetes", close(func(u ggui.UI) { m.Go(u, PageKubernetes) })).Leading(ic(lucide.ShipWheel)).Group(tr("Go to")).Shortcut("cmd+8").Keywords("k3s k8s"),
+				ui.CommandItem(tr("Pods"), close(m.ShowPods)).Leading(ic(lucide.Hexagon)).Group(tr("Go to")).Shortcut("cmd+9").Keywords("kubectl get pods k8s nodes sandboxes").Disabled(!st.pods),
+				ui.CommandItem(tr("Workloads"), close(func(u ggui.UI) { m.GoKube(u, KubeWorkloads) })).Leading(ic(lucide.Boxes)).Group(tr("Go to")).Keywords("k8s deployments statefulsets daemonsets jobs").Disabled(!st.pods),
+				ui.CommandItem(tr("Services"), close(func(u ggui.UI) { m.GoKube(u, KubeServices) })).Leading(ic(lucide.Waypoints)).Group(tr("Go to")).Keywords("k8s svc nodeport port-forward").Disabled(!st.pods),
+				ui.CommandItem(tr("Local registry"), close(m.OpenRegistry)).Leading(ic(lucide.Warehouse)).Group(tr("Go to")).Keywords("registry local push images cluster 5001"),
+				ui.CommandItem(tr("Settings"), close(func(u ggui.UI) { m.Go(u, PageSettings) })).Leading(ic(lucide.Settings)).Group(tr("Go to")).Shortcut("cmd+,"),
+			)
+			if LabsSupported() {
+				out = append(out, ui.CommandItem(tr("Labs"), close(func(u ggui.UI) { m.Go(u, PageLabs) })).Leading(ic(lucide.FlaskConical)).Group(tr("Go to")).Keywords("experimental local proxy https localhost mcp ai agent rosetta extensions"))
+			}
+			if st.extensionsEnabled {
+				out = append(out, ui.CommandItem(tr("Extensions"), close(func(u ggui.UI) { m.Go(u, PageExtensions) })).Leading(ic(lucide.Puzzle)).Group(tr("Go to")).Keywords("plugins extensions install github actions"))
+			}
+			out = append(out,
+				ui.CommandItem(tr("Refresh"), close(m.RefreshAll)).Leading(ic(lucide.RefreshCw)).Group(tr("App")).Shortcut("cmd+r"),
+				ui.CommandItem(tr("Check for updates"), close(func(u ggui.UI) { m.CheckAppUpdate(u, false) })).Leading(ic(lucide.CircleFadingArrowUp)).Group(tr("App")).Keywords("update version release"),
+				ui.CommandItem(tr("Toggle dark mode"), close(func(u ggui.UI) {
+					m.UpdateSettings(u, func(s *storeSettings) {
+						if s.Theme == "dark" {
+							s.Theme = "light"
+						} else {
+							s.Theme = "dark"
+						}
+					})
+				})).Leading(ic(lucide.Moon)).Group(tr("App")).Keywords("theme appearance"),
+			)
+			for _, sb := range st.sandboxes {
+				id := sb.id
+				state := sandbox.State{Status: sb.status, Paused: sb.paused}
+				kw := sb.status.String()
+				if sb.paused {
+					kw = "paused"
+				}
+				out = append(out, ui.CommandItem(sb.name, close(func(u ggui.UI) { m.ShowSandbox(u, id, 0) })).
+					Leading(widget.Box(dot(stateColor(state), 8)).Pad(3)).
+					Group(tr("Open sandbox")).
+					Keywords(sb.image, statusText(state), kw))
+			}
+			for _, c := range st.extCommands {
+				cmd := c
+				out = append(out, ui.CommandItem(cmd.title, close(func(u ggui.UI) { m.RunExtensionCommand(u, cmd.extID, cmd.cmdID) })).
+					Leading(extIcon(cmd.icon).Size(14).Color(colorGray)).
+					Group(cmd.extName).
+					Keywords(cmd.extID, cmd.cmdID, cmd.extName))
+			}
+			return out
 		}
-		settings := m.Settings.Get()
-		return paletteState{
-			containers:        m.ContainersOpen.Get(),
-			pods:              m.PodsOpen.Get(),
-			extensionsEnabled: settings.Extensions,
-			hideOverview:      settings.HideOverview,
-			active:            m.TotalRunning.Get(),
-			sandboxes:         sbs,
-			extCommands:       extCmds,
-		}
-	}).WithEqual(paletteState.equal)
-	ggui.Watch(state, func(st paletteState) { cmd.Entries(entries(st)...) })
-	// Wide enough for a command and its keys with room between, and near
-	// the window's top, where it is looked for: not a small panel at the
-	// window's middle.
-	return ui.CommandDialog(m.PaletteOpen, cmd).Width(paletteWidth).TopAt(paletteTop)
+		cmd := ui.Command(m.PaletteQuery).Height(paletteHeight).StableHeight().Hints()
+		// The Containers and Pods entries are greyed out as the sidebar's
+		// items are, and existing sandboxes can be jumped to directly.
+		state := ggui.Derived(func(rd ggui.Read) paletteState {
+			rows := rd.Get(m.Rows)
+			sbs := make([]paletteSandbox, len(rows))
+			for i, r := range rows {
+				sbs[i] = paletteSandbox{id: r.Spec.ID, name: r.Spec.Name, image: r.Spec.Image, status: r.State.Status, paused: r.State.Paused}
+			}
+			lang := rd.Get(m.Lang)
+			var extCmds []paletteExtCmd
+			for _, info := range rd.Get(m.Extensions) {
+				if !info.State.CanRun() {
+					continue
+				}
+				extName := info.LocalizedName(lang)
+				for _, c := range info.Commands {
+					title := info.LocalizedCommandTitle(c.ID, lang)
+					extCmds = append(extCmds, paletteExtCmd{
+						extID:   info.ID,
+						cmdID:   c.ID,
+						title:   title,
+						extName: extName,
+						icon:    info.Icon,
+					})
+				}
+			}
+			settings := rd.Get(m.Settings)
+			return paletteState{
+				containers:        rd.Get(m.ContainersOpen),
+				pods:              rd.Get(m.PodsOpen),
+				extensionsEnabled: settings.Extensions,
+				hideOverview:      settings.HideOverview,
+				active:            rd.Get(m.TotalRunning),
+				sandboxes:         sbs,
+				extCommands:       extCmds,
+			}
+		}).WithEqual(paletteState.equal)
+		b.Watch(state, func(u ggui.UI, st paletteState) ggui.Cleanup {
+			cmd.Entries(entries(st)...)
+			return nil
+		})
+		// Wide enough for a command and its keys with room between, and near
+		// the window's top, where it is looked for: not a small panel at the
+		// window's middle.
+		return presented(m.PaletteOpen, ui.CommandDialog(cmd).Width(paletteWidth).TopAt(paletteTop))
+	})
 }
 
 // The command palette's measures: its width, how tall its results are,
@@ -1025,34 +1043,34 @@ const (
 )
 
 // RefreshAll reloads everything rungv reports.
-func (m *Model) RefreshAll() {
-	m.DetectEngine(nil)
-	m.LoadDocker()
-	m.LoadDockerImages()
-	m.LoadLocalRegistry()
-	m.LoadPods()
-	switch ggui.Peek(m.Page) {
+func (m *Model) RefreshAll(u ggui.UI) {
+	m.DetectEngine(u, nil)
+	m.LoadDocker(u)
+	m.LoadDockerImages(u)
+	m.LoadLocalRegistry(u)
+	m.LoadPods(u)
+	switch u.Peek(m.Page) {
 	case PageContainers:
-		m.LoadContainerLogs()
+		m.LoadContainerLogs(u)
 	case PageNetworks:
-		m.LoadDockerNetworks()
+		m.LoadDockerNetworks(u)
 	case PagePods:
-		m.LoadPodLogs()
+		m.LoadPodLogs(u)
 	case PageLabs:
 		if amd64BuilderPlatform() {
-			m.CheckAmd64()
-			m.refreshAmd64State()
-			m.refreshMicroVMState()
+			m.CheckAmd64(u)
+			m.refreshAmd64State(u)
+			m.refreshMicroVMState(u)
 		}
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 	case PageExtensions:
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 	}
-	m.CheckKubeconfig()
+	m.CheckKubeconfig(u)
 	for _, l := range m.Links() {
 		m.CheckLink(l)
 	}
-	m.refreshStates()
+	m.refreshStates(u)
 }
 
 // sandboxCount is how many things run of how many: sandboxes, and the
@@ -1061,9 +1079,9 @@ type sandboxCount struct{ running, total int }
 
 // sandboxCounts counts what the Sandboxes page lists, less the pods, as
 // the page's own sources count it.
-func sandboxCounts(m *Model) sandboxCount {
+func sandboxCounts(r ggui.Read, m *Model) sandboxCount {
 	var c sandboxCount
-	_, counts := listUnits(unitsQuery{Rows: m.Rows.Get(), Containers: m.unitsQuery().Containers, Scope: ScopeAll})
+	_, counts := listUnits(unitsQuery{Rows: r.Get(m.Rows), Containers: m.unitsQuery(r).Containers, Scope: ScopeAll})
 	for _, n := range counts {
 		c.running += n.Running
 		c.total += n.Total

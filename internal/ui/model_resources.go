@@ -30,61 +30,61 @@ import (
 // ---- Images -------------------------------------------------------------
 
 // LoadImages reads the image cache.
-func (m *Model) LoadImages() {
+func (m *Model) LoadImages(u ggui.UI) {
 	c := m.Client()
 	if c.Path == "" {
 		return
 	}
-	m.Images.Update(func(l Listing[rungv.Image]) Listing[rungv.Image] { l.Loading = true; return l })
+	u.Update(m.Images, func(l Listing[rungv.Image]) Listing[rungv.Image] { l.Loading = true; return l })
 	var items []rungv.Image
 	m.async(func(ctx context.Context) error {
 		var err error
 		items, err = c.Images(ctx)
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		l := Listing[rungv.Image]{Items: items, Loaded: true}
 		if err != nil {
 			l.Err = err.Error()
 		}
-		m.Images.Set(l)
+		u.Set(m.Images, l)
 	})
 }
 
 // OpenPull shows the pull dialog targeting gvx's image cache, with ref filled in.
-func (m *Model) OpenPull(ref string) {
-	if ggui.Peek(m.Pulling) {
-		m.PullOpen.Set(true)
+func (m *Model) OpenPull(u ggui.UI, ref string) {
+	if u.Peek(m.Pulling) {
+		u.Set(m.PullOpen, true)
 		return
 	}
-	m.PullTarget.Set(PullTargetGVX)
-	m.PullRef.Set(ref)
-	m.PullLog.Set("")
-	m.PullOpen.Set(true)
+	u.Set(m.PullTarget, PullTargetGVX)
+	u.Set(m.PullRef, ref)
+	u.Set(m.PullLog, "")
+	u.Set(m.PullOpen, true)
 }
 
 // Pull downloads the image named in the pull dialog into gvx's cache or the
 // Docker Engine, according to PullTarget.
-func (m *Model) Pull() {
-	ref := strings.TrimSpace(ggui.Peek(m.PullRef))
-	if ref == "" || ggui.Peek(m.Pulling) {
+func (m *Model) Pull(u ggui.UI) {
+	ref := strings.TrimSpace(u.Peek(m.PullRef))
+	if ref == "" || u.Peek(m.Pulling) {
 		return
 	}
-	target := ggui.Peek(m.PullTarget)
-	m.Pulling.Set(true)
+	target := u.Peek(m.PullTarget)
+	u.Set(m.Pulling, true)
 	if target == PullTargetDocker {
-		m.PullLog.Set("$ docker pull " + ref + "\n")
+		u.Set(m.PullLog, "$ docker pull "+ref+"\n")
 	} else {
-		m.PullLog.Set("$ rungvx pull " + ref + "\n")
+		u.Set(m.PullLog, "$ rungvx pull "+ref+"\n")
 	}
 	var mu sync.Mutex
 	var pending []string
-	flush := func() {
+	flush := func(u ggui.UI) {
 		mu.Lock()
 		lines := pending
 		pending = nil
 		mu.Unlock()
 		if len(lines) > 0 {
-			m.PullLog.Update(func(s string) string {
+			u.Update(m.PullLog, func(s string) string {
 				s += strings.Join(lines, "\n") + "\n"
 				if len(s) > 32*1024 {
 					s = s[len(s)-32*1024:]
@@ -100,7 +100,7 @@ func (m *Model) Pull() {
 		m.post(flush)
 	}
 	if target == PullTargetDocker {
-		host := m.dockerBackendHost()
+		host := compute(func(r ggui.Read) string { return m.dockerBackendHost(r) })
 		m.async(func(ctx context.Context) error {
 			c, err := dockerapi.New(host)
 			if err != nil {
@@ -108,18 +108,18 @@ func (m *Model) Pull() {
 			}
 			defer c.Close()
 			return c.PullImage(ctx, ref, onLine)
-		}, func(err error) {
-			flush()
-			m.Pulling.Set(false)
+		}, func(u ggui.UI, err error) {
+			flush(u)
+			u.Set(m.Pulling, false)
 			if err != nil {
-				m.PullLog.Update(func(s string) string { return s + "error: " + err.Error() + "\n" })
-				m.toastError(tr("Pull failed"), err)
+				u.Update(m.PullLog, func(s string) string { return s + "error: " + err.Error() + "\n" })
+				m.toastError(u, tr("Pull failed"), err)
 				return
 			}
-			m.PullOpen.Set(false)
-			m.toastOK(tr("Pulled %s", ref), tr("The image layers are compiled to EROFS and cached."))
-			m.LoadDockerImages()
-			m.LoadImages()
+			u.Set(m.PullOpen, false)
+			m.toastOK(u, tr("Pulled %s", ref), tr("The image layers are compiled to EROFS and cached."))
+			m.LoadDockerImages(u)
+			m.LoadImages(u)
 			m.LoadDisk()
 		})
 		return
@@ -127,41 +127,41 @@ func (m *Model) Pull() {
 	c := m.Client()
 	m.async(func(ctx context.Context) error {
 		return c.Pull(ctx, ref, onLine)
-	}, func(err error) {
-		flush()
-		m.Pulling.Set(false)
+	}, func(u ggui.UI, err error) {
+		flush(u)
+		u.Set(m.Pulling, false)
 		if err != nil {
-			m.PullLog.Update(func(s string) string { return s + "error: " + err.Error() + "\n" })
-			m.toastError(tr("Pull failed"), err)
+			u.Update(m.PullLog, func(s string) string { return s + "error: " + err.Error() + "\n" })
+			m.toastError(u, tr("Pull failed"), err)
 			return
 		}
-		m.PullOpen.Set(false)
-		m.toastOK(tr("Pulled %s", ref), tr("The image layers are compiled to EROFS and cached."))
-		m.LoadImages()
+		u.Set(m.PullOpen, false)
+		m.toastOK(u, tr("Pulled %s", ref), tr("The image layers are compiled to EROFS and cached."))
+		m.LoadImages(u)
 		m.LoadDisk()
-		m.LoadDockerImages()
+		m.LoadDockerImages(u)
 	})
 }
 
 // InspectImage opens the image explorer on the Inspect tab for a gvx image.
-func (m *Model) InspectImage(ref string) {
-	for _, img := range ggui.Peek(m.Images).Items {
+func (m *Model) InspectImage(u ggui.UI, ref string) {
+	for _, img := range u.Peek(m.Images).Items {
 		if img.Ref() == ref {
-			m.ExploreGVXImage(img, ExploreInspect)
+			m.ExploreGVXImage(u, img, ExploreInspect)
 			return
 		}
 	}
-	m.ExploreGVXImage(rungv.Image{ID: ref, Repository: ref}, ExploreInspect)
+	m.ExploreGVXImage(u, rungv.Image{ID: ref, Repository: ref}, ExploreInspect)
 }
 
 // AskRemoveImage confirms and removes an image.
-func (m *Model) AskRemoveImage(img rungv.Image) {
-	m.AskRemoveImageWithUsers(img, nil)
+func (m *Model) AskRemoveImage(u ggui.UI, img rungv.Image) {
+	m.AskRemoveImageWithUsers(u, img, nil)
 }
 
 // AskRemoveImageWithUsers confirms and removes a cached gvx image in a single
 // dialog, warning when any sandboxes currently reference it.
-func (m *Model) AskRemoveImageWithUsers(img rungv.Image, users []string) {
+func (m *Model) AskRemoveImageWithUsers(u ggui.UI, img rungv.Image, users []string) {
 	ref := img.Ref()
 	busyKey := "img:" + img.Key()
 	if m.isBusy(busyKey) {
@@ -171,53 +171,53 @@ func (m *Model) AskRemoveImageWithUsers(img rungv.Image, users []string) {
 	if len(users) > 0 {
 		text = tr("Used by %s. They pull it again at their next start.", strings.Join(users, ", ")) + " " + text
 	}
-	m.Confirm(tr("Remove %s?", ref), text, tr("Remove image"), func() {
+	m.Confirm(u, tr("Remove %s?", ref), text, tr("Remove image"), func(u ggui.UI) {
 		if m.isBusy(busyKey) {
 			return
 		}
-		m.setBusy(busyKey, true)
+		m.setBusy(u, busyKey, true)
 		c := m.Client()
-		m.async(func(ctx context.Context) error { return c.RemoveImage(ctx, ref, true) }, func(err error) {
-			m.setBusy(busyKey, false)
+		m.async(func(ctx context.Context) error { return c.RemoveImage(ctx, ref, true) }, func(u ggui.UI, err error) {
+			m.setBusy(u, busyKey, false)
 			if err != nil {
-				m.toastError(tr("Could not remove %s", ref), err)
+				m.toastError(u, tr("Could not remove %s", ref), err)
 			} else {
-				m.toastOK(tr("Removed %s", ref), "")
+				m.toastOK(u, tr("Removed %s", ref), "")
 			}
-			m.LoadImages()
+			m.LoadImages(u)
 			m.LoadDisk()
-			m.LoadDockerImages()
+			m.LoadDockerImages(u)
 		})
 	})
 }
 
 // AskPruneImages removes dangling images.
-func (m *Model) AskPruneImages() {
+func (m *Model) AskPruneImages(u ggui.UI) {
 	const busyKey = "img:prune"
 	if m.isBusy(busyKey) {
 		return
 	}
-	m.Confirm(tr("Remove unused images?"), tr("Dangling images and orphaned layer files are deleted."), tr("Prune images"), func() {
+	m.Confirm(u, tr("Remove unused images?"), tr("Dangling images and orphaned layer files are deleted."), tr("Prune images"), func(u ggui.UI) {
 		if m.isBusy(busyKey) {
 			return
 		}
-		m.setBusy(busyKey, true)
+		m.setBusy(u, busyKey, true)
 		c := m.Client()
 		var out string
 		m.async(func(ctx context.Context) error {
 			var err error
 			out, err = c.PruneImages(ctx, false)
 			return err
-		}, func(err error) {
-			m.setBusy(busyKey, false)
+		}, func(u ggui.UI, err error) {
+			m.setBusy(u, busyKey, false)
 			if err != nil {
-				m.toastError(tr("Prune failed"), err)
+				m.toastError(u, tr("Prune failed"), err)
 			} else {
-				m.toastOK(tr("Images pruned"), lastLine(out))
+				m.toastOK(u, tr("Images pruned"), lastLine(out))
 			}
-			m.LoadImages()
+			m.LoadImages(u)
 			m.LoadDisk()
-			m.LoadDockerImages()
+			m.LoadDockerImages(u)
 		})
 	})
 }
@@ -225,12 +225,12 @@ func (m *Model) AskPruneImages() {
 // ---- Volumes ------------------------------------------------------------
 
 // LoadVolumes reads the local volumes and the sandbox engine's volume users.
-func (m *Model) LoadVolumes() {
+func (m *Model) LoadVolumes(u ggui.UI) {
 	c := m.Client()
 	if c.Path == "" {
 		return
 	}
-	m.Volumes.Update(func(l Listing[rungv.Volume]) Listing[rungv.Volume] { l.Loading = true; return l })
+	u.Update(m.Volumes, func(l Listing[rungv.Volume]) Listing[rungv.Volume] { l.Loading = true; return l })
 	var items []rungv.Volume
 	var engUsers map[string][]string
 	m.async(func(ctx context.Context) error {
@@ -238,13 +238,13 @@ func (m *Model) LoadVolumes() {
 		items, err = c.Volumes(ctx)
 		_, engUsers = m.sandboxEngineVolumeOwnership()
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		l := Listing[rungv.Volume]{Items: items, Loaded: true}
 		if err != nil {
 			l.Err = err.Error()
 		}
-		m.EngineVolumeUsers.Set(engUsers)
-		m.Volumes.Set(l)
+		u.Set(m.EngineVolumeUsers, engUsers)
+		u.Set(m.Volumes, l)
 	})
 }
 
@@ -346,62 +346,62 @@ func isValidVolumeName(s string) bool {
 }
 
 // OpenVolumeDialog resets the volume form and opens the create-volume dialog.
-func (m *Model) OpenVolumeDialog() {
-	m.VolumeName.Set("")
-	m.VolumeOpen.Set(true)
+func (m *Model) OpenVolumeDialog(u ggui.UI) {
+	u.Set(m.VolumeName, "")
+	u.Set(m.VolumeOpen, true)
 }
 
 // CreateVolume formats the volume named in the dialog.
-func (m *Model) CreateVolume() {
-	name := strings.TrimSpace(ggui.Peek(m.VolumeName))
+func (m *Model) CreateVolume(u ggui.UI) {
+	name := strings.TrimSpace(u.Peek(m.VolumeName))
 	if !isValidVolumeName(name) || m.isBusy("vol:create") {
 		return
 	}
-	m.setBusy("vol:create", true)
-	driver := ggui.Peek(m.VolumeDriver)
+	m.setBusy(u, "vol:create", true)
+	driver := u.Peek(m.VolumeDriver)
 	c := m.Client()
-	m.async(func(ctx context.Context) error { return c.CreateVolume(ctx, name, driver) }, func(err error) {
-		m.setBusy("vol:create", false)
+	m.async(func(ctx context.Context) error { return c.CreateVolume(ctx, name, driver) }, func(u ggui.UI, err error) {
+		m.setBusy(u, "vol:create", false)
 		if err != nil {
-			m.toastError(tr("Could not create the volume"), err)
+			m.toastError(u, tr("Could not create the volume"), err)
 			return
 		}
-		m.VolumeOpen.Set(false)
-		m.VolumeName.Set("")
-		m.toastOK(tr("Volume created"), tr("Mount it in a sandbox as %s:/path.", name))
-		m.LoadVolumes()
+		u.Set(m.VolumeOpen, false)
+		u.Set(m.VolumeName, "")
+		m.toastOK(u, tr("Volume created"), tr("Mount it in a sandbox as %s:/path.", name))
+		m.LoadVolumes(u)
 		m.LoadDisk()
 	})
 }
 
 // AskRemoveVolume confirms and deletes a volume.
-func (m *Model) AskRemoveVolume(v rungv.Volume) {
+func (m *Model) AskRemoveVolume(u ggui.UI, v rungv.Volume) {
 	busyKey := "vol:" + v.Name
 	if m.isBusy(busyKey) {
 		return
 	}
 	engOwned, engUsers := m.sandboxEngineVolumeOwnership()
-	users := volumeUsersWithEngine(ggui.Peek(m.Rows), engUsers, v.Name)
+	users := volumeUsersWithEngine(u.Peek(m.Rows), engUsers, v.Name)
 	text := tr("All data in %s (%s) is deleted. This cannot be undone.", v.Name, formatSize(v.Size))
 	if len(users) > 0 {
 		text += tr(" Used by: %s.", strings.Join(users, ", "))
 	} else if engOwned[v.Name] {
 		text += " " + tr("This volume is managed by Docker in the sandbox engine.")
 	}
-	m.Confirm(tr("Delete volume %s?", v.Name), text, tr("Delete volume"), func() {
+	m.Confirm(u, tr("Delete volume %s?", v.Name), text, tr("Delete volume"), func(u ggui.UI) {
 		if m.isBusy(busyKey) {
 			return
 		}
-		m.setBusy(busyKey, true)
+		m.setBusy(u, busyKey, true)
 		c := m.Client()
-		m.async(func(ctx context.Context) error { return c.RemoveVolume(ctx, v.Name) }, func(err error) {
-			m.setBusy(busyKey, false)
+		m.async(func(ctx context.Context) error { return c.RemoveVolume(ctx, v.Name) }, func(u ggui.UI, err error) {
+			m.setBusy(u, busyKey, false)
 			if err != nil {
-				m.toastError(tr("Could not delete %s", v.Name), err)
+				m.toastError(u, tr("Could not delete %s", v.Name), err)
 			} else {
-				m.toastOK(tr("Deleted %s", v.Name), "")
+				m.toastOK(u, tr("Deleted %s", v.Name), "")
 			}
-			m.LoadVolumes()
+			m.LoadVolumes(u)
 			m.LoadDisk()
 		})
 	})
@@ -409,35 +409,35 @@ func (m *Model) AskRemoveVolume(v rungv.Volume) {
 
 // AskPruneVolumes removes unused rungv volumes individually, keeping volumes
 // referenced by saved sandboxes and all engine-managed volumes.
-func (m *Model) AskPruneVolumes() {
+func (m *Model) AskPruneVolumes(u ggui.UI) {
 	const busyKey = "vol:prune"
 	if m.isBusy(busyKey) {
 		return
 	}
-	m.Confirm(tr("Delete all unused volumes?"),
+	m.Confirm(u, tr("Delete all unused volumes?"),
 		tr("Unused volumes that no sandbox or container uses are deleted, with their data. Engine-managed Docker volumes are kept."),
-		tr("Prune volumes"), func() {
+		tr("Prune volumes"), func(u ggui.UI) {
 			if m.isBusy(busyKey) {
 				return
 			}
-			m.setBusy(busyKey, true)
+			m.setBusy(u, busyKey, true)
 			c := m.Client()
-			rows := slices.Clone(ggui.Peek(m.Rows))
+			rows := slices.Clone(u.Peek(m.Rows))
 			var deleted int
 			m.async(func(ctx context.Context) error {
 				var err error
 				deleted, err = m.pruneVolumes(ctx, c.Volumes, c.RemoveVolume, rows)
 				return err
-			}, func(err error) {
-				m.setBusy(busyKey, false)
+			}, func(u ggui.UI, err error) {
+				m.setBusy(u, busyKey, false)
 				if err != nil {
-					m.toastError(tr("Prune failed"), err)
+					m.toastError(u, tr("Prune failed"), err)
 				} else if deleted == 0 {
-					m.toastOK(tr("Volumes pruned"), tr("No unused volumes to remove."))
+					m.toastOK(u, tr("Volumes pruned"), tr("No unused volumes to remove."))
 				} else {
-					m.toastOK(tr("Volumes pruned"), trn(deleted, "Removed %d unused volume.", "Removed %d unused volumes."))
+					m.toastOK(u, tr("Volumes pruned"), trn(deleted, "Removed %d unused volume.", "Removed %d unused volumes."))
 				}
-				m.LoadVolumes()
+				m.LoadVolumes(u)
 				m.LoadDisk()
 			})
 		})
@@ -454,9 +454,9 @@ func (m *Model) LoadDisk() {
 		var err error
 		rows, err = c.DiskUsage(ctx)
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err == nil {
-			m.Disk.Set(rows)
+			u.Set(m.Disk, rows)
 		}
 	})
 }
@@ -464,15 +464,15 @@ func (m *Model) LoadDisk() {
 // ---- Docker and Kubernetes ----------------------------------------------
 
 // dockerHost is the user-facing DOCKER_HOST served by the app's proxy.
-func (m *Model) dockerHost() string { return m.DockerAPI().Host() }
+func (m *Model) dockerHost(r ggui.Read) string { return m.DockerAPI(r).Host() }
 
 // dockerBackendHost is the endpoint the app's own dockerapi client reaches
 // the engine on: the proxy's front endpoint, which serves the in-app engine.
-func (m *Model) dockerBackendHost() string {
+func (m *Model) dockerBackendHost(r ggui.Read) string {
 	if m.dockerBackend != "" {
 		return m.dockerBackend
 	}
-	return m.dockerHost()
+	return m.dockerHost(r)
 }
 
 // Docker endpoints, as the settings name them.
@@ -497,20 +497,22 @@ func dockerSettingOf(set store.Settings) recipes.DockerAPI {
 
 // DockerAPI is the user-facing Docker endpoint the app's proxy listens on,
 // configured by settings.
-func (m *Model) DockerAPI() recipes.DockerAPI {
-	return dockerSettingOf(ggui.Peek(m.Settings))
+func (m *Model) DockerAPI(r ggui.Read) recipes.DockerAPI {
+	return dockerSettingOf(r.Get(m.Settings))
 }
 
 // DockerHost is the DOCKER_HOST value that reaches the Docker Engine.
-func (m *Model) DockerHost() string { return m.dockerHost() }
+func (m *Model) DockerHost() string {
+	return compute(func(r ggui.Read) string { return m.dockerHost(r) })
+}
 
 // SetDockerAPI changes the endpoint the app's Docker API proxy listens on and
 // saves the setting. The listener re-binds immediately with no engine restart.
-func (m *Model) SetDockerAPI(api recipes.DockerAPI) {
+func (m *Model) SetDockerAPI(u ggui.UI, api recipes.DockerAPI) {
 	if api.Port <= 0 || api.Port > 65535 {
 		api.Port = recipes.DefaultDockerPort
 	}
-	m.UpdateSettings(func(s *store.Settings) {
+	m.UpdateSettings(u, func(s *store.Settings) {
 		s.DockerEndpoint = DockerSocketEndpoint
 		if api.TCP {
 			s.DockerEndpoint = DockerTCPEndpoint
@@ -518,18 +520,18 @@ func (m *Model) SetDockerAPI(api recipes.DockerAPI) {
 		s.DockerPort = api.Port
 	})
 	if m.dockerProxyStarted {
-		m.bindDockerProxy(api)
+		m.bindDockerProxy(u, api)
 	}
 }
 
 // ServiceLB reports whether the cluster runs k3s's load balancer: as its
 // sandbox's command has it when there is one, which is what counts, and
 // else as the settings would make one, with it unless they say otherwise.
-func (m *Model) ServiceLB() bool {
-	if row, ok := m.RecipeSandbox(ggui.Peek(m.Rows), recipes.Kubernetes); ok {
+func (m *Model) ServiceLB(r ggui.Read) bool {
+	if row, ok := m.RecipeSandbox(r.Get(m.Rows), recipes.Kubernetes); ok {
 		return recipes.ServiceLBOf(row.Spec)
 	}
-	return !ggui.Peek(m.Settings).K3sNoServiceLB
+	return !r.Get(m.Settings).K3sNoServiceLB
 }
 
 // SetServiceLB turns the cluster's load balancer on or off, in the settings
@@ -537,14 +539,14 @@ func (m *Model) ServiceLB() bool {
 // and 443 published for it. Traefik is reached through it, so off turns
 // Traefik off with it. A running cluster keeps what it started with until
 // it is restarted, and is told so.
-func (m *Model) SetServiceLB(on bool) {
-	m.UpdateSettings(func(s *store.Settings) {
+func (m *Model) SetServiceLB(u ggui.UI, on bool) {
+	m.UpdateSettings(u, func(s *store.Settings) {
 		s.K3sNoServiceLB = !on
 		if !on {
 			s.K3sNoTraefik = true
 		}
 	})
-	m.changeCluster(func(spec sandbox.Spec) sandbox.Spec {
+	m.changeCluster(u, func(_ ggui.UI, spec sandbox.Spec) sandbox.Spec {
 		if !on {
 			spec = recipes.WithTraefik(spec, false)
 		}
@@ -554,24 +556,24 @@ func (m *Model) SetServiceLB(on bool) {
 
 // Traefik reports whether the cluster runs k3s's bundled Traefik ingress
 // controller, as ServiceLB does the load balancer.
-func (m *Model) Traefik() bool {
-	if row, ok := m.RecipeSandbox(ggui.Peek(m.Rows), recipes.Kubernetes); ok {
+func (m *Model) Traefik(r ggui.Read) bool {
+	if row, ok := m.RecipeSandbox(r.Get(m.Rows), recipes.Kubernetes); ok {
 		return recipes.TraefikOf(row.Spec)
 	}
-	return !ggui.Peek(m.Settings).K3sNoTraefik
+	return !r.Get(m.Settings).K3sNoTraefik
 }
 
 // SetTraefik turns k3s's bundled Traefik ingress controller on or off. On
 // turns the load balancer on with it: Traefik's service is a LoadBalancer,
 // which reaches this computer only through ServiceLB.
-func (m *Model) SetTraefik(on bool) {
-	m.UpdateSettings(func(s *store.Settings) {
+func (m *Model) SetTraefik(u ggui.UI, on bool) {
+	m.UpdateSettings(u, func(s *store.Settings) {
 		s.K3sNoTraefik = !on
 		if on {
 			s.K3sNoServiceLB = false
 		}
 	})
-	m.changeCluster(func(spec sandbox.Spec) sandbox.Spec {
+	m.changeCluster(u, func(_ ggui.UI, spec sandbox.Spec) sandbox.Spec {
 		if on {
 			spec = recipes.WithServiceLB(spec, true)
 		}
@@ -583,7 +585,7 @@ func (m *Model) SetTraefik(on bool) {
 // 80 and 443: as its sandbox publishes them, and the recipe's own for a
 // cluster that is not made yet or publishes neither.
 func (m *Model) WebPorts() (http, https int) {
-	if row, ok := m.RecipeSandbox(ggui.Peek(m.Rows), recipes.Kubernetes); ok {
+	if row, ok := m.RecipeSandbox(snapshot(m.Rows), recipes.Kubernetes); ok {
 		http, https = recipes.WebPorts(row.Spec)
 	}
 	if http == 0 {
@@ -597,29 +599,29 @@ func (m *Model) WebPorts() (http, https int) {
 
 // changeCluster saves the cluster's sandbox as change makes it, where that
 // is another than it is, and says a running one takes it at its restart.
-func (m *Model) changeCluster(change func(sandbox.Spec) sandbox.Spec) {
-	if changed, running := m.changeClusterSpec(change); changed && running {
-		m.Toasts.Push(ui.Toast(tr("Restart the cluster to apply the change"),
-			tr("It keeps running as it started until then.")).Duration(8 * time.Second))
+func (m *Model) changeCluster(u ggui.UI, change func(ggui.UI, sandbox.Spec) sandbox.Spec) {
+	if changed, running := m.changeClusterSpec(u, change); changed && running {
+		m.Toasts.Push(u, ui.Toast(tr("Restart the cluster to apply the change"),
+			tr("It keeps running as it started until then.")).Duration(8*time.Second))
 	}
 }
 
 // changeClusterSpec saves the cluster's sandbox as change makes it, and
 // reports whether that was another than it is, and whether the cluster
 // runs, which then keeps what it started with until it is restarted.
-func (m *Model) changeClusterSpec(change func(sandbox.Spec) sandbox.Spec) (changed, running bool) {
-	specs := slices.Clone(ggui.Peek(m.Specs))
+func (m *Model) changeClusterSpec(u ggui.UI, change func(ggui.UI, sandbox.Spec) sandbox.Spec) (changed, running bool) {
+	specs := slices.Clone(u.Peek(m.Specs))
 	for i, spec := range specs {
 		if spec.Recipe != recipes.Kubernetes {
 			continue
 		}
-		next := change(spec)
+		next := change(u, spec)
 		if next.Command == spec.Command && slices.Equal(next.Ports, spec.Ports) {
 			return false, false
 		}
-		running = ggui.Peek(m.States)[spec.ID].Status.Active()
+		running = u.Peek(m.States)[spec.ID].Status.Active()
 		specs[i] = next
-		m.saveSpecs(specs)
+		m.saveSpecs(u, specs)
 		return true, running
 	}
 	return false, false
@@ -629,16 +631,16 @@ func (m *Model) changeClusterSpec(change func(sandbox.Spec) sandbox.Spec) (chang
 // node's ports 80 and 443 published on a pair of ports that is free, with
 // the load balancer on, and Traefik too where traefik asks for it. A
 // cluster that runs takes it at a restart, which is offered.
-func (m *Model) ReachWeb(traefik bool) {
-	changed, running := m.changeClusterSpec(func(spec sandbox.Spec) sandbox.Spec {
+func (m *Model) ReachWeb(u ggui.UI, traefik bool) {
+	changed, running := m.changeClusterSpec(u, func(u ggui.UI, spec sandbox.Spec) sandbox.Spec {
 		spec = recipes.WithServiceLB(spec, true)
 		if traefik || recipes.TraefikOf(spec) {
 			spec = recipes.WithTraefik(spec, true)
 		}
-		return m.onFreeWebPorts(spec)
+		return m.onFreeWebPorts(u, spec)
 	})
 	if changed && running {
-		m.Offer(tr("Restart the cluster?"),
+		m.Offer(u, tr("Restart the cluster?"),
 			tr("The change takes effect when the cluster restarts: its nodes stop and start again, and its pods with them."),
 			tr("Restart"), m.RestartCluster)
 	}
@@ -647,48 +649,48 @@ func (m *Model) ReachWeb(traefik bool) {
 // K3sImage is the rancher/k3s image of the cluster the Kubernetes page
 // shows, or with none the one a new cluster is made with.
 func (m *Model) K3sImage() string {
-	if row, ok := m.activeClusterRow(ggui.Peek(m.Rows)); ok && row.Spec.Image != "" {
+	if row, ok := compute2(func(r ggui.Read) (Row, bool) { return m.activeClusterRow(r, snapshot(m.Rows)) }); ok && row.Spec.Image != "" {
 		return row.Spec.Image
 	}
-	return m.DefaultK3sImage()
+	return compute(func(r ggui.Read) string { return m.DefaultK3sImage(r) })
 }
 
 // DefaultK3sImage is the rancher/k3s image a new cluster is made with:
 // the one the settings name, or the recipe's for the rungvx in use.
-func (m *Model) DefaultK3sImage() string {
-	if img := strings.TrimSpace(ggui.Peek(m.Settings).K3sImage); img != "" {
+func (m *Model) DefaultK3sImage(r ggui.Read) string {
+	if img := strings.TrimSpace(r.Get(m.Settings).K3sImage); img != "" {
 		return img
 	}
-	return m.recipeK3sImage()
+	return m.recipeK3sImage(r)
 }
 
 // recipeK3sImage is the recipe's own k3s release for the rungvx in use.
-func (m *Model) recipeK3sImage() string {
-	return recipes.K3sImageFor(ggui.Peek(m.Engine).Version.Version)
+func (m *Model) recipeK3sImage(r ggui.Read) string {
+	return recipes.K3sImageFor(r.Get(m.Engine).Version.Version)
 }
 
 // SetDefaultK3sImage changes the image new clusters are made with. A
 // cluster that is made keeps its own: ChangeClusterVersion changes that.
-func (m *Model) SetDefaultK3sImage(img string) {
+func (m *Model) SetDefaultK3sImage(u ggui.UI, img string) {
 	img = recipes.NormalizeK3sImage(img)
-	if img == m.recipeK3sImage() {
+	if img == compute(func(r ggui.Read) string { return m.recipeK3sImage(r) }) {
 		// The recipe's own: left unset, the default follows the recipe's.
 		img = ""
 	}
-	m.UpdateSettings(func(s *store.Settings) { s.K3sImage = img })
+	m.UpdateSettings(u, func(s *store.Settings) { s.K3sImage = img })
 }
 
 // LoadK3sVersions fetches the available rancher/k3s release tags for this
 // host's CPU architecture from Docker Hub.
-func (m *Model) LoadK3sVersions(force bool) {
+func (m *Model) LoadK3sVersions(u ggui.UI, force bool) {
 	if m.Offline {
 		return
 	}
-	if !force && (m.k3sVersionsLoaded || ggui.Peek(m.K3sVersionsLoading)) {
+	if !force && (m.k3sVersionsLoaded || u.Peek(m.K3sVersionsLoading)) {
 		return
 	}
-	m.K3sVersionsLoading.Set(true)
-	m.K3sVersionsErr.Set("")
+	u.Set(m.K3sVersionsLoading, true)
+	u.Set(m.K3sVersionsErr, "")
 	var tags []string
 	m.async(func(ctx context.Context) error {
 		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -696,15 +698,15 @@ func (m *Model) LoadK3sVersions(force bool) {
 		var err error
 		tags, err = registry.Tags(ctx, registry.Result{Source: registry.DockerHub, Name: recipes.K3sImageRepo}, runtime.GOARCH, 100)
 		return err
-	}, func(err error) {
-		m.K3sVersionsLoading.Set(false)
+	}, func(u ggui.UI, err error) {
+		u.Set(m.K3sVersionsLoading, false)
 		if err != nil {
-			m.K3sVersionsErr.Set(err.Error())
+			u.Set(m.K3sVersionsErr, err.Error())
 			return
 		}
 		versions := recipes.K3sVersionsFromTags(tags, 30)
 		if len(versions) > 0 {
-			m.K3sVersions.Set(versions)
+			u.Set(m.K3sVersions, versions)
 			m.k3sVersionsLoaded = true
 		}
 	})
@@ -712,36 +714,36 @@ func (m *Model) LoadK3sVersions(force bool) {
 
 // SetDockerExposeLAN toggles opt-in LAN port publishing (0.0.0.0) versus
 // loopback-only (127.0.0.1): containers started from then on use it.
-func (m *Model) SetDockerExposeLAN(on bool) {
-	m.UpdateSettings(func(s *store.Settings) { s.DockerExposeLAN = on })
+func (m *Model) SetDockerExposeLAN(u ggui.UI, on bool) {
+	m.UpdateSettings(u, func(s *store.Settings) { s.DockerExposeLAN = on })
 }
 
 // SetDockerSSHAgent toggles opt-in host SSH agent forwarding: containers
 // started from then on use it.
-func (m *Model) SetDockerSSHAgent(on bool) {
-	m.UpdateSettings(func(s *store.Settings) { s.DockerSSHAgent = on })
+func (m *Model) SetDockerSSHAgent(u ggui.UI, on bool) {
+	m.UpdateSettings(u, func(s *store.Settings) { s.DockerSSHAgent = on })
 	if on && strings.TrimSpace(os.Getenv("SSH_AUTH_SOCK")) == "" {
-		m.Toasts.Push(ui.Toast(tr("SSH_AUTH_SOCK is not set"),
-			tr("Start an SSH agent and set SSH_AUTH_SOCK so containers can use /run/host-services/ssh-auth.sock.")).Warning().Duration(8 * time.Second))
+		m.Toasts.Push(u, ui.Toast(tr("SSH_AUTH_SOCK is not set"),
+			tr("Start an SSH agent and set SSH_AUTH_SOCK so containers can use /run/host-services/ssh-auth.sock.")).Warning().Duration(8*time.Second))
 	}
 }
 
 // LoadDocker lists the containers of the sandbox engine. Asked for while a
 // listing runs, it lists them again after it.
-func (m *Model) LoadDocker() {
+func (m *Model) LoadDocker(u ggui.UI) {
 	if m.Offline {
 		return // the containers shown are made up
 	}
-	if ggui.Peek(m.ContainersAccess) != ContainersOpen {
-		m.DockerContainers.Set(Listing[dockerapi.Container]{})
+	if u.Peek(m.ContainersAccess) != ContainersOpen {
+		u.Set(m.DockerContainers, Listing[dockerapi.Container]{})
 		return
 	}
-	if pe := ggui.Peek(m.DockerProxyErr); pe != "" {
-		m.DockerContainers.Set(Listing[dockerapi.Container]{Loaded: true, Err: pe})
+	if pe := u.Peek(m.DockerProxyErr); pe != "" {
+		u.Set(m.DockerContainers, Listing[dockerapi.Container]{Loaded: true, Err: pe})
 		return
 	}
-	if seErr := ggui.Peek(m.SandboxEngineStatus).Err; seErr != "" {
-		m.DockerContainers.Set(Listing[dockerapi.Container]{Loaded: true, Err: seErr})
+	if seErr := u.Peek(m.SandboxEngineStatus).Err; seErr != "" {
+		u.Set(m.DockerContainers, Listing[dockerapi.Container]{Loaded: true, Err: seErr})
 		return
 	}
 	if m.dockerLoading {
@@ -749,10 +751,10 @@ func (m *Model) LoadDocker() {
 		return
 	}
 	m.dockerLoading = true
-	host := m.dockerBackendHost()
+	host := compute(func(r ggui.Read) string { return m.dockerBackendHost(r) })
 	var items []dockerapi.Container
 	var version dockerapi.Version
-	m.DockerContainers.Update(func(l Listing[dockerapi.Container]) Listing[dockerapi.Container] { l.Loading = true; return l })
+	u.Update(m.DockerContainers, func(l Listing[dockerapi.Container]) Listing[dockerapi.Container] { l.Loading = true; return l })
 	m.async(func(ctx context.Context) error {
 		c, err := dockerapi.New(host)
 		if err != nil {
@@ -766,25 +768,25 @@ func (m *Model) LoadDocker() {
 		}
 		items, err = c.Containers(ctx, true)
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		m.dockerLoading = false
 		if m.dockerAgain {
 			m.dockerAgain = false
-			m.LoadDocker()
+			m.LoadDocker(u)
 			return
 		}
-		if ggui.Peek(m.ContainersAccess) != ContainersOpen {
+		if u.Peek(m.ContainersAccess) != ContainersOpen {
 			return // the engine stopped meanwhile, and its list was emptied
 		}
 		l := Listing[dockerapi.Container]{Items: items, Loaded: true}
 		if err != nil {
 			l.Err = err.Error()
 		} else {
-			m.DockerVersion.Set(version)
+			u.Set(m.DockerVersion, version)
 		}
-		m.refreshEngineRunning()
+		m.refreshEngineRunning(u)
 		m.refreshEngineContainerRuntimes()
-		m.DockerContainers.Set(l)
+		u.Set(m.DockerContainers, l)
 	})
 }
 
@@ -797,37 +799,37 @@ func (m *Model) followDocker() {
 	if m.Offline {
 		return
 	}
-	every := ggui.Derived(func() time.Duration {
-		if !m.ContainersOpen.Get() {
+	every := ggui.Derived(func(r ggui.Read) time.Duration {
+		if !r.Get(m.ContainersOpen) {
 			return 0
 		}
-		switch m.Page.Get() {
+		switch r.Get(m.Page) {
 		case PageDocker, PageSandboxes, PageContainers, PagePods, PageNetworks:
 			return 3 * time.Second
 		}
 		return 10 * time.Second
 	})
-	networksEvery := ggui.Derived(func() time.Duration {
-		if m.ContainersOpen.Get() && m.Page.Get() == PageNetworks {
+	networksEvery := ggui.Derived(func(r ggui.Read) time.Duration {
+		if r.Get(m.ContainersOpen) && r.Get(m.Page) == PageNetworks {
 			return 3 * time.Second
 		}
 		return 0
 	})
 	m.poll(networksEvery, m.LoadDockerNetworks, m.LoadDockerNetworks)
 	logs := ggui.Derived(m.followsContainerLogs)
-	m.poll(every, m.LoadDocker, func() {
-		m.LoadDocker()
-		if ggui.Peek(logs) {
-			m.LoadContainerLogs()
+	m.poll(every, m.LoadDocker, func(u ggui.UI) {
+		m.LoadDocker(u)
+		if u.Peek(logs) {
+			m.LoadContainerLogs(u)
 		}
 	})
-	imagesEvery := ggui.Derived(func() time.Duration {
-		if !m.ContainersOpen.Get() {
+	imagesEvery := ggui.Derived(func(r ggui.Read) time.Duration {
+		if !r.Get(m.ContainersOpen) {
 			return 0
 		}
-		switch m.Page.Get() {
+		switch r.Get(m.Page) {
 		case PageImages:
-			v := m.ImageView.Get()
+			v := r.Get(m.ImageView)
 			if v != ImagesRegistry {
 				return 3 * time.Second
 			}
@@ -856,16 +858,16 @@ func (m *Model) followLinks() {
 		return
 	}
 	shown := func(page, recipe string) *ggui.DerivedValue[bool] {
-		return ggui.Derived(func() bool {
-			switch m.Page.Get() {
+		return ggui.Derived(func(r ggui.Read) bool {
+			switch r.Get(m.Page) {
 			case page:
 				return true
 			case PageSandboxes:
-				if m.Detail.Get() != connectTab {
+				if r.Get(m.Detail) != connectTab {
 					return false
 				}
-				id := m.Selected.Get()
-				for _, s := range m.Specs.Get() {
+				id := r.Get(m.Selected)
+				for _, s := range r.Get(m.Specs) {
 					if s.ID == id {
 						return s.Recipe == recipe
 					}
@@ -874,32 +876,40 @@ func (m *Model) followLinks() {
 			return false
 		})
 	}
-	ggui.Watch(shown(PageDocker, recipes.Docker), func(on bool) {
+	m.watch(shown(PageDocker, recipes.Docker), func(_ ggui.UI, on bool) ggui.Cleanup {
 		if on {
 			m.CheckLink(m.DockerLink)
 		}
+		return nil
 	})
-	ggui.Watch(shown(PageKubernetes, recipes.Kubernetes), func(on bool) {
+	m.watch(shown(PageKubernetes, recipes.Kubernetes), func(_ ggui.UI, on bool) ggui.Cleanup {
 		if on {
 			m.CheckLink(m.KubeLink)
 		}
+		return nil
 	})
 	// Each runs at once as well, which asks both tools at the start.
 	// If the user previously selected the gvx docker context without switching
 	// back, the first check restores it once when another tool changed it.
 	m.DockerLink.restoreOnCheck = true
-	ggui.Watch(m.DockerEndpoint, func(string) { m.CheckLink(m.DockerLink) })
-	ggui.Watch(m.KubeconfigReady, func(bool) { m.CheckLink(m.KubeLink) })
+	m.watch(m.DockerEndpoint, func(ggui.UI, string) ggui.Cleanup {
+		m.CheckLink(m.DockerLink)
+		return nil
+	})
+	m.watch(m.KubeconfigReady, func(ggui.UI, bool) ggui.Cleanup {
+		m.CheckLink(m.KubeLink)
+		return nil
+	})
 }
 
 // DockerAction runs start, stop, restart, pause, unpause or remove on a container.
-func (m *Model) DockerAction(action string, ctr dockerapi.Container) {
+func (m *Model) DockerAction(u ggui.UI, action string, ctr dockerapi.Container) {
 	busyKey := "ctr:" + ctr.ID
 	if m.isBusy(busyKey) {
 		return
 	}
-	m.setBusy(busyKey, true)
-	host := m.dockerBackendHost()
+	m.setBusy(u, busyKey, true)
+	host := compute(func(r ggui.Read) string { return m.dockerBackendHost(r) })
 	m.async(func(ctx context.Context) error {
 		if action == "pause" {
 			m.closeTerminalsFor(containerTermTarget(ctr.ID))
@@ -918,14 +928,14 @@ func (m *Model) DockerAction(action string, ctr dockerapi.Container) {
 			m.drainContainerSweeps(ctx, c, ctr.ID)
 		}
 		return nil
-	}, func(err error) {
-		m.setBusy(busyKey, false)
+	}, func(u ggui.UI, err error) {
+		m.setBusy(u, busyKey, false)
 		if err != nil {
-			m.toastError(containerActionErrorTitle(action, ctr.Name()), err)
+			m.toastError(u, containerActionErrorTitle(action, ctr.Name()), err)
 		}
-		m.LoadDocker()
-		if ggui.Peek(m.Page) == PageContainers && ggui.Peek(m.Container).ID == ctr.ID {
-			m.LoadContainerLogs() // what it wrote as it stopped or started
+		m.LoadDocker(u)
+		if u.Peek(m.Page) == PageContainers && u.Peek(m.Container).ID == ctr.ID {
+			m.LoadContainerLogs(u) // what it wrote as it stopped or started
 		}
 	})
 }
@@ -968,39 +978,39 @@ func dockerDo(ctx context.Context, c *dockerapi.Client, action, id string) error
 }
 
 // AskRemoveContainer confirms and removes a container.
-func (m *Model) AskRemoveContainer(ctr dockerapi.Container) {
-	m.Confirm(tr("Remove %s?", ctr.Name()), tr("The container is stopped and removed from the engine."), tr("Remove container"), func() { m.DockerAction("remove", ctr) })
+func (m *Model) AskRemoveContainer(u ggui.UI, ctr dockerapi.Container) {
+	m.Confirm(u, tr("Remove %s?", ctr.Name()), tr("The container is stopped and removed from the engine."), tr("Remove container"), func(u ggui.UI) { m.DockerAction(u, "remove", ctr) })
 }
 
 // DockerCLI finds the docker command: the one the settings name, and
 // otherwise where a terminal would find it.
 func (m *Model) DockerCLI() (string, bool) {
-	return findCLI("docker", ggui.Peek(m.Settings).DockerPath)
+	return findCLI("docker", snapshot(m.Settings).DockerPath)
 }
 
 // CheckKubeconfig looks for the kubeconfig the k3s recipe writes.
-func (m *Model) CheckKubeconfig() {
+func (m *Model) CheckKubeconfig(u ggui.UI) {
 	_, err := os.Stat(recipes.Kubeconfig())
-	m.KubeconfigReady.Set(err == nil)
+	u.Set(m.KubeconfigReady, err == nil)
 }
 
 // ---- Settings -----------------------------------------------------------
 
 // SetDockerBindSymlinks toggles opt-in contained host symbolic links
 // (symlinks=contained, rungvx v0.26+) for Sandbox Engine bind mounts.
-func (m *Model) SetDockerBindSymlinks(on bool) {
-	m.UpdateSettings(func(s *store.Settings) { s.DockerBindSymlinks = on })
+func (m *Model) SetDockerBindSymlinks(u ggui.UI, on bool) {
+	m.UpdateSettings(u, func(s *store.Settings) { s.DockerBindSymlinks = on })
 }
 
 // SetDockerBindHostPerms toggles opt-in host permissions (perms=host,
 // rungvx v0.32+) for the folders the Sandbox Engine's containers bind.
-func (m *Model) SetDockerBindHostPerms(on bool) {
-	m.UpdateSettings(func(s *store.Settings) { s.DockerBindHostPerms = on })
+func (m *Model) SetDockerBindHostPerms(u ggui.UI, on bool) {
+	m.UpdateSettings(u, func(s *store.Settings) { s.DockerBindHostPerms = on })
 }
 
 // UpdateSettings applies and stores a change of the settings.
-func (m *Model) UpdateSettings(fn func(*store.Settings)) {
-	s := ggui.Peek(m.Settings)
+func (m *Model) UpdateSettings(u ggui.UI, fn func(*store.Settings)) {
+	s := u.Peek(m.Settings)
 	before := s
 	fn(&s)
 	m.dockerExposeLAN.Store(s.DockerExposeLAN)
@@ -1008,54 +1018,54 @@ func (m *Model) UpdateSettings(fn func(*store.Settings)) {
 	m.dockerBindSymlinks.Store(s.DockerBindSymlinks)
 	m.dockerBindHostPerms.Store(s.DockerBindHostPerms)
 	m.developerMode.Store(s.DeveloperMode)
-	if ggui.Peek(m.DockerExposeLAN) != s.DockerExposeLAN {
-		m.DockerExposeLAN.Set(s.DockerExposeLAN)
+	if u.Peek(m.DockerExposeLAN) != s.DockerExposeLAN {
+		u.Set(m.DockerExposeLAN, s.DockerExposeLAN)
 	}
-	if ggui.Peek(m.DockerSSHAgent) != s.DockerSSHAgent {
-		m.DockerSSHAgent.Set(s.DockerSSHAgent)
+	if u.Peek(m.DockerSSHAgent) != s.DockerSSHAgent {
+		u.Set(m.DockerSSHAgent, s.DockerSSHAgent)
 	}
-	if ggui.Peek(m.DockerBindSymlinks) != s.DockerBindSymlinks {
-		m.DockerBindSymlinks.Set(s.DockerBindSymlinks)
+	if u.Peek(m.DockerBindSymlinks) != s.DockerBindSymlinks {
+		u.Set(m.DockerBindSymlinks, s.DockerBindSymlinks)
 	}
-	if ggui.Peek(m.DockerBindHostPerms) != s.DockerBindHostPerms {
-		m.DockerBindHostPerms.Set(s.DockerBindHostPerms)
+	if u.Peek(m.DockerBindHostPerms) != s.DockerBindHostPerms {
+		u.Set(m.DockerBindHostPerms, s.DockerBindHostPerms)
 	}
-	m.Settings.Set(s)
+	u.Set(m.Settings, s)
 	if s.HideOverview && !before.HideOverview {
-		if ggui.Peek(m.OverviewEdit) {
-			m.DoneOverview()
+		if u.Peek(m.OverviewEdit) {
+			m.DoneOverview(u)
 		}
-		if ggui.Peek(m.Page) == PageDashboard {
-			m.Go(PageSandboxes)
+		if u.Peek(m.Page) == PageDashboard {
+			m.Go(u, PageSandboxes)
 		}
 	}
 	if err := m.store.SaveSettings(s); err != nil {
-		m.toastError(tr("Could not save settings"), err)
+		m.toastError(u, tr("Could not save settings"), err)
 	}
 	if s.RungvPath != before.RungvPath || s.CacheDir != before.CacheDir || s.VolumeDir != before.VolumeDir {
-		m.DetectEngine(nil)
+		m.DetectEngine(u, nil)
 	}
 	if s.DockerPath != before.DockerPath {
 		m.CheckLink(m.DockerLink)
-		m.refreshBundledDockerState()
-		m.syncSandboxBuilder()
+		m.refreshBundledDockerState(u)
+		m.syncSandboxBuilder(u)
 		if s.Amd64Builds {
-			m.syncAmd64BuildxNode(true)
+			m.syncAmd64BuildxNode(u, true)
 		}
 	}
 }
 
 // Copy puts text on the clipboard and says so.
-func (m *Model) Copy(text, what string) {
+func (m *Model) Copy(u ggui.UI, text, what string) {
 	if m.host == nil {
 		return
 	}
 	m.host.Clipboard().Write(text)
-	m.Toasts.Push(ui.Toast(tr("Copied"), what).Duration(2 * time.Second))
+	m.Toasts.Push(u, ui.Toast(tr("Copied"), what).Duration(2*time.Second))
 }
 
 // Open opens a URL or reveals a path.
-func (m *Model) Open(target string) {
+func (m *Model) Open(u ggui.UI, target string) {
 	var err error
 	if strings.Contains(target, "://") {
 		err = platform.OpenURL(target)
@@ -1063,54 +1073,54 @@ func (m *Model) Open(target string) {
 		err = platform.Reveal(target)
 	}
 	if err != nil {
-		m.toastError(tr("Could not open %s", target), err)
+		m.toastError(u, tr("Could not open %s", target), err)
 	}
 }
 
 // PrepareQuit decides what quitting does with running sandboxes and
 // sandbox-engine containers: true when the app may close now.
-func (m *Model) PrepareQuit() bool {
-	m.refreshEngineRunning()
+func (m *Model) PrepareQuit(u ggui.UI) bool {
+	m.refreshEngineRunning(u)
 	if m.ActiveCount() == 0 {
 		return true
 	}
-	m.QuitOpen.Set(true)
+	u.Set(m.QuitOpen, true)
 	return false
 }
 
 // StopAll stops every sandbox and every running sandbox-engine container, as
 // the user asked: the recipe sandboxes among them are not started again with
 // the app.
-func (m *Model) StopAll() {
+func (m *Model) StopAll(u ggui.UI) {
 	for _, id := range m.sup.Running() {
-		m.setResume(id, false)
+		m.setResume(u, id, false)
 	}
-	m.stopAll(false, func() {})
+	m.stopAll(u, false, func() {})
 }
 
 // StopAllAndThen stops every sandbox (and closes the in-app sandbox engine) to
 // quit, then runs then on the UI thread. The recipe sandboxes running start
 // again with the app. A quit asked again while one is under way, as Homebrew
 // asks until the app is gone, stops nothing more: the first one ends the app.
-func (m *Model) StopAllAndThen(then func()) {
+func (m *Model) StopAllAndThen(u ggui.UI, then func()) {
 	if m.quitting {
 		return
 	}
 	m.quitting = true
-	m.stopAll(true, then)
+	m.stopAll(u, true, then)
 }
 
 // StopAllForUpdate stops running sandboxes and sandbox-engine containers before
 // an in-app update applies, without marking the model as quitting or closing
 // the sandbox engine so the app remains fully recoverable if Apply fails.
-func (m *Model) StopAllForUpdate(then func()) {
-	m.stopAll(false, then)
+func (m *Model) StopAllForUpdate(u ggui.UI, then func()) {
+	m.stopAll(u, false, then)
 }
 
-func (m *Model) stopAll(closeEngine bool, then func()) {
+func (m *Model) stopAll(u ggui.UI, closeEngine bool, then func()) {
 	m.forgetRestarts()
-	timeout := time.Duration(ggui.Peek(m.Settings).StopTimeout) * time.Second
-	id := m.Toasts.Push(ui.Toast(tr("Stopping sandboxes"), tr("Waiting for the guests to exit…")).Loading())
+	timeout := time.Duration(snapshot(m.Settings).StopTimeout) * time.Second
+	id := m.Toasts.Push(u, ui.Toast(tr("Stopping sandboxes"), tr("Waiting for the guests to exit…")).Loading())
 	m.async(func(context.Context) error {
 		var wg sync.WaitGroup
 		wg.Go(func() { m.sup.StopAll(timeout) })
@@ -1124,11 +1134,11 @@ func (m *Model) stopAll(closeEngine bool, then func()) {
 		}
 		wg.Wait()
 		return nil
-	}, func(error) {
+	}, func(u ggui.UI, _ error) {
 		m.Toasts.Dismiss(id)
-		m.refreshEngineRunning()
+		m.refreshEngineRunning(u)
 		if !closeEngine {
-			m.LoadDocker()
+			m.LoadDocker(u)
 		}
 		then()
 	})

@@ -85,16 +85,16 @@ func sandboxShellTarget(r Row, features rungv.Features, offline bool, start func
 // sandboxShell is the shell the Sandboxes page's terminal runs: in the chosen
 // sandbox while its Terminal tab shows and the sandbox runs with a control socket.
 func (m *Model) sandboxShell() ggui.Readable[shellTarget] {
-	return ggui.Derived(func() shellTarget {
-		if m.Page.Get() != PageSandboxes || m.Detail.Get() != sandboxTerminalTab {
+	return ggui.Derived(func(rd ggui.Read) shellTarget {
+		if rd.Get(m.Page) != PageSandboxes || rd.Get(m.Detail) != sandboxTerminalTab {
 			return shellTarget{}
 		}
-		id := m.Selected.Get()
+		id := rd.Get(m.Selected)
 		if id == "" {
 			return shellTarget{}
 		}
 		var row Row
-		for _, r := range m.Rows.Get() {
+		for _, r := range rd.Get(m.Rows) {
 			if r.Spec.ID == id {
 				row = r
 				break
@@ -103,7 +103,7 @@ func (m *Model) sandboxShell() ggui.Readable[shellTarget] {
 		if row.Spec.ID == "" {
 			return shellTarget{}
 		}
-		features := m.RungvFeatures.Get()
+		features := rd.Get(m.RungvFeatures)
 		return sandboxShellTarget(row, features, m.Offline, func(cols, rows uint16) (term.Program, error) {
 			return m.startSandboxShell(id, cols, rows)
 		})
@@ -234,14 +234,14 @@ func containerShellTarget(c dockerapi.Container, features rungv.Features, canCon
 // It runs through the engine's API, as docker exec -it does, so it needs
 // no docker command and no context of docker's: only the engine.
 func (m *Model) containerShell() ggui.Readable[shellTarget] {
-	return ggui.Derived(func() shellTarget {
-		c := m.Container.Get()
-		if m.Page.Get() != PageContainers || m.ContainerDetail.Get() != containerTerminalTab || !m.ContainersOpen.Get() || c.ID == "" {
+	return ggui.Derived(func(r ggui.Read) shellTarget {
+		c := r.Get(m.Container)
+		if r.Get(m.Page) != PageContainers || r.Get(m.ContainerDetail) != containerTerminalTab || !r.Get(m.ContainersOpen) || c.ID == "" {
 			return shellTarget{}
 		}
-		features := m.engineFeatures()
-		canControl := m.canControlContainer(c.ID)
-		id, host := c.ID, m.dockerBackendHost()
+		features := m.engineFeatures(r)
+		canControl := m.canControlContainer(r, c.ID)
+		id, host := c.ID, m.dockerBackendHost(r)
 		return containerShellTarget(c, features, canControl, m.Offline, func(cols, rows uint16) (term.Program, error) {
 			return dockerShell(host, id, cols, rows, func(mark string) {
 				m.recordPendingSweep(containerTermTarget(id), mark)
@@ -304,12 +304,12 @@ func podContainerRunning(p kubeapi.Pod, name string) bool {
 // It runs kubectl exec, given the cluster's own kubeconfig, so it reaches
 // the cluster whatever context kubectl uses.
 func (m *Model) podShell() ggui.Readable[shellTarget] {
-	return ggui.Derived(func() shellTarget {
-		p := m.Pod.Get()
-		if !m.podOpen() || m.PodDetail.Get() != podTerminalTab || !m.PodsOpen.Get() {
+	return ggui.Derived(func(r ggui.Read) shellTarget {
+		p := r.Get(m.Pod)
+		if !m.podOpen(r) || r.Get(m.PodDetail) != podTerminalTab || !r.Get(m.PodsOpen) {
 			return shellTarget{}
 		}
-		ctr := podShellContainer(p, m.PodContainer.Get())
+		ctr := podShellContainer(p, r.Get(m.PodContainer))
 		if p.Metadata.Deleted != nil || !podContainerRunning(p, ctr) {
 			return shellTarget{Why: tr("The container is not running"), WhyText: tr("A shell opens in a container while it runs.")}
 		}

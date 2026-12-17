@@ -61,7 +61,7 @@ func (f *blockForm) redraw() {
 // field returns the persistent signal for form node id. If the extension sends
 // a changed default value (given), it updates the signal; otherwise user edits
 // survive across view updates.
-func (f *blockForm) field(id, given string) *ggui.StateValue[string] {
+func (f *blockForm) field(u ggui.UI, id, given string) *ggui.StateValue[string] {
 	if f.fields == nil {
 		f.fields = map[string]*ggui.StateValue[string]{}
 	}
@@ -77,19 +77,19 @@ func (f *blockForm) field(id, given string) *ggui.StateValue[string] {
 		st = ggui.State(given)
 		f.fields[id] = st
 	} else if f.given[id] != given {
-		st.Set(given)
+		u.Set(st, given)
 	}
 	f.given[id] = given
 	return st
 }
 
-func (f *blockForm) input(id, given string) ggui.Binding[string] {
-	return f.field(id, given)
+func (f *blockForm) input(u ggui.UI, id, given string) ggui.Binding[string] {
+	return f.field(u, id, given)
 }
 
 // local keeps client-only UI state (collapsible, tree_item, split) without
 // registering the node ID in drawn / values().
-func (f *blockForm) local(id, given string) *ggui.StateValue[string] {
+func (f *blockForm) local(u ggui.UI, id, given string) *ggui.StateValue[string] {
 	if f.locals == nil {
 		f.locals = map[string]*ggui.StateValue[string]{}
 		f.localGiven = map[string]string{}
@@ -99,7 +99,7 @@ func (f *blockForm) local(id, given string) *ggui.StateValue[string] {
 		st = ggui.State(given)
 		f.locals[id] = st
 	} else if f.localGiven[id] != given {
-		st.Set(given)
+		u.Set(st, given)
 	}
 	f.localGiven[id] = given
 	return st
@@ -150,7 +150,7 @@ func (f *blockForm) graphState(id string) *graphViewState {
 	return st
 }
 
-func (f *blockForm) dagState(id string, rows []*uiblock.Row) *dagViewState {
+func (f *blockForm) dagState(u ggui.UI, id string, rows []*uiblock.Row) *dagViewState {
 	if f.dags == nil {
 		f.dags = map[string]*dagViewState{}
 	}
@@ -164,10 +164,10 @@ func (f *blockForm) dagState(id string, rows []*uiblock.Row) *dagViewState {
 	lanes := dagGraphWidth(graph)
 	entries := make([]dagRowEntry, len(clean))
 	for i, r := range clean {
-		entries[i] = dagRowEntry{row: r, graph: graph[i], lanes: lanes}
+		entries[i] = dagRowEntry{at: i, row: r, graph: graph[i], lanes: lanes}
 	}
 	if st, ok := f.dags[id]; ok {
-		st.entries.Set(entries)
+		u.Set(st.entries, entries)
 		return st
 	}
 	st := &dagViewState{
@@ -187,7 +187,7 @@ func (f *blockForm) values() map[string]string {
 	out := make(map[string]string, len(f.drawn))
 	for id := range f.drawn {
 		if st := f.fields[id]; st != nil {
-			out[id] = ggui.Peek(st)
+			out[id] = snapshot(st)
 		}
 	}
 	return out
@@ -521,13 +521,25 @@ type dagGraphCell struct {
 	hole   color.Color
 }
 
-func (g *dagGraphCell) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := uitheme.Of(env)
+// newDagGraphCell is the graph's part of one row: the lanes through it and
+// its dot, which is ringed when strong.
+func newDagGraphCell(row dagGraphRow, lanes int, strong bool) ggui.Widget {
+	return ggui.Custom(func(*ggui.Mount) *dagGraphCell {
+		return &dagGraphCell{row: row, lanes: lanes, strong: strong}
+	})
+}
+
+// Layout implements ggui.CustomNode.
+func (g *dagGraphCell) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+	lc.Present()
+	t := uitheme.Of(lc.Env())
 	g.hole = t.Bg
 	return c.Constrain(ggui.Sz(float64(max(g.lanes, 1))*dagLaneWidth+4, dagRowHeight))
 }
 
-func (g *dagGraphCell) Paint(dst *ggui.Canvas, r ggui.Rect) {
+// Paint implements ggui.CustomNode.
+func (g *dagGraphCell) Paint(pc *ggui.Paint) {
+	dst, r, env := pc.Canvas(), pc.Rect(), pc.Env()
 	x := func(lane int) float64 { return r.Origin.X + 2 + float64(lane)*dagLaneWidth + dagLaneWidth/2 }
 	top, mid, bottom := r.Origin.Y, r.Origin.Y+r.Size.H/2, r.Origin.Y+r.Size.H
 	through := map[int]bool{}
@@ -552,12 +564,12 @@ func (g *dagGraphCell) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			lane = l.To
 			a, b = ggui.Pt(x(l.From), mid), ggui.Pt(x(l.To), bottom)
 		}
-		strokeDagLane(dst, a, b, dagLaneColors[lane%len(dagLaneColors)])
+		strokeDagLane(dst, a, b, ggui.ResolveColor(dagLaneColors[lane%len(dagLaneColors)], env))
 	}
 	if g.row.Col >= dagMaxLanes {
 		return
 	}
-	dotPt, col := ggui.Pt(x(g.row.Col), mid), dagLaneColors[g.row.Col%len(dagLaneColors)]
+	dotPt, col := ggui.Pt(x(g.row.Col), mid), ggui.ResolveColor(dagLaneColors[g.row.Col%len(dagLaneColors)], env)
 	dst.FillCircle(dotPt, dagDotRadius+1.5, g.hole)
 	dst.FillCircle(dotPt, dagDotRadius, col)
 	if g.strong {
@@ -578,6 +590,7 @@ func strokeDagLane(dst *ggui.Canvas, a, b ggui.Point, col color.Color) {
 }
 
 type dagRowEntry struct {
+	at    int // where the row is in the list, which is what the list knows it by
 	row   *uiblock.Row
 	graph dagGraphRow
 	lanes int

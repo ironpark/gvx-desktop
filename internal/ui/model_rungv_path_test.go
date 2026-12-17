@@ -63,9 +63,9 @@ func TestRungvPathRegistrationInSettings(t *testing.T) {
 	}
 
 	// Simulate an active external rungv binary outside ~/.gvx/bin and not on PATH.
-	m.Engine.Set(Engine{Path: customRungv, Checked: true})
-	m.RungvPath.Set(probeRungvPathState(customRungv))
-	m.GoSettings(SettingsRuntime)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Engine, Engine{Path: customRungv, Checked: true}) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.RungvPath, probeRungvPathState(customRungv)) })
+	ggui.RunAction(func(u ggui.UI) { m.GoSettings(u, SettingsRuntime) })
 	p.Frame()
 
 	if !hasText("Terminal PATH") || !hasText("Add to PATH") {
@@ -74,9 +74,9 @@ func TestRungvPathRegistrationInSettings(t *testing.T) {
 
 	// Registering links customRungv into ~/.gvx/bin/rungv and writes ~/.zshrc.
 	m.Offline = false
-	m.AddRungvToPATH()
+	ggui.RunAction(func(u ggui.UI) { m.AddRungvToPATH(u) })
 	until(t, p, "AddRungvToPATH", func() bool {
-		s := ggui.Peek(m.RungvPath)
+		s := snapshot(m.RungvPath)
 		return !s.Busy && s.BinInPATH && s.InBinDir && s.Managed
 	})
 
@@ -97,9 +97,9 @@ func TestRungvPathRegistrationInSettings(t *testing.T) {
 	}
 
 	// Removing cleans the managed ~/.gvx/bin entry from ~/.zshrc.
-	m.RemoveRungvFromPATH()
+	ggui.RunAction(func(u ggui.UI) { m.RemoveRungvFromPATH(u) })
 	until(t, p, "RemoveRungvFromPATH", func() bool {
-		s := ggui.Peek(m.RungvPath)
+		s := snapshot(m.RungvPath)
 		return !s.Busy && !s.BinInPATH && !s.Managed
 	})
 	if data, err := os.ReadFile(filepath.Join(home, ".zshrc")); err != nil || strings.Contains(string(data), ".gvx/bin") {

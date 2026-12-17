@@ -61,22 +61,22 @@ func (m *Model) SnapshotFileName(snap sandbox.Snapshot) string {
 // its sandbox mounts: what another computer needs to restore it, the image
 // apart. The volumes must be as the snapshot left them, and are kept from
 // every sandbox while they are copied.
-func (m *Model) ExportSnapshot(snap sandbox.Snapshot, dest string) {
+func (m *Model) ExportSnapshot(u ggui.UI, snap sandbox.Snapshot, dest string) {
 	note, ok := m.snapshotNote(snap)
 	if !ok {
-		m.toastError(tr("Cannot export"), errors.New(tr("the sandbox of this snapshot was deleted")))
+		m.toastError(u, tr("Cannot export"), errors.New(tr("the sandbox of this snapshot was deleted")))
 		return
 	}
 	spec := note.Spec
 	spec.Name = m.snapshotOwner(snap, note)
 	names := spec.Volumes()
 	if len(names) > 0 && m.sup.State(snap.SandboxID).Status.Active() {
-		m.toastError(tr("Cannot export"), errors.New(tr("stop %s first: its volumes are written with the snapshot, and it has them open", spec.Name)))
+		m.toastError(u, tr("Cannot export"), errors.New(tr("stop %s first: its volumes are written with the snapshot, and it has them open", spec.Name)))
 		return
 	}
 	release, err := m.sup.HoldVolumes(names)
 	if err != nil {
-		m.toastError(tr("Cannot export"), err)
+		m.toastError(u, tr("Cannot export"), err)
 		return
 	}
 	if !strings.HasSuffix(dest, sandbox.SnapshotFileExt) {
@@ -84,12 +84,12 @@ func (m *Model) ExportSnapshot(snap sandbox.Snapshot, dest string) {
 		dest += sandbox.SnapshotFileExt
 		if _, err := os.Lstat(dest); err == nil {
 			release()
-			m.toastError(tr("Cannot export"), errors.New(tr("%s is there already", filepath.Base(dest))))
+			m.toastError(u, tr("Cannot export"), errors.New(tr("%s is there already", filepath.Base(dest))))
 			return
 		}
 	}
 	client := m.Client()
-	toast := m.Toasts.Push(ui.Toast(tr("Exporting snapshot"), tr("Writing %s…", filepath.Base(dest))).Loading())
+	toast := m.Toasts.Push(u, ui.Toast(tr("Exporting snapshot"), tr("Writing %s…", filepath.Base(dest))).Loading())
 	var head sandbox.SnapshotHead
 	m.asyncFor(snapshotFileTimeout, func(ctx context.Context) error {
 		goos, goarch, platform, err := sandbox.BundleHost(snap.Dir)
@@ -130,10 +130,10 @@ func (m *Model) ExportSnapshot(snap sandbox.Snapshot, dest string) {
 			}
 		}
 		return sandbox.ExportSnapshot(ctx, dest, head, snap.Dir, volumes)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		release()
 		if err != nil {
-			m.Toasts.Update(toast, ui.Toast(tr("Could not export the snapshot"), err.Error()).Error())
+			m.Toasts.Update(u, toast, ui.Toast(tr("Could not export the snapshot"), err.Error()).Error())
 			return
 		}
 		text := tr("It restores on %s/%s, on a CPU with the features the guest saw.", head.GOOS, head.GOARCH)
@@ -141,8 +141,8 @@ func (m *Model) ExportSnapshot(snap sandbox.Snapshot, dest string) {
 			text = tr("It restores on %s/%s, on any CPU of the profile %s.", head.GOOS, head.GOARCH, spec.CPUProfile)
 		}
 		text += " " + tr("The file holds the sandbox's memory and its settings, environment values among them.")
-		m.Toasts.Update(toast, ui.Toast(tr("Snapshot exported"), text).Success().Duration(10*time.Second).
-			Action(tr("Reveal"), func() { m.Open(filepath.Dir(dest)) }))
+		m.Toasts.Update(u, toast, ui.Toast(tr("Snapshot exported"), text).Success().Duration(10*time.Second).
+			Action(tr("Reveal"), func(u ggui.UI) { m.Open(u, filepath.Dir(dest)) }))
 	})
 }
 
@@ -240,10 +240,10 @@ func (m *Model) ReadSnapshotFile(file string) (SnapshotImport, error) {
 	if head.GOOS != runtime.GOOS || head.GOARCH != runtime.GOARCH {
 		return SnapshotImport{}, errors.New(tr("This snapshot was taken on %s/%s, and restores only there: this computer is %s/%s.", head.GOOS, head.GOARCH, runtime.GOOS, runtime.GOARCH))
 	}
-	if backends := ggui.Peek(m.Engine).Info.AvailableBackends; head.Platform != "" && len(backends) > 0 && !slices.Contains(backends, head.Platform) {
+	if backends := snapshot(m.Engine).Info.AvailableBackends; head.Platform != "" && len(backends) > 0 && !slices.Contains(backends, head.Platform) {
 		return SnapshotImport{}, errors.New(tr("This snapshot was taken on the backend %s, and restores only on it: this computer has %s.", head.Platform, strings.Join(backends, ", ")))
 	}
-	spec := importedSpec(ggui.Peek(m.Specs), head)
+	spec := importedSpec(snapshot(m.Specs), head)
 	if err := spec.Validate(); err != nil {
 		return SnapshotImport{}, errors.New(tr("The sandbox in this snapshot file is not one the app can make: %s", err.Error()))
 	}
@@ -258,7 +258,7 @@ func (m *Model) ReadSnapshotFile(file string) (SnapshotImport, error) {
 	if dir == "" && len(head.Volumes) > 0 {
 		return SnapshotImport{}, errors.New(tr("The folder of the volumes is not known yet: wait for rungvx to answer."))
 	}
-	have := ggui.Peek(m.Volumes).Items
+	have := snapshot(m.Volumes).Items
 	for _, v := range head.Volumes {
 		_, errImage := os.Lstat(volumeImage(dir, v))
 		_, errDir := os.Lstat(filepath.Join(dir, v))
@@ -345,7 +345,7 @@ func hostReach(spec sandbox.Spec, attaches []string) []string {
 }
 
 // volumeDir is where rungvx keeps named volumes, "" before it has said.
-func (m *Model) volumeDir() string { return ggui.Peek(m.Engine).Info.VolumeDir }
+func (m *Model) volumeDir() string { return snapshot(m.Engine).Info.VolumeDir }
 
 // volumeImage is the file of a named volume in the volume folder dir, as
 // rungvx names it.
@@ -354,10 +354,10 @@ func volumeImage(dir, name string) string { return filepath.Join(dir, name+".ext
 // AskImportSnapshot reads the snapshot file at file and, when this
 // computer can take it, asks before importing it, saying all the sandbox
 // reaches of this computer: the file may be someone else's.
-func (m *Model) AskImportSnapshot(file string) {
+func (m *Model) AskImportSnapshot(u ggui.UI, file string) {
 	imp, err := m.ReadSnapshotFile(file)
 	if err != nil {
-		m.toastError(tr("Cannot import the snapshot"), err)
+		m.toastError(u, tr("Cannot import the snapshot"), err)
 		return
 	}
 	head := imp.Head
@@ -375,12 +375,12 @@ func (m *Model) AskImportSnapshot(file string) {
 	if len(imp.Missing) > 0 {
 		text += "\n" + tr("It mounts folders that are not on this computer: %s. Make them, or change the sandbox's mounts, before restoring.", strings.Join(imp.Missing, ", "))
 	}
-	m.Confirm(tr("Import snapshot?"), text, tr("Import"), func() { m.ImportSnapshot(imp) })
+	m.Confirm(u, tr("Import snapshot?"), text, tr("Import"), func(u ggui.UI) { m.ImportSnapshot(u, imp) })
 }
 
 // ImportSnapshot makes the sandbox of a snapshot file with its snapshot
 // and its volumes, and then pulls its image.
-func (m *Model) ImportSnapshot(imp SnapshotImport) {
+func (m *Model) ImportSnapshot(u ggui.UI, imp SnapshotImport) {
 	head, spec := imp.Head, imp.Spec
 	bundle := head.Name
 	if bundle == "" || bundle != filepath.Base(bundle) || strings.HasPrefix(bundle, ".") {
@@ -388,7 +388,7 @@ func (m *Model) ImportSnapshot(imp SnapshotImport) {
 	}
 	volDir := m.volumeDir()
 	if volDir == "" && len(head.Volumes) > 0 {
-		m.toastError(tr("Cannot import the snapshot"), errors.New(tr("The folder of the volumes is not known yet: wait for rungvx to answer.")))
+		m.toastError(u, tr("Cannot import the snapshot"), errors.New(tr("The folder of the volumes is not known yet: wait for rungvx to answer.")))
 		return
 	}
 	bundleDir := filepath.Join(m.sup.SnapshotRoot(spec.ID), bundle)
@@ -396,31 +396,31 @@ func (m *Model) ImportSnapshot(imp SnapshotImport) {
 	// sandbox is called here.
 	note := sandbox.SnapshotNote{Spec: spec, Name: cmp.Or(head.RunName, head.Spec.Name), ImageDigest: head.ImageDigest}
 	client := m.Client()
-	toast := m.Toasts.Push(ui.Toast(tr("Importing snapshot"), tr("Reading %s…", filepath.Base(imp.File))).Loading())
+	toast := m.Toasts.Push(u, ui.Toast(tr("Importing snapshot"), tr("Reading %s…", filepath.Base(imp.File))).Loading())
 	m.asyncFor(snapshotFileTimeout, func(ctx context.Context) error {
 		return sandbox.ImportSnapshot(ctx, imp.File, head, imp.Attaches, bundleDir, func(name string) string { return volumeImage(volDir, name) }, note)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.Toasts.Update(toast, ui.Toast(tr("Could not import the snapshot"), err.Error()).Error())
+			m.Toasts.Update(u, toast, ui.Toast(tr("Could not import the snapshot"), err.Error()).Error())
 			return
 		}
 		// The sandbox is made before its image is pulled: its volumes are
 		// here, and are no one's until it is.
-		spec.Name = uniqueName(ggui.Peek(m.Specs), spec.Name)
-		m.saveSpecs(append(slices.Clone(ggui.Peek(m.Specs)), spec))
-		m.LoadSnapshots()
-		m.LoadVolumes()
-		m.Toasts.Update(toast, ui.Toast(tr("Importing snapshot"), tr("Pulling %s…", spec.Image)).Loading())
+		spec.Name = uniqueName(u.Peek(m.Specs), spec.Name)
+		m.saveSpecs(u, append(slices.Clone(u.Peek(m.Specs)), spec))
+		m.LoadSnapshots(u)
+		m.LoadVolumes(u)
+		m.Toasts.Update(u, toast, ui.Toast(tr("Importing snapshot"), tr("Pulling %s…", spec.Image)).Loading())
 		m.asyncFor(snapshotFileTimeout, func(ctx context.Context) error {
 			return pullSnapshotImage(ctx, client, spec.Image, head.ImageDigest)
-		}, func(err error) {
-			m.LoadImages()
+		}, func(u ggui.UI, err error) {
+			m.LoadImages(u)
 			if err != nil {
-				m.Toasts.Update(toast, ui.Toast(tr("Snapshot imported, without its image"),
+				m.Toasts.Update(u, toast, ui.Toast(tr("Snapshot imported, without its image"),
 					tr("%s could not be pulled, and the snapshot restores only over that image's layers: %s", spec.Image, err.Error())).Warning().Duration(12*time.Second))
 				return
 			}
-			m.Toasts.Update(toast, ui.Toast(tr("Snapshot imported"), tr("%s is made with its snapshot: restore it from the Snapshots page.", spec.Name)).Success())
+			m.Toasts.Update(u, toast, ui.Toast(tr("Snapshot imported"), tr("%s is made with its snapshot: restore it from the Snapshots page.", spec.Name)).Success())
 		})
 	})
 }
@@ -446,11 +446,11 @@ func pullSnapshotImage(ctx context.Context, client *rungv.Client, ref, digest st
 }
 
 // asyncFor is async with its own limit on how long work may take.
-func (m *Model) asyncFor(limit time.Duration, work func(ctx context.Context) error, done func(error)) {
+func (m *Model) asyncFor(limit time.Duration, work func(ctx context.Context) error, done func(ggui.UI, error)) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), limit)
 		defer cancel()
 		err := work(ctx)
-		m.post(func() { done(err) })
+		m.post(func(u ggui.UI) { done(u, err) })
 	}()
 }

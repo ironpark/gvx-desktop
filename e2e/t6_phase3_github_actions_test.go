@@ -389,7 +389,7 @@ jobs:
 
 	// 9. Mount real PageExtension inside headless ggui.Probe to confirm zero layout/rendering panics!
 	m, p := e2e3UINewProbe(t, dataDir, mgr, ggui.Sz(1280, 840), nil)
-	m.Go("ext:github-actions/main")
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, "ext:github-actions/main") })
 	e2e3UISettle(t, p, func() bool {
 		sem := p.Semantics()
 		return e2e3UISemHasText(sem, "Local Workflows") &&

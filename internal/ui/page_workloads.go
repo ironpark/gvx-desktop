@@ -21,8 +21,8 @@ func workloadsView(m *Model) ggui.Widget {
 		stage int
 		err   string
 	}
-	state := ggui.Derived(func() viewState {
-		l := m.Workloads.Get()
+	state := ggui.Derived(func(r ggui.Read) viewState {
+		l := r.Get(m.Workloads)
 		switch {
 		case !l.Loaded:
 			return viewState{stage: 0}
@@ -43,19 +43,19 @@ func workloadsView(m *Model) ggui.Widget {
 }
 
 func workloadsSection(m *Model) ggui.Widget {
-	st := ggui.Derived(func() kubeEmptyState {
-		all := m.Workloads.Get().Items
-		ns, q := m.KubeNamespace.Get(), m.WorkloadQuery.Get()
-		mine := userWorkloads(all, m.SystemPods.Get())
+	st := ggui.Derived(func(r ggui.Read) kubeEmptyState {
+		all := r.Get(m.Workloads).Items
+		ns, q := r.Get(m.KubeNamespace), r.Get(m.WorkloadQuery)
+		mine := userWorkloads(all, r.Get(m.SystemPods))
 		return kubeEmptyState{
 			visible:  len(filterWorkloads(namespaceWorkloads(mine, ns), q)),
 			hidden:   len(all) - len(mine),
 			filtered: strings.TrimSpace(q) != "" || ns != "",
 		}
 	})
-	note := kubeEmpty(m, st, func() {
-		m.WorkloadQuery.Set("")
-		m.KubeNamespace.Set("")
+	note := kubeEmpty(m, st, func(u ggui.UI) {
+		u.Set(m.WorkloadQuery, "")
+		u.Set(m.KubeNamespace, "")
 	}, func() kubeEmptyWords {
 		return kubeEmptyWords{
 			icon:    lucide.Boxes,
@@ -72,11 +72,11 @@ func workloadsSection(m *Model) ggui.Widget {
 }
 
 func workloadsTable(m *Model) ggui.Widget {
-	visible := ggui.Derived(func() []kubeapi.Workload {
-		items := userWorkloads(m.Workloads.Get().Items, m.SystemPods.Get())
-		items = namespaceWorkloads(items, m.KubeNamespace.Get())
-		items = filterWorkloads(items, m.WorkloadQuery.Get())
-		return sortWorkloadsBy(items, m.WorkloadSort.Get())
+	visible := ggui.Derived(func(r ggui.Read) []kubeapi.Workload {
+		items := userWorkloads(r.Get(m.Workloads).Items, r.Get(m.SystemPods))
+		items = namespaceWorkloads(items, r.Get(m.KubeNamespace))
+		items = filterWorkloads(items, r.Get(m.WorkloadQuery))
+		return sortWorkloadsBy(items, r.Get(m.WorkloadSort))
 	}).WithEqual(nil)
 	pods := ggui.Map(m.Pods, func(l Listing[kubeapi.Pod]) []kubeapi.Pod { return l.Items }).WithEqual(nil)
 	type W = kubeapi.Workload
@@ -129,55 +129,55 @@ func workloadsTable(m *Model) ggui.Widget {
 		return ggui.View(r, func(w W) ggui.Widget {
 			if w.Triggerable() {
 				return widget.Row(
-					tip(iconButton(lucide.Play, tr("Run %s now", w.Name()), func() { m.TriggerCronJob(w) }), tr("Run now")),
+					tip(iconButton(lucide.Play, tr("Run %s now", w.Name()), func(u ggui.UI) { m.TriggerCronJob(u, w) }), tr("Run now")),
 					workloadMenu(m, w),
 				).Gap(2)
 			}
 			return widget.Row(
-				tip(iconButton(lucide.Hexagon, tr("Pods of %s", w.Name()), func() { m.ShowWorkloadPods(w) }), tr("Show pods")),
+				tip(iconButton(lucide.Hexagon, tr("Pods of %s", w.Name()), func(u ggui.UI) { m.ShowWorkloadPods(u, w) }), tr("Show pods")),
 				workloadMenu(m, w),
 			).Gap(2)
 		})
 	}
-	return sortableFlatTable(visible, W.Key, W.Name, cols, m.WorkloadSort, m.ToggleWorkloadSort, actions, func(w W) { m.ShowWorkloadPods(w) })
+	return sortableFlatTable(visible, W.Key, W.Name, cols, m.WorkloadSort, m.ToggleWorkloadSort, actions, func(u ggui.UI, w W) { m.ShowWorkloadPods(u, w) })
 }
 
 // workloadMenu is what can be done to a workload.
 func workloadMenu(m *Model, w kubeapi.Workload) ggui.Widget {
-	link := ggui.Peek(m.KubeLink.View)
+	link := snapshot(m.KubeLink.View)
 	deleting := w.Metadata.Deleted != nil
-	items := []ggui.Widget{
-		ui.MenuItem(tr("Show pods"), func() { m.ShowWorkloadPods(w) }),
-		ui.MenuItem(tr("View YAML"), func() { m.OpenResourceYAML(w.Kind, w.Namespace(), w.Name()) }),
+	items := []ui.MenuEntry{
+		ui.MenuItem(tr("Show pods"), func(u ggui.UI) { m.ShowWorkloadPods(u, w) }),
+		ui.MenuItem(tr("View YAML"), func(u ggui.UI) { m.OpenResourceYAML(u, w.Kind, w.Namespace(), w.Name()) }),
 	}
 	if w.Triggerable() {
-		items = append(items, ui.MenuItem(tr("Run now"), func() { m.TriggerCronJob(w) }).Disabled(deleting))
+		items = append(items, ui.MenuItem(tr("Run now"), func(u ggui.UI) { m.TriggerCronJob(u, w) }).Disabled(deleting))
 	}
 	if w.Scalable() {
-		items = append(items, ui.MenuItem(tr("Scale…"), func() { m.AskScale(w) }).Disabled(deleting))
+		items = append(items, ui.MenuItem(tr("Scale…"), func(u ggui.UI) { m.AskScale(u, w) }).Disabled(deleting))
 	}
 	if w.Restartable() {
-		items = append(items, ui.MenuItem(tr("Restart…"), func() { m.AskRestart(w) }).Disabled(deleting))
+		items = append(items, ui.MenuItem(tr("Restart…"), func(u ggui.UI) { m.AskRestart(u, w) }).Disabled(deleting))
 	}
 	items = append(items,
 		ui.MenuSeparator(),
-		ui.MenuItem(tr("Copy name"), func() { m.Copy(w.Name(), w.Name()) }),
-		ui.MenuItem(tr("Copy kubectl describe command"), func() { m.Copy(kubectlWorkload(link, w, "describe"), "kubectl describe") }),
+		ui.MenuItem(tr("Copy name"), func(u ggui.UI) { m.Copy(u, w.Name(), w.Name()) }),
+		ui.MenuItem(tr("Copy kubectl describe command"), func(u ggui.UI) { m.Copy(u, kubectlWorkload(link, w, "describe"), "kubectl describe") }),
 	)
 	if w.Triggerable() {
-		items = append(items, ui.MenuItem(tr("Run now"), func() { m.TriggerCronJob(w) }).Disabled(deleting))
+		items = append(items, ui.MenuItem(tr("Run now"), func(u ggui.UI) { m.TriggerCronJob(u, w) }).Disabled(deleting))
 	}
 	if w.Scalable() {
 		cmd := kubectlWorkload(link, w, "scale", "--replicas="+itoa(w.Desired))
-		items = append(items, ui.MenuItem(tr("Copy kubectl scale command"), func() { m.Copy(cmd, "kubectl scale") }))
+		items = append(items, ui.MenuItem(tr("Copy kubectl scale command"), func(u ggui.UI) { m.Copy(u, cmd, "kubectl scale") }))
 	}
 	if w.Restartable() {
 		cmd := kubectlCommand(link, "rollout", "restart", strings.ToLower(w.Kind)+"/"+w.Name(), "-n", w.Namespace())
-		items = append(items, ui.MenuItem(tr("Copy kubectl rollout restart command"), func() { m.Copy(cmd, "kubectl rollout restart") }))
+		items = append(items, ui.MenuItem(tr("Copy kubectl rollout restart command"), func(u ggui.UI) { m.Copy(u, cmd, "kubectl rollout restart") }))
 	}
 	items = append(items,
 		ui.MenuSeparator(),
-		ui.MenuItem(tr("Delete…"), func() { m.AskDeleteWorkload(w) }).Destructive().Disabled(deleting),
+		ui.MenuItem(tr("Delete…"), func(u ggui.UI) { m.AskDeleteWorkload(u, w) }).Destructive().Disabled(deleting),
 	)
 	return moreMenu(tr("More actions for %s", w.Name()), items...)
 }
@@ -188,9 +188,9 @@ func scaleDialog(m *Model) ggui.Widget {
 	text := ui.CaptionOf(ggui.Map(m.ScaleTarget, func(w kubeapi.Workload) string {
 		return tr("%s %s · wanted now: %d · ready: %d", w.Kind, w.Name(), w.Desired, w.Ready)
 	}))
-	scale := func() {
-		w, n := ggui.Peek(m.ScaleTarget), int(ggui.Peek(m.ScaleReplicas))
-		m.ScaleOpen.Set(false)
+	scale := func(u ggui.UI) {
+		w, n := u.Peek(m.ScaleTarget), int(u.Peek(m.ScaleReplicas))
+		u.Set(m.ScaleOpen, false)
 		if n == w.Desired {
 			return
 		}
@@ -210,7 +210,7 @@ func scaleDialog(m *Model) ggui.Widget {
 		}
 		return widget.Padding(ui.Caption(s).Size(12), 14, 0, 0, 0)
 	})
-	return ui.Dialog(m.ScaleOpen, widget.Column(
+	return presented(m.ScaleOpen, ui.Dialog("", widget.Column(
 		widget.Padding(widget.Column(title, text).Gap(4), 0, 32, 0, 0),
 		widget.Column(
 			ui.Field(tr("Replicas"), ui.NumberInput(m.ScaleReplicas).Range(0, 100).Step(1).Precision(0).Name(tr("Replicas"))),
@@ -219,7 +219,7 @@ func scaleDialog(m *Model) ggui.Widget {
 	).Gap(14).Stretch()).
 		Name(tr("Scale")).Width(420).
 		Footer(
-			ui.Button(tr("Cancel"), func() { m.ScaleOpen.Set(false) }).Outline(),
+			ui.Button(tr("Cancel"), func(u ggui.UI) { u.Set(m.ScaleOpen, false) }).Outline(),
 			ui.Button(tr("Scale"), scale),
-		)
+		))
 }

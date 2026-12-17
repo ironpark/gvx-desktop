@@ -244,17 +244,21 @@ func TestSandboxesTableHeaderSortClick(t *testing.T) {
 		m = NewModel(st, dir)
 		m.Offline = true
 		m.Attach(p)
-		m.States.Set(map[string]sandbox.State{
-			"s1": {Status: sandbox.Running},
-			"s2": {Status: sandbox.Running},
-			"s3": {Status: sandbox.Running},
+		ggui.RunAction(func(u ggui.UI) {
+			u.Set(m.States, map[string]sandbox.State{
+				"s1": {Status: sandbox.Running},
+				"s2": {Status: sandbox.Running},
+				"s3": {Status: sandbox.Running},
+			})
 		})
-		m.SandboxUsage.Set(map[string]Usage{
-			"s1": {CPU: 10, HasCPU: true, Memory: 100 << 20},
-			"s2": {CPU: 50, HasCPU: true, Memory: 20 << 20},
-			"s3": {CPU: 90, HasCPU: true, Memory: 50 << 20},
+		ggui.RunAction(func(u ggui.UI) {
+			u.Set(m.SandboxUsage, map[string]Usage{
+				"s1": {CPU: 10, HasCPU: true, Memory: 100 << 20},
+				"s2": {CPU: 50, HasCPU: true, Memory: 20 << 20},
+				"s3": {CPU: 90, HasCPU: true, Memory: 50 << 20},
+			})
 		})
-		m.Go(PageSandboxes)
+		ggui.RunAction(func(u ggui.UI) { m.Go(u, PageSandboxes) })
 	})
 	defer p.Close()
 	p.Frame()
@@ -278,7 +282,7 @@ func TestSandboxesTableHeaderSortClick(t *testing.T) {
 	// 1st click on Name -> ascending (alpha, middle, zebra).
 	p.Tap("Sort by Name")
 	p.Frame()
-	if s := ggui.Peek(m.UnitSort); s != (UnitSort{Key: UnitSortName, Desc: false}) {
+	if s := snapshot(m.UnitSort); s != (UnitSort{Key: UnitSortName, Desc: false}) {
 		t.Fatalf("sort after 1st Name click = %+v", s)
 	}
 	if !(rowY("alpha") < rowY("middle") && rowY("middle") < rowY("zebra")) {
@@ -288,7 +292,7 @@ func TestSandboxesTableHeaderSortClick(t *testing.T) {
 	// 2nd click on Name -> descending (zebra, middle, alpha).
 	p.Tap("Sort by Name")
 	p.Frame()
-	if s := ggui.Peek(m.UnitSort); s != (UnitSort{Key: UnitSortName, Desc: true}) {
+	if s := snapshot(m.UnitSort); s != (UnitSort{Key: UnitSortName, Desc: true}) {
 		t.Fatalf("sort after 2nd Name click = %+v", s)
 	}
 	if !(rowY("zebra") < rowY("middle") && rowY("middle") < rowY("alpha")) {
@@ -298,7 +302,7 @@ func TestSandboxesTableHeaderSortClick(t *testing.T) {
 	// 3rd click on Name -> cleared back to default (zebra, alpha, middle).
 	p.Tap("Sort by Name")
 	p.Frame()
-	if s := ggui.Peek(m.UnitSort); s != (UnitSort{}) {
+	if s := snapshot(m.UnitSort); s != (UnitSort{}) {
 		t.Fatalf("sort after 3rd Name click = %+v, want empty", s)
 	}
 	if !(rowY("zebra") < rowY("alpha") && rowY("alpha") < rowY("middle")) {
@@ -308,7 +312,7 @@ func TestSandboxesTableHeaderSortClick(t *testing.T) {
 	// 1st click on CPU -> descending (middle 90% > alpha 50% > zebra 10%).
 	p.Tap("Sort by CPU")
 	p.Frame()
-	if s := ggui.Peek(m.UnitSort); s != (UnitSort{Key: UnitSortCPU, Desc: true}) {
+	if s := snapshot(m.UnitSort); s != (UnitSort{Key: UnitSortCPU, Desc: true}) {
 		t.Fatalf("sort after 1st CPU click = %+v", s)
 	}
 	if !(rowY("middle") < rowY("alpha") && rowY("alpha") < rowY("zebra")) {
@@ -318,7 +322,7 @@ func TestSandboxesTableHeaderSortClick(t *testing.T) {
 	// 2nd click on CPU -> ascending (zebra 10% < alpha 50% < middle 90%).
 	p.Tap("Sort by CPU")
 	p.Frame()
-	if s := ggui.Peek(m.UnitSort); s != (UnitSort{Key: UnitSortCPU, Desc: false}) {
+	if s := snapshot(m.UnitSort); s != (UnitSort{Key: UnitSortCPU, Desc: false}) {
 		t.Fatalf("sort after 2nd CPU click = %+v", s)
 	}
 	if !(rowY("zebra") < rowY("alpha") && rowY("alpha") < rowY("middle")) {
@@ -346,12 +350,12 @@ func TestSandboxesTableHeaderSortClick(t *testing.T) {
 	}
 	p.Tap("Running only")
 	p.Frame()
-	if ggui.Peek(m.SandboxStatus) != "running" {
-		t.Fatalf("SandboxStatus after tapping Running only = %q, want running", ggui.Peek(m.SandboxStatus))
+	if snapshot(m.SandboxStatus) != "running" {
+		t.Fatalf("SandboxStatus after tapping Running only = %q, want running", snapshot(m.SandboxStatus))
 	}
 	p.Tap("Group by source")
 	p.Frame()
-	if ggui.Peek(m.GroupSources) {
+	if snapshot(m.GroupSources) {
 		t.Fatal("GroupSources remained true after tapping Group by source")
 	}
 }

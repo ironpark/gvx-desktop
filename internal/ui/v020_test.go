@@ -433,18 +433,20 @@ func TestLoadSandboxUsageGuestStatsAndFallback(t *testing.T) {
 		}
 		return nil, false
 	}
-	m.States.Set(map[string]sandbox.State{
-		web.ID: {Status: sandbox.Running, PID: os.Getpid(), Control: true},
-		db.ID:  {Status: sandbox.Running, PID: os.Getpid(), Control: true},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.States, map[string]sandbox.State{
+			web.ID: {Status: sandbox.Running, PID: os.Getpid(), Control: true},
+			db.ID:  {Status: sandbox.Running, PID: os.Getpid(), Control: true},
+		})
 	})
-	m.Page.Set(PageSandboxes)
-	m.LoadSandboxUsage()
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Page, PageSandboxes) })
+	ggui.RunAction(func(u ggui.UI) { m.LoadSandboxUsage(u) })
 	settle(t, p, func() bool {
-		u := ggui.Peek(m.SandboxUsage)
+		u := snapshot(m.SandboxUsage)
 		return len(u) == 2
 	}, "guest and fallback sandbox usage")
 
-	wu := ggui.Peek(m.SandboxUsage)[web.ID]
+	wu := snapshot(m.SandboxUsage)[web.ID]
 	if !wu.HasCPU || math.Abs(wu.CPU-25.0) > 0.01 {
 		t.Errorf("web guest CPU = (%v, %v), want 25%%", wu.CPU, wu.HasCPU)
 	}
@@ -453,7 +455,7 @@ func TestLoadSandboxUsageGuestStatsAndFallback(t *testing.T) {
 	}
 	// db guest stats errored -> fell back to procstat on os.Getpid(), with
 	// initial procstat sample before the 500ms sleep so CPU% is known on tick 1.
-	du := ggui.Peek(m.SandboxUsage)[db.ID]
+	du := snapshot(m.SandboxUsage)[db.ID]
 	if du.Memory <= 0 || du.Limit != 1<<30 || !du.HasCPU {
 		t.Errorf("db fallback usage = %+v, want Memory>0, Limit=1GiB, HasCPU=true", du)
 	}
@@ -464,7 +466,7 @@ func TestLoadSandboxUsageGuestStatsAndFallback(t *testing.T) {
 	callsBefore := dbCtl.statsCalls
 	dbCtl.mu.Unlock()
 	start := time.Now()
-	m.LoadSandboxUsage()
+	ggui.RunAction(func(u ggui.UI) { m.LoadSandboxUsage(u) })
 	settle(t, p, func() bool { return !m.sandboxUsageLoading }, "second sandbox usage tick")
 	elapsed := time.Since(start)
 	dbCtl.mu.Lock()
@@ -476,7 +478,7 @@ func TestLoadSandboxUsageGuestStatsAndFallback(t *testing.T) {
 	if elapsed >= 450*time.Millisecond {
 		t.Errorf("db second tick slept %v, expected no freshCtl 500ms sleep", elapsed)
 	}
-	du2 := ggui.Peek(m.SandboxUsage)[db.ID]
+	du2 := snapshot(m.SandboxUsage)[db.ID]
 	if !du2.HasCPU || du2.Memory <= 0 {
 		t.Errorf("db second tick fallback usage = %+v, want HasCPU=true and Memory>0", du2)
 	}
@@ -499,7 +501,9 @@ func TestSaveDraftLiveApply(t *testing.T) {
 		m = NewModel(st, dir)
 		m.Offline = true
 		m.Attach(p)
-		m.States.Set(map[string]sandbox.State{web.ID: {Status: sandbox.Running, Control: true}})
+		ggui.RunAction(func(u ggui.UI) {
+			u.Set(m.States, map[string]sandbox.State{web.ID: {Status: sandbox.Running, Control: true}})
+		})
 	})
 	defer p.Close()
 	p.Frame()
@@ -515,9 +519,11 @@ func TestSaveDraftLiveApply(t *testing.T) {
 	}
 
 	// Live edit + SaveDraft(true) ("Save and apply"): saves and calls updateSandbox.
-	m.EditSandbox(web.ID)
-	m.Draft.Update(func(d Draft) Draft { d.Memory = "1g"; d.IsolateLAN = true; return d })
-	if !m.SaveDraft(true) {
+	ggui.RunAction(func(u ggui.UI) { m.EditSandbox(u, web.ID) })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Update(m.Draft, func(d Draft) Draft { d.Memory = "1g"; d.IsolateLAN = true; return d })
+	})
+	if !call(func(u ggui.UI) bool { return m.SaveDraft(u, true) }) {
 		t.Fatal("SaveDraft(true) failed")
 	}
 	settle(t, p, func() bool {
@@ -536,10 +542,12 @@ func TestSaveDraftLiveApply(t *testing.T) {
 	}
 
 	// SaveDraft(false) ("Save") saves without applying live to the running sandbox.
-	m.States.Set(map[string]sandbox.State{web.ID: {Status: sandbox.Running, Control: true}})
-	m.EditSandbox(web.ID)
-	m.Draft.Update(func(d Draft) Draft { d.Memory = "768m"; return d })
-	if !m.SaveDraft(false) {
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.States, map[string]sandbox.State{web.ID: {Status: sandbox.Running, Control: true}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.EditSandbox(u, web.ID) })
+	ggui.RunAction(func(u ggui.UI) { u.Update(m.Draft, func(d Draft) Draft { d.Memory = "768m"; return d }) })
+	if !call(func(u ggui.UI) bool { return m.SaveDraft(u, false) }) {
 		t.Fatal("SaveDraft(false) failed")
 	}
 	p.Frame()
@@ -556,13 +564,15 @@ func TestSaveDraftLiveApply(t *testing.T) {
 	// Failure on SaveDraft(true) ("Save and apply") still saves spec and surfaces error toast.
 	// (saveSpecs calls refreshStates which reads the empty real supervisor, so
 	// restore the simulated running+control state for the next edit.)
-	m.States.Set(map[string]sandbox.State{web.ID: {Status: sandbox.Running, Control: true}})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.States, map[string]sandbox.State{web.ID: {Status: sandbox.Running, Control: true}})
+	})
 	mu.Lock()
 	updateErr = errors.New("memory below current use")
 	mu.Unlock()
-	m.EditSandbox(web.ID)
-	m.Draft.Update(func(d Draft) Draft { d.Memory = "64m"; return d })
-	if !m.SaveDraft(true) {
+	ggui.RunAction(func(u ggui.UI) { m.EditSandbox(u, web.ID) })
+	ggui.RunAction(func(u ggui.UI) { u.Update(m.Draft, func(d Draft) Draft { d.Memory = "64m"; return d }) })
+	if !call(func(u ggui.UI) bool { return m.SaveDraft(u, true) }) {
 		t.Fatal("SaveDraft(true) failed")
 	}
 	settle(t, p, func() bool {
@@ -576,10 +586,12 @@ func TestSaveDraftLiveApply(t *testing.T) {
 
 	// AutoStart-only change (zero live diff) with SaveDraft(true): saves
 	// without calling updateSandboxFn and without restarting.
-	m.States.Set(map[string]sandbox.State{web.ID: {Status: sandbox.Running, Control: true}})
-	m.EditSandbox(web.ID)
-	m.Draft.Update(func(d Draft) Draft { d.AutoStart = true; return d })
-	if !m.SaveDraft(true) {
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.States, map[string]sandbox.State{web.ID: {Status: sandbox.Running, Control: true}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.EditSandbox(u, web.ID) })
+	ggui.RunAction(func(u ggui.UI) { u.Update(m.Draft, func(d Draft) Draft { d.AutoStart = true; return d }) })
+	if !call(func(u ggui.UI) bool { return m.SaveDraft(u, true) }) {
 		t.Fatal("SaveDraft(true) on zero live diff failed")
 	}
 	p.Frame()
@@ -627,40 +639,44 @@ func TestV020UIScreensAndGating(t *testing.T) {
 	}
 
 	// 1. Sandboxes page: Terminal tab states & Pause/Resume/Snapshots.
-	m.ShowSandbox(web.ID, sandboxTerminalTab)
+	ggui.RunAction(func(u ggui.UI) { m.ShowSandbox(u, web.ID, sandboxTerminalTab) })
 	p.Frame()
 	if !shows("The sandbox is not running") {
 		t.Errorf("stopped sandbox terminal missing message:\n%s", p.Semantics())
 	}
 
 	// Running without Control, v0.19 features -> Needs rungvx v0.20 or later.
-	m.States.Set(map[string]sandbox.State{web.ID: {Status: sandbox.Running}})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.States, map[string]sandbox.State{web.ID: {Status: sandbox.Running}}) })
 	p.Frame()
 	if !shows("Needs rungvx v0.20 or later") {
 		t.Errorf("v0.19 sandbox terminal missing message:\n%s", p.Semantics())
 	}
 
 	// Running without Control, v0.20 features -> Restart the sandbox to open a shell.
-	m.RungvFeatures.Set(rungv.Features{Control: true})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.RungvFeatures, rungv.Features{Control: true}) })
 	p.Frame()
 	if !shows("Restart the sandbox to open a shell") {
 		t.Errorf("pre-upgrade sandbox terminal missing message:\n%s", p.Semantics())
 	}
 
 	// Running with Control -> Pause button visible, terminal starts canned shell.
-	m.States.Set(map[string]sandbox.State{web.ID: {Status: sandbox.Running, Control: true, StartedAt: time.Now()}})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.States, map[string]sandbox.State{web.ID: {Status: sandbox.Running, Control: true, StartedAt: time.Now()}})
+	})
 	p.Frame()
 	if !shows("Pause") {
 		t.Errorf("running+control sandbox missing Pause button:\n%s", p.Semantics())
 	}
 
 	// Paused -> Paused status, Resume button, Terminal explains paused, Snapshots disabled.
-	m.States.Set(map[string]sandbox.State{web.ID: {Status: sandbox.Running, Control: true, Paused: true, StartedAt: time.Now()}})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.States, map[string]sandbox.State{web.ID: {Status: sandbox.Running, Control: true, Paused: true, StartedAt: time.Now()}})
+	})
 	p.Frame()
 	if !shows("Paused") || !shows("Resume") || !shows("The sandbox is paused") {
 		t.Errorf("paused sandbox missing expected UI:\n%s", p.Semantics())
 	}
-	m.Detail.Set(3) // Snapshots tab
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Detail, 3) }) // Snapshots tab
 	p.Frame()
 	snapBtn, ok := p.Semantics().Find(ggui.RoleButton, "Snapshot and stop")
 	if !ok || !snapBtn.Disabled {
@@ -668,36 +684,38 @@ func TestV020UIScreensAndGating(t *testing.T) {
 	}
 
 	// 2. Editor sheet: live caption and Save and apply.
-	m.States.Set(map[string]sandbox.State{web.ID: {Status: sandbox.Running, Control: true}})
-	m.EditSandbox(web.ID)
-	m.Draft.Update(func(d Draft) Draft { d.Memory = "1g"; return d })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.States, map[string]sandbox.State{web.ID: {Status: sandbox.Running, Control: true}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.EditSandbox(u, web.ID) })
+	ggui.RunAction(func(u ggui.UI) { u.Update(m.Draft, func(d Draft) Draft { d.Memory = "1g"; return d }) })
 	p.Frame()
 	if !shows("Memory, CPUs and LAN isolation apply to a running sandbox at once.") || !shows("Save and apply") {
 		t.Errorf("editor live mode missing caption or Save and apply:\n%s", p.Semantics())
 	}
-	m.Draft.Update(func(d Draft) Draft { d.Ports = "8080:80"; return d })
+	ggui.RunAction(func(u ggui.UI) { u.Update(m.Draft, func(d Draft) Draft { d.Ports = "8080:80"; return d }) })
 	p.Frame()
 	if !shows("Save and restart") {
 		t.Errorf("editor non-live diff should show Save and restart:\n%s", p.Semantics())
 	}
-	m.EditorOpen.Set(false)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.EditorOpen, false) })
 	p.Frame()
 
 	// 3. Docker page: sandbox engine notes for v0.20 vs v0.19.
 	// What the engine can do is folded with the other notes; what is to
 	// be done about an old rungvx is told in full.
-	m.Go(PageDocker)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageDocker) })
 	p.Frame()
 	if shows("Works: docker run (-d, -i, -t, --rm), exec, cp, pause, top, update, stats") {
 		t.Errorf("the notes should be folded as the page opens:\n%s", p.Semantics())
 	}
-	m.NotesOpen.Set([]string{"Capabilities"})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.NotesOpen, []string{"Capabilities"}) })
 	p.Frame()
 	if !shows("Works: docker run (-d, -i, -t, --rm), exec, cp, pause, top, update, stats") {
 		t.Errorf("Docker v0.20 notes missing:\n%s", p.Semantics())
 	}
-	m.NotesOpen.Set(nil)
-	m.RungvFeatures.Set(rungv.Features{})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.NotesOpen, nil) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.RungvFeatures, rungv.Features{}) })
 	p.Frame()
 	if !shows("Update rungvx to v0.20 or later for exec, cp, diff, export, commit, pause, top and update.") {
 		t.Errorf("Docker v0.19 upgrade note missing:\n%s", p.Semantics())
@@ -705,9 +723,11 @@ func TestV020UIScreensAndGating(t *testing.T) {
 
 	// 4. Containers page in sandbox-engine mode: Terminal gating with fakeSandboxEngine.
 	ctr := dockerapi.Container{ID: "c1", Names: []string{"/web"}, Image: "nginx:alpine", State: "running"}
-	m.DockerContainers.Set(Listing[dockerapi.Container]{Loaded: true, Items: []dockerapi.Container{ctr}})
-	m.Go(PageContainers)
-	m.ContainerDetail.Set(containerTerminalTab)
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.DockerContainers, Listing[dockerapi.Container]{Loaded: true, Items: []dockerapi.Container{ctr}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageContainers) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ContainerDetail, containerTerminalTab) })
 	p.Frame()
 	if !shows("Needs rungvx v0.20 or later") {
 		t.Errorf("Containers engine mode v0.19 missing message:\n%s", p.Semantics())
@@ -717,14 +737,16 @@ func TestV020UIScreensAndGating(t *testing.T) {
 	fake.features = rungv.Features{Control: true}
 	fake.canControl = map[string]bool{}
 	fake.mu.Unlock()
-	m.RungvFeatures.Set(rungv.Features{Control: true})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.RungvFeatures, rungv.Features{Control: true}) })
 	p.Frame()
 	if !shows("Restart the container to open a shell") {
 		t.Errorf("Containers engine mode !CanControl missing message:\n%s", p.Semantics())
 	}
 
 	ctr.State = "paused"
-	m.DockerContainers.Set(Listing[dockerapi.Container]{Loaded: true, Items: []dockerapi.Container{ctr}})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.DockerContainers, Listing[dockerapi.Container]{Loaded: true, Items: []dockerapi.Container{ctr}})
+	})
 	p.Frame()
 	if !shows("The container is paused") {
 		t.Errorf("Containers paused missing message:\n%s", p.Semantics())
@@ -776,7 +798,9 @@ func TestPauseClosesTerminalAndDrainsSweeps(t *testing.T) {
 	p.Setup(func() {
 		m = NewModel(st, dir)
 		m.Attach(p)
-		m.States.Set(map[string]sandbox.State{web.ID: {Status: sandbox.Running, Control: true}})
+		ggui.RunAction(func(u ggui.UI) {
+			u.Set(m.States, map[string]sandbox.State{web.ID: {Status: sandbox.Running, Control: true}})
+		})
 	})
 	defer p.Close()
 	p.Frame()
@@ -799,7 +823,7 @@ func TestPauseClosesTerminalAndDrainsSweeps(t *testing.T) {
 		record("pause")
 		return nil
 	}
-	m.PauseSandbox(web.ID)
+	ggui.RunAction(func(u ggui.UI) { m.PauseSandbox(u, web.ID) })
 	settle(t, p, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
@@ -828,7 +852,7 @@ func TestPauseClosesTerminalAndDrainsSweeps(t *testing.T) {
 		mu.Unlock()
 		return nil
 	}
-	m.ResumeSandbox(web.ID)
+	ggui.RunAction(func(u ggui.UI) { m.ResumeSandbox(u, web.ID) })
 	settle(t, p, func() bool {
 		ctl.mu.Lock()
 		defer ctl.mu.Unlock()
@@ -888,7 +912,7 @@ func TestPauseClosesTerminalAndDrainsSweeps(t *testing.T) {
 	}
 	cm.openTerminal(csess, containerTermTarget("c1"))
 	ctr := dockerapi.Container{ID: "c1", Names: []string{"/web"}, State: "running"}
-	cm.DockerAction("pause", ctr)
+	ggui.RunAction(func(u ggui.UI) { cm.DockerAction(u, "pause", ctr) })
 	settle(t, cp, func() bool {
 		cmu.Lock()
 		n := len(cevents)
@@ -903,7 +927,7 @@ func TestPauseClosesTerminalAndDrainsSweeps(t *testing.T) {
 	}
 
 	cm.recordPendingSweep(containerTermTarget("c1"), "ctr-mark-456")
-	cm.DockerAction("unpause", ctr)
+	ggui.RunAction(func(u ggui.UI) { cm.DockerAction(u, "unpause", ctr) })
 	settle(t, cp, func() bool {
 		cmu.Lock()
 		defer cmu.Unlock()
@@ -925,24 +949,26 @@ func TestEngineFeaturesNoUIBlockAndDetectCleanup(t *testing.T) {
 
 	// Real *engine.Engine must read m.RungvFeatures and never call Features() on UI thread.
 	m.sandboxEngine = &engine.Engine{}
-	m.RungvFeatures.Set(rungv.Features{Control: true})
-	if !m.engineFeatures().Control || !m.peekEngineFeatures().Control {
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.RungvFeatures, rungv.Features{Control: true}) })
+	if !compute(func(r ggui.Read) rungv.Features { return m.engineFeatures(r) }).Control || !m.peekEngineFeatures().Control {
 		t.Errorf("real *engine.Engine should use m.RungvFeatures without calling Features()")
 	}
 
 	// DetectEngine with a broken binary clears stale m.client and m.RungvFeatures.
 	m.client = &rungv.Client{Path: "/stale/rungv"}
-	m.RungvFeatures.Set(rungv.Features{Control: true})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.RungvFeatures, rungv.Features{Control: true}) })
 	badPath := filepath.Join(dir, "broken-rungv")
 	if err := os.WriteFile(badPath, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	m.Settings.Update(func(s store.Settings) store.Settings {
-		s.RungvPath = badPath
-		return s
+	ggui.RunAction(func(u ggui.UI) {
+		u.Update(m.Settings, func(s store.Settings) store.Settings {
+			s.RungvPath = badPath
+			return s
+		})
 	})
 	done := make(chan struct{}, 1)
-	m.DetectEngine(func(bool) { done <- struct{}{} })
+	ggui.RunAction(func(u ggui.UI) { m.DetectEngine(u, func(ggui.UI, bool) { done <- struct{}{} }) })
 	settle(t, p, func() bool {
 		select {
 		case <-done:
@@ -954,10 +980,10 @@ func TestEngineFeaturesNoUIBlockAndDetectCleanup(t *testing.T) {
 	if m.client != nil {
 		t.Errorf("DetectEngine left stale m.client = %+v", m.client)
 	}
-	if ggui.Peek(m.RungvFeatures).Control {
+	if snapshot(m.RungvFeatures).Control {
 		t.Error("DetectEngine left stale RungvFeatures.Control = true")
 	}
-	if ggui.Peek(m.Engine).Err == "" {
+	if snapshot(m.Engine).Err == "" {
 		t.Error("DetectEngine expected non-empty Engine.Err")
 	}
 }
@@ -984,9 +1010,11 @@ func TestPausedRecipesGateAndPollingStop(t *testing.T) {
 		m = NewModel(st, dir)
 		m.dockerBackend = srv
 		m.Attach(p)
-		m.States.Set(map[string]sandbox.State{
-			k3sSpec.ID: {Status: sandbox.Running, Control: true},
-			regSpec.ID: {Status: sandbox.Running, Control: true},
+		ggui.RunAction(func(u ggui.UI) {
+			u.Set(m.States, map[string]sandbox.State{
+				k3sSpec.ID: {Status: sandbox.Running, Control: true},
+				regSpec.ID: {Status: sandbox.Running, Control: true},
+			})
 		})
 	})
 	defer p.Close()
@@ -1001,76 +1029,78 @@ func TestPausedRecipesGateAndPollingStop(t *testing.T) {
 		return false
 	}
 
-	m.States.Set(map[string]sandbox.State{
-		k3sSpec.ID: {Status: sandbox.Running, Control: true, Paused: true},
-		regSpec.ID: {Status: sandbox.Running, Control: true, Paused: true},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.States, map[string]sandbox.State{
+			k3sSpec.ID: {Status: sandbox.Running, Control: true, Paused: true},
+			regSpec.ID: {Status: sandbox.Running, Control: true, Paused: true},
+		})
 	})
 	p.Frame()
 
 	// The Docker engine is the app's own: a paused sandbox closes nothing of it.
-	if got := ggui.Peek(m.ContainersAccess); got != ContainersOpen {
+	if got := snapshot(m.ContainersAccess); got != ContainersOpen {
 		t.Fatalf("ContainersAccess = %v, want ContainersOpen", got)
 	}
-	if got := ggui.Peek(m.PodsAccess); got != PodsPaused {
+	if got := snapshot(m.PodsAccess); got != PodsPaused {
 		t.Fatalf("PodsAccess = %v, want PodsPaused", got)
 	}
-	if ggui.Peek(m.PodsOpen) {
+	if snapshot(m.PodsOpen) {
 		t.Error("PodsOpen should be false while Kubernetes is paused")
 	}
-	if d := ggui.Untrack(func() time.Duration { return m.recipePageInterval(recipes.Kubernetes, PagePods) }); d != 0 {
+	if d := compute(func(r ggui.Read) time.Duration { return m.recipePageInterval(r, recipes.Kubernetes, PagePods) }); d != 0 {
 		t.Errorf("recipePageInterval while paused = %v, want 0", d)
 	}
 
 	// LoadPods must stop polling rather than hit the cluster.
-	m.LoadPods()
+	ggui.RunAction(func(u ggui.UI) { m.LoadPods(u) })
 	p.Frame()
-	if ggui.Untrack(m.wantsPodUsage) {
+	if call(m.wantsPodUsage) {
 		t.Error("wantsPodUsage should be false while Kubernetes is paused")
 	}
 
 	// Asking for the pods of a paused cluster opens its page, where it
 	// is resumed.
-	m.ShowPods()
+	ggui.RunAction(func(u ggui.UI) { m.ShowPods(u) })
 	p.Frame()
-	if got := ggui.Peek(m.Page); got != PageKubernetes {
+	if got := snapshot(m.Page); got != PageKubernetes {
 		t.Errorf("ShowPods while paused opened %q, want the Kubernetes page", got)
 	}
 	if !shows("Paused") || !shows("Resume") {
 		t.Errorf("the Kubernetes page of a paused cluster:\n%s", p.Semantics())
 	}
 	// Kubernetes's rows are the paused node's sandbox, to resume it by.
-	m.ShowScope(ScopeKubernetes)
+	ggui.RunAction(func(u ggui.UI) { m.ShowScope(u, ScopeKubernetes) })
 	p.Frame()
 	if !shows(k3sSpec.Name) || !shows("Paused") || !shows("Resume "+k3sSpec.Name) {
 		t.Errorf("the paused node's row missing expected text:\n%s", p.Semantics())
 	}
 
 	// Dashboard recipe cards show Paused + Resume, on the presets' tile.
-	m.Overview.Set(append(defaultOverview(), Tile{ID: TileQuick, Size: TileFull}))
-	m.Go(PageDashboard)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Overview, append(defaultOverview(), Tile{ID: TileQuick, Size: TileFull})) })
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageDashboard) })
 	p.Frame()
 	if !shows("Paused") || !shows("Resume") {
 		t.Errorf("Dashboard paused recipe card missing Paused/Resume:\n%s", p.Semantics())
 	}
 
 	// Registry Connect tab disables "List images" while paused; PushToRegistry offers Resume.
-	m.ShowSandbox(regSpec.ID, connectTab)
+	ggui.RunAction(func(u ggui.UI) { m.ShowSandbox(u, regSpec.ID, connectTab) })
 	p.Frame()
 	listBtn, ok := p.Semantics().Find(ggui.RoleButton, "List images")
 	if !ok || !listBtn.Disabled {
 		t.Errorf("Registry List images should be disabled while paused (found=%v disabled=%v)", ok, listBtn.Disabled)
 	}
-	m.PushToRegistry(DockerImageRow{ID: "img1", Repository: "app", Tag: "dev"})
-	if got := ggui.Peek(m.ConfirmTitle); got != "Resume the image registry?" {
+	ggui.RunAction(func(u ggui.UI) { m.PushToRegistry(u, DockerImageRow{ID: "img1", Repository: "app", Tag: "dev"}) })
+	if got := snapshot(m.ConfirmTitle); got != "Resume the image registry?" {
 		t.Errorf("PushToRegistry confirm title = %q, want Resume the image registry?", got)
 	}
 
 	// Menu state & RecipeMenu show Paused + Resume instead of Running.
-	if ms := ggui.Peek(m.Menus); !ms.Kube.Paused {
+	if ms := snapshot(m.Menus); !ms.Kube.Paused {
 		t.Errorf("MenuState.Kube = %+v, want Paused", ms.Kube)
 	}
 	var labels []string
-	for _, it := range m.RecipeMenu(recipes.Kubernetes, func() {}) {
+	for _, it := range compute(func(r ggui.Read) []ggui.MenuItem { return m.RecipeMenu(r, recipes.Kubernetes, func() {}) }) {
 		labels = append(labels, it.Label)
 	}
 	if joined := strings.Join(labels, " | "); !strings.Contains(joined, "Paused") || !strings.Contains(joined, "Resume") {
@@ -1118,7 +1148,7 @@ func TestPausedContainersActionsMenuAndUsage(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
-	m.ProjectAction("start", "shop", members)
+	ggui.RunAction(func(u ggui.UI) { m.ProjectAction(u, "start", "shop", members) })
 	settle(t, p, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
@@ -1136,7 +1166,9 @@ func TestPausedContainersActionsMenuAndUsage(t *testing.T) {
 	// Start). Resume is the engine's to do, over the container's control socket.
 	realEngine := m.sandboxEngine
 	m.sandboxEngine = &fakeSandboxEngine{canControl: map[string]bool{"c-pause": true}}
-	menuItems := containerItems(m, MenuState{Listed: true, Containers: members[:2]}, func() {})
+	menuItems := compute(func(r ggui.Read) []ggui.MenuItem {
+		return containerItems(r, m, MenuState{Listed: true, Containers: members[:2]}, func() {})
+	})
 	m.sandboxEngine = realEngine
 	var pausedItem ggui.MenuItem
 	for _, it := range menuItems {
@@ -1158,12 +1190,14 @@ func TestPausedContainersActionsMenuAndUsage(t *testing.T) {
 	}
 
 	// LoadContainerUsage includes paused container memory.
-	m.DockerContainers.Set(Listing[dockerapi.Container]{Loaded: true, Items: []dockerapi.Container{members[1]}})
-	m.Go(PageContainers)
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.DockerContainers, Listing[dockerapi.Container]{Loaded: true, Items: []dockerapi.Container{members[1]}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageContainers) })
 	p.Frame()
-	m.LoadContainerUsage()
+	ggui.RunAction(func(u ggui.UI) { m.LoadContainerUsage(u) })
 	settle(t, p, func() bool {
-		u, ok := ggui.Peek(m.ContainerUsage)["c-pause"]
+		u, ok := snapshot(m.ContainerUsage)["c-pause"]
 		return ok && u.Memory == 4194304
 	}, "paused container usage memory")
 }
@@ -1186,40 +1220,44 @@ func TestPausedExcludedFromRunningAndSearchableInPalette(t *testing.T) {
 		m = NewModel(st, dir)
 		m.Offline = true
 		m.Attach(p)
-		m.States.Set(map[string]sandbox.State{
-			s1.ID: {Status: sandbox.Running, Control: true},
-			s2.ID: {Status: sandbox.Running, Control: true, Paused: true},
+		ggui.RunAction(func(u ggui.UI) {
+			u.Set(m.States, map[string]sandbox.State{
+				s1.ID: {Status: sandbox.Running, Control: true},
+				s2.ID: {Status: sandbox.Running, Control: true, Paused: true},
+			})
 		})
 	})
 	defer p.Close()
 	p.Frame()
 
-	if got := ggui.Peek(m.Running); got != 1 {
+	if got := snapshot(m.Running); got != 1 {
 		t.Errorf("Running = %d, want 1 (paused excluded)", got)
 	}
-	if got := ggui.Peek(m.Active); got != 2 {
+	if got := snapshot(m.Active); got != 2 {
 		t.Errorf("Active = %d, want 2 (paused included)", got)
 	}
-	if got := ggui.Peek(m.TotalRunning); got != 2 {
+	if got := snapshot(m.TotalRunning); got != 2 {
 		t.Errorf("TotalRunning = %d, want 2 (quit warns for paused too)", got)
 	}
 
 	// Even with only a paused sandbox active, sandboxUsageShown stays true.
-	m.States.Set(map[string]sandbox.State{
-		s2.ID: {Status: sandbox.Running, Control: true, Paused: true},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.States, map[string]sandbox.State{
+			s2.ID: {Status: sandbox.Running, Control: true, Paused: true},
+		})
 	})
-	m.Page.Set(PageSandboxes)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Page, PageSandboxes) })
 	p.Frame()
-	if got := ggui.Peek(m.Running); got != 0 {
+	if got := snapshot(m.Running); got != 0 {
 		t.Errorf("Running with only paused = %d, want 0", got)
 	}
-	if !ggui.Untrack(m.sandboxUsageShown) {
+	if !compute(m.sandboxUsageShown) {
 		t.Error("sandboxUsageShown should be true while a paused sandbox is active")
 	}
 
 	// Palette finds the paused sandbox when searching "paused".
-	m.PaletteOpen.Set(true)
-	m.PaletteQuery.Set("paused")
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteQuery, "paused") })
 	p.Frame()
 	found := false
 	for _, n := range p.Semantics().All() {

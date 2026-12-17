@@ -186,9 +186,9 @@ func guestCPUPercent(prev, cur rungv.Stats) (percent float64, ok bool) {
 
 // sandboxUsageShown reports whether a page that shows what sandboxes use
 // is on screen while one is active (including paused).
-func (m *Model) sandboxUsageShown() bool {
-	p := m.Page.Get()
-	return (sandboxesPages(p) || p == PageDashboard) && m.Active.Get() > 0
+func (m *Model) sandboxUsageShown(r ggui.Read) bool {
+	p := r.Get(m.Page)
+	return (sandboxesPages(p) || p == PageDashboard) && r.Get(m.Active) > 0
 }
 
 // usageInterval is how often what runs is sampled while a page shows it,
@@ -200,13 +200,13 @@ const usageInterval = 3 * time.Second
 // to host procstat on error); others use host procstat. A sandbox with no
 // sample before is sampled twice, half a second apart, so its CPU shows at
 // once. Asked for while a sampling runs, it does nothing: the next tick is soon.
-func (m *Model) LoadSandboxUsage() {
+func (m *Model) LoadSandboxUsage(uc ggui.UI) {
 	if m.Offline || m.sandboxUsageLoading {
 		return
 	}
-	if !ggui.Untrack(m.sandboxUsageShown) {
+	if !compute(m.sandboxUsageShown) {
 		m.sandboxSamples = nil
-		m.SandboxUsage.Set(nil)
+		uc.Set(m.SandboxUsage, nil)
 		return
 	}
 	type target struct {
@@ -216,7 +216,7 @@ func (m *Model) LoadSandboxUsage() {
 	}
 	var targets []target
 	// What extensions run in is listed with the rest, and so is what it uses.
-	for _, r := range slices.Concat(ggui.Peek(m.Rows), ggui.Peek(m.ExtRows)) {
+	for _, r := range slices.Concat(uc.Peek(m.Rows), uc.Peek(m.ExtRows)) {
 		if !r.State.Status.Active() {
 			continue
 		}
@@ -339,11 +339,11 @@ func (m *Model) LoadSandboxUsage() {
 			procGot, procErr = procstat.Read(fallbackList)
 		}
 		return nil
-	}, func(error) {
+	}, func(uc ggui.UI, _ error) {
 		m.sandboxUsageLoading = false
-		if !ggui.Untrack(m.sandboxUsageShown) || (len(guestGot) == 0 && procErr != nil) {
+		if !compute(m.sandboxUsageShown) || (len(guestGot) == 0 && procErr != nil) {
 			m.sandboxSamples = nil
-			m.SandboxUsage.Set(nil)
+			uc.Set(m.SandboxUsage, nil)
 			return
 		}
 		samples := map[string]sandboxSample{}
@@ -385,7 +385,7 @@ func (m *Model) LoadSandboxUsage() {
 			usage[t.id] = u
 		}
 		m.sandboxSamples = samples
-		m.SandboxUsage.Set(usage)
+		uc.Set(m.SandboxUsage, usage)
 	})
 }
 
@@ -395,8 +395,8 @@ func (m *Model) followSandboxUsage() {
 	if m.Offline {
 		return
 	}
-	every := ggui.Derived(func() time.Duration {
-		if m.sandboxUsageShown() {
+	every := ggui.Derived(func(r ggui.Read) time.Duration {
+		if m.sandboxUsageShown(r) {
 			return usageInterval
 		}
 		return 0
@@ -408,32 +408,32 @@ func (m *Model) followSandboxUsage() {
 
 // containerUsageShown reports whether the Containers page is on screen
 // while the engine runs.
-func (m *Model) containerUsageShown() bool {
-	p := m.Page.Get()
-	return (sandboxesPages(p) || p == PageDashboard) && m.ContainersOpen.Get()
+func (m *Model) containerUsageShown(r ggui.Read) bool {
+	p := r.Get(m.Page)
+	return (sandboxesPages(p) || p == PageDashboard) && r.Get(m.ContainersOpen)
 }
 
 // LoadContainerUsage reads what the engine's running containers use,
 // while the Containers page shows them: a container with no sample before
 // has the engine take two, so its CPU shows at once. Asked for while a
 // reading runs, it does nothing: the next tick is soon.
-func (m *Model) LoadContainerUsage() {
+func (m *Model) LoadContainerUsage(uc ggui.UI) {
 	if m.Offline || m.containerUsageLoading {
 		return
 	}
-	if !ggui.Untrack(m.containerUsageShown) {
+	if !compute(m.containerUsageShown) {
 		m.containerStats = nil
-		m.ContainerUsage.Set(nil)
+		uc.Set(m.ContainerUsage, nil)
 		return
 	}
 	var ids []string
-	for _, c := range ggui.Peek(m.DockerContainers).Items {
+	for _, c := range uc.Peek(m.DockerContainers).Items {
 		if c.State == "running" || c.State == "paused" {
 			ids = append(ids, c.ID)
 		}
 	}
 	prev := m.containerStats
-	host := m.dockerBackendHost()
+	host := compute(func(r ggui.Read) string { return m.dockerBackendHost(r) })
 	m.containerUsageLoading = true
 	got := map[string]dockerapi.Stats{}
 	m.async(func(ctx context.Context) error {
@@ -462,11 +462,11 @@ func (m *Model) LoadContainerUsage() {
 		}
 		wg.Wait()
 		return nil
-	}, func(error) {
+	}, func(uc ggui.UI, _ error) {
 		m.containerUsageLoading = false
-		if !ggui.Untrack(m.containerUsageShown) {
+		if !compute(m.containerUsageShown) {
 			m.containerStats = nil
-			m.ContainerUsage.Set(nil)
+			uc.Set(m.ContainerUsage, nil)
 			return
 		}
 		usage := make(map[string]Usage, len(got))
@@ -482,7 +482,7 @@ func (m *Model) LoadContainerUsage() {
 			usage[id] = u
 		}
 		m.containerStats = got
-		m.ContainerUsage.Set(usage)
+		uc.Set(m.ContainerUsage, usage)
 	})
 }
 
@@ -493,8 +493,8 @@ func (m *Model) followContainerUsage() {
 	if m.Offline {
 		return
 	}
-	every := ggui.Derived(func() time.Duration {
-		if m.containerUsageShown() {
+	every := ggui.Derived(func(r ggui.Read) time.Duration {
+		if m.containerUsageShown(r) {
 			return usageInterval
 		}
 		return 0
@@ -506,8 +506,8 @@ func (m *Model) followContainerUsage() {
 
 // wantsPodUsage reports whether what the pods use is read with them: while
 // the Pods view shows them and the cluster is open.
-func (m *Model) wantsPodUsage() bool {
-	return m.Page.Get() == PagePods && m.PodsOpen.Get()
+func (m *Model) wantsPodUsage(u ggui.UI) bool {
+	return u.Peek(m.Page) == PagePods && u.Peek(m.PodsOpen)
 }
 
 // ---- Showing ------------------------------------------------------------

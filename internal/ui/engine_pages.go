@@ -84,9 +84,9 @@ type gateWords struct {
 func engineNotRunning(m *Model, g engineGate, w gateWords) ggui.Widget {
 	media := glyph(w.icon, 32).Color(colorGray)
 	start := func(label string) *ui.ButtonWidget {
-		return ui.Button(label, func() { m.CreateFromRecipe(w.recipe) }).Icon(glyph(lucide.Play, 16))
+		return ui.Button(label, func(u ggui.UI) { m.CreateFromRecipe(u, w.recipe) }).Leading(glyph(lucide.Play, 16))
 	}
-	open := ui.Button(w.openPage, func() { m.Go(w.page) }).Outline()
+	open := ui.Button(w.openPage, func(u ggui.UI) { m.Go(u, w.page) }).Outline()
 	switch g.stage {
 	case engineNotSetUp:
 		return ui.EmptyState(w.notSetUp[0], w.notSetUp[1]).
@@ -95,7 +95,7 @@ func engineNotRunning(m *Model, g engineGate, w gateWords) ggui.Widget {
 		return ui.EmptyState(w.starting[0], w.starting[1]).
 			Media(ui.Spinner().Size(28).Color(colorAmber)).Action(open).Outline()
 	case enginePaused:
-		resume := ui.Button(w.resume, func() { m.ResumeSandbox(g.id) }).Icon(glyph(lucide.Play, 16))
+		resume := ui.Button(w.resume, func(u ggui.UI) { m.ResumeSandbox(u, g.id) }).Leading(glyph(lucide.Play, 16))
 		return ui.EmptyState(w.paused[0], w.paused[1]).
 			Media(media).Action(widget.Row(resume, open).Gap(8)).Outline()
 	}
@@ -192,9 +192,9 @@ func runningBadge(n ggui.Readable[int], words func(n int) string) ggui.Widget {
 // poll runs load at once whenever every changes, as when an engine has
 // just come up or stopped or a page that shows what it runs opens, and
 // tick every so often after, while every is not zero.
-func (m *Model) poll(every ggui.Readable[time.Duration], load, tick func()) {
-	ggui.Effect(func() ggui.Cleanup {
-		d := every.Get()
+func (m *Model) poll(every ggui.Readable[time.Duration], load, tick func(ggui.UI)) {
+	m.effect(func(r ggui.Read) ggui.Cleanup {
+		d := r.Get(every)
 		m.post(load)
 		if d == 0 {
 			return nil
@@ -219,28 +219,30 @@ func (m *Model) poll(every ggui.Readable[time.Duration], load, tick func()) {
 // followLogs reads a container's logs when they come on screen, and when
 // another's take their place: shown is the one on screen, or "" for none.
 // With no container left to show, as when the engine stops, the lines go.
-func (m *Model) followLogs(shown, id ggui.Readable[string], load func(), logs *ggui.StateValue[ContainerLogs]) {
-	ggui.Watch(shown, func(shown string) {
+func (m *Model) followLogs(shown, id ggui.Readable[string], load func(ggui.UI), logs *ggui.StateValue[ContainerLogs]) {
+	m.watch(shown, func(u ggui.UI, shown string) ggui.Cleanup {
 		if shown != "" {
-			load()
+			load(u)
 		}
+		return nil
 	})
-	ggui.Watch(id, func(id string) {
+	m.watch(id, func(u ggui.UI, id string) ggui.Cleanup {
 		if id == "" {
-			logs.Set(ContainerLogs{})
+			u.Set(logs, ContainerLogs{})
 		}
+		return nil
 	})
 }
 
 // recipePageInterval is how often what runs in a recipe's engine is read
 // while the engine runs: often while a page shows it, now and then for the
 // menus and the sidebar otherwise, and not at all while it is stopped.
-func (m *Model) recipePageInterval(recipe string, pages ...string) time.Duration {
-	row, ok := m.RecipeSandbox(m.Rows.Get(), recipe)
+func (m *Model) recipePageInterval(r ggui.Read, recipe string, pages ...string) time.Duration {
+	row, ok := m.RecipeSandbox(r.Get(m.Rows), recipe)
 	if !ok || row.State.Status != sandbox.Running || row.State.Paused {
 		return 0
 	}
-	page := m.Page.Get()
+	page := r.Get(m.Page)
 	if slices.Contains(pages, page) {
 		return 3 * time.Second
 	}

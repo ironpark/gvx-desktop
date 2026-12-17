@@ -70,29 +70,29 @@ func sandboxPauseAction(st sandbox.State) string {
 
 func rowMenu(m *Model, r Row) ggui.Widget {
 	id := r.Spec.ID
-	entries := []ggui.Widget{
-		ui.MenuItem(tr("Logs"), func() { m.ShowSandbox(id, 0) }),
-		ui.MenuItem(tr("Edit…"), func() { m.EditSandbox(id) }),
-		ui.MenuItem(tr("Duplicate…"), func() { m.Duplicate(id) }),
-		ui.MenuItem(tr("Copy command line"), func() { m.Copy(r.Spec.CommandLine(m.previewPaths()), tr("rungvx command line")) }),
+	entries := []ui.MenuEntry{
+		ui.MenuItem(tr("Logs"), func(u ggui.UI) { m.ShowSandbox(u, id, 0) }),
+		ui.MenuItem(tr("Edit…"), func(u ggui.UI) { m.EditSandbox(u, id) }),
+		ui.MenuItem(tr("Duplicate…"), func(u ggui.UI) { m.Duplicate(u, id) }),
+		ui.MenuItem(tr("Copy command line"), func(u ggui.UI) { m.Copy(u, r.Spec.CommandLine(m.previewPaths()), tr("rungvx command line")) }),
 	}
 	switch sandboxPauseAction(r.State) {
 	case "pause":
-		entries = append(entries, ui.MenuItem(tr("Pause"), func() { m.PauseSandbox(id) }))
+		entries = append(entries, ui.MenuItem(tr("Pause"), func(u ggui.UI) { m.PauseSandbox(u, id) }))
 	case "resume":
-		entries = append(entries, ui.MenuItem(tr("Resume"), func() { m.ResumeSandbox(id) }))
+		entries = append(entries, ui.MenuItem(tr("Resume"), func(u ggui.UI) { m.ResumeSandbox(u, id) }))
 	}
 	if r.State.Status == sandbox.Running && !r.State.Paused {
-		entries = append(entries, ui.MenuItem(tr("Restart"), func() { m.RestartSandbox(id) }))
+		entries = append(entries, ui.MenuItem(tr("Restart"), func(ggui.UI) { m.RestartSandbox(id) }))
 	}
 	if r.State.Status.Active() && r.State.Control {
-		entries = append(entries, ui.MenuSub(tr("Sentry log level"),
-			ui.MenuItem(tr("Warning"), func() { m.SetSandboxLogLevel(id, "warning") }),
-			ui.MenuItem(tr("Info"), func() { m.SetSandboxLogLevel(id, "info") }),
-			ui.MenuItem(tr("Debug"), func() { m.SetSandboxLogLevel(id, "debug") }),
+		entries = append(entries, ui.Submenu(tr("Sentry log level"),
+			ui.MenuItem(tr("Warning"), func(u ggui.UI) { m.SetSandboxLogLevel(u, id, "warning") }),
+			ui.MenuItem(tr("Info"), func(u ggui.UI) { m.SetSandboxLogLevel(u, id, "info") }),
+			ui.MenuItem(tr("Debug"), func(u ggui.UI) { m.SetSandboxLogLevel(u, id, "debug") }),
 		))
 	}
-	entries = append(entries, ui.MenuSeparator(), ui.MenuItem(tr("Delete…"), func() { m.AskDelete(id) }).Destructive())
+	entries = append(entries, ui.MenuSeparator(), ui.MenuItem(tr("Delete…"), func(u ggui.UI) { m.AskDelete(u, id) }).Destructive())
 	return moreMenu(tr("More actions for %s", r.Spec.Name), entries...)
 }
 
@@ -138,22 +138,22 @@ func detailHeader(m *Model, r Row) ggui.Widget {
 		actions = append(actions, ui.Button(tr("Stopping…"), nil).Outline().Disabled(true))
 	case st.Status.Active() && st.Paused:
 		actions = append(actions,
-			ui.Button(tr("Resume"), func() { m.ResumeSandbox(id) }).Icon(glyph(lucide.Play, 14)),
-			ui.Button(tr("Stop"), func() { m.StopSandbox(id) }).Outline().Icon(glyph(lucide.Square, 14)),
+			ui.Button(tr("Resume"), func(u ggui.UI) { m.ResumeSandbox(u, id) }).Leading(glyph(lucide.Play, 14)),
+			ui.Button(tr("Stop"), func(u ggui.UI) { m.StopSandbox(u, id) }).Outline().Leading(glyph(lucide.Square, 14)),
 		)
 	case st.Status.Active():
 		if st.Control {
-			actions = append(actions, ui.Button(tr("Pause"), func() { m.PauseSandbox(id) }).Outline().Icon(glyph(lucide.Pause, 14)))
+			actions = append(actions, ui.Button(tr("Pause"), func(u ggui.UI) { m.PauseSandbox(u, id) }).Outline().Leading(glyph(lucide.Pause, 14)))
 		}
 		actions = append(actions,
-			ui.Button(tr("Stop"), func() { m.StopSandbox(id) }).Outline().Icon(glyph(lucide.Square, 14)),
-			ui.Button(tr("Restart"), func() { m.RestartSandbox(id) }).Outline().Icon(glyph(lucide.RotateCcw, 14)),
+			ui.Button(tr("Stop"), func(u ggui.UI) { m.StopSandbox(u, id) }).Outline().Leading(glyph(lucide.Square, 14)),
+			ui.Button(tr("Restart"), func(ggui.UI) { m.RestartSandbox(id) }).Outline().Leading(glyph(lucide.RotateCcw, 14)),
 		)
 	default:
-		actions = append(actions, ui.Button(tr("Start"), func() { m.StartSandbox(id) }).Icon(glyph(lucide.Play, 14)))
+		actions = append(actions, ui.Button(tr("Start"), func(u ggui.UI) { m.StartSandbox(u, id) }).Leading(glyph(lucide.Play, 14)))
 	}
 	actions = append(actions,
-		ui.Button(tr("Edit"), func() { m.EditSandbox(id) }).Outline().Icon(glyph(lucide.Pencil, 14)),
+		ui.Button(tr("Edit"), func(u ggui.UI) { m.EditSandbox(u, id) }).Outline().Leading(glyph(lucide.Pencil, 14)),
 		rowMenu(m, r),
 	)
 	meta := []string{r.Spec.Image}
@@ -171,7 +171,7 @@ func detailHeader(m *Model, r Row) ggui.Widget {
 		return usageOf(u, ok && st.Status.Active())
 	}))
 	state := widget.Row(statusLabel(st), usage).Gap(12).Align(widget.AlignCenter)
-	return sheetHead(r.Spec.Name, state, quietText(ggui.Derived(func() string { return strings.Join(meta, " · ") })), actions...)
+	return sheetHead(r.Spec.Name, state, quietText(ggui.Derived(func(ggui.Read) string { return strings.Join(meta, " · ") })), actions...)
 }
 
 // sandboxProblem says why a sandbox failed, under its head.
@@ -206,21 +206,21 @@ func logsView(m *Model, current ggui.Readable[Row]) ggui.Widget {
 	return ggui.View(mode, func(showDmesg bool) ggui.Widget {
 		switchBtn := ggui.If(hasCtrl, func() ggui.Widget {
 			if showDmesg {
-				return ui.Button(tr("Output"), func() { m.DmesgMode.Set(false) }).Outline().Size(ui.ButtonExtraSmall)
+				return ui.Button(tr("Output"), func(u ggui.UI) { u.Set(m.DmesgMode, false) }).Outline().Size(ui.ButtonExtraSmall)
 			}
-			return ui.Button(tr("Kernel (dmesg)"), func() {
-				m.DmesgMode.Set(true)
-				m.LoadSandboxDmesg(ggui.Peek(m.Selected))
+			return ui.Button(tr("Kernel (dmesg)"), func(u ggui.UI) {
+				u.Set(m.DmesgMode, true)
+				m.LoadSandboxDmesg(u, u.Peek(m.Selected))
 			}).Outline().Size(ui.ButtonExtraSmall)
 		})
 		if showDmesg {
 			return logViewer(m, m.DmesgLines, tr("No kernel log entries."),
 				switchBtn,
-				tip(iconButton(lucide.RefreshCw, tr("Refresh kernel logs"), func() { m.LoadSandboxDmesg(ggui.Peek(m.Selected)) }).BindDisabled(m.DmesgLoading), tr("Refresh")))
+				tip(iconButton(lucide.RefreshCw, tr("Refresh kernel logs"), func(u ggui.UI) { m.LoadSandboxDmesg(u, u.Peek(m.Selected)) }).BindDisabled(m.DmesgLoading), tr("Refresh")))
 		}
 		return logViewer(m, m.Logs, tr("No output yet. Start the sandbox to see what it writes."),
 			switchBtn,
-			tip(iconButton(lucide.Eraser, tr("Clear logs"), func() { m.ClearLogs(ggui.Peek(m.Selected)) }), tr("Clear")))
+			tip(iconButton(lucide.Eraser, tr("Clear logs"), func(u ggui.UI) { m.ClearLogs(u, u.Peek(m.Selected)) }), tr("Clear")))
 	})
 }
 
@@ -288,7 +288,7 @@ func logViewer(m *Model, lines ggui.Readable[[]sandbox.LogLine], empty string, a
 		return widget.Scroll(body).FollowEnd().Gutter()
 	})
 	clearFilter := ggui.If(ggui.Map(filter, func(s string) bool { return s != "" }), func() ggui.Widget {
-		return iconButton(lucide.X, tr("Clear the filter"), func() { filter.Set("") })
+		return iconButton(lucide.X, tr("Clear the filter"), func(u ggui.UI) { u.Set(filter, "") })
 	})
 	lineCount := ui.CaptionOf(ggui.Combine(shown, lines, func(s, all []sandbox.LogLine) string {
 		if len(s) == len(all) {
@@ -297,7 +297,7 @@ func logViewer(m *Model, lines ggui.Readable[[]sandbox.LogLine], empty string, a
 		return tr("%d of %d", len(s), len(all))
 	})).Size(12).NoWrap()
 	wrapBtn := ggui.View(wrap, func(on bool) ggui.Widget {
-		b := ui.ButtonWith(glyph(lucide.TextWrap, 15), func() { wrap.Set(!on) }).Name(tr("Wrap lines")).Size(ui.ButtonIconSmall)
+		b := ui.ButtonWith(glyph(lucide.TextWrap, 15), func(u ggui.UI) { u.Set(wrap, !on) }).Name(tr("Wrap lines")).Size(ui.ButtonIconSmall)
 		if on {
 			b = b.Secondary()
 		} else {
@@ -311,20 +311,20 @@ func logViewer(m *Model, lines ggui.Readable[[]sandbox.LogLine], empty string, a
 		widget.Spacer(),
 		lineCount,
 		wrapBtn,
-		tip(iconButton(lucide.Copy, tr("Copy logs"), func() {
+		tip(iconButton(lucide.Copy, tr("Copy logs"), func(u ggui.UI) {
 			var b strings.Builder
-			for _, l := range ggui.Peek(shown) {
+			for _, l := range u.Peek(shown) {
 				b.WriteString(l.Text)
 				b.WriteByte('\n')
 			}
-			m.Copy(b.String(), tr("The visible log lines are on the clipboard."))
+			m.Copy(u, b.String(), tr("The visible log lines are on the clipboard."))
 		}), tr("Copy")),
 	}
 	toolbar := widget.Row(append(bar, actions...)...).Gap(6).Align(widget.AlignCenter)
 	// The lines take what the sheet has left under the toolbar.
 	return widget.Column(
 		toolbar,
-		widget.Expanded(widget.Box(list).Radius(8).Border(1, colorBorder).Fill(colorSurfaceInset)),
+		widget.Expanded(widget.Box(list).Radius(8).Outline(1, colorBorder).Fill(colorSurfaceInset)),
 	).Gap(10).Stretch()
 }
 
@@ -348,18 +348,18 @@ func connectView(m *Model, r Row) ggui.Widget {
 			if src := portSourceLabel(p.Source); src != "" {
 				label += " · " + src
 			}
-			var act ggui.Widget = widget.Box()
+			var act ggui.Widget = widget.EmptyBox()
 			if dh := p.DockerHost(); dh != "" {
 				// A Docker engine in the guest: what a docker CLI here needs to reach it.
 				line := dockerHostLine(dh)
-				act = ui.Button(tr("Copy DOCKER_HOST"), func() { m.Copy(line, line) }).Outline().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.Copy, 12))
+				act = ui.Button(tr("Copy DOCKER_HOST"), func(u ggui.UI) { m.Copy(u, line, line) }).Outline().Size(ui.ButtonExtraSmall).Leading(glyph(lucide.Copy, 12))
 			} else if url := p.URL(); url != "" {
 				act = widget.Row(
-					ui.Button(tr("Open"), func() { m.Open(url) }).Outline().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.ExternalLink, 12)),
-					iconButton(lucide.Copy, tr("Copy address"), func() { m.Copy(url, url) }),
+					ui.Button(tr("Open"), func(u ggui.UI) { m.Open(u, url) }).Outline().Size(ui.ButtonExtraSmall).Leading(glyph(lucide.ExternalLink, 12)),
+					iconButton(lucide.Copy, tr("Copy address"), func(u ggui.UI) { m.Copy(u, url, url) }),
 				).Gap(4)
 			} else {
-				act = iconButton(lucide.Copy, tr("Copy address"), func() { m.Copy(p.Host, p.Host) })
+				act = iconButton(lucide.Copy, tr("Copy address"), func(u ggui.UI) { m.Copy(u, p.Host, p.Host) })
 			}
 			parts = append(parts, widget.Row(glyph(lucide.Plug, 14).Color(colorGreen), widget.Expanded(ui.Mono(label).Size(12)), act).Gap(10).Align(widget.AlignCenter))
 		}
@@ -383,7 +383,7 @@ func connectView(m *Model, r Row) ggui.Widget {
 	if r.Spec.Workspace != "" {
 		parts = append(parts, sectionTitle(tr("Workspace"), tr("Mounted at /workspace in the guest.")),
 			widget.Row(widget.Expanded(ui.Mono(rungv.ExpandHome(r.Spec.Workspace)).Size(12)),
-				ui.Button(tr("Reveal"), func() { m.Open(rungv.ExpandHome(r.Spec.Workspace)) }).Outline().Size(ui.ButtonExtraSmall)).Gap(8).Align(widget.AlignCenter))
+				ui.Button(tr("Reveal"), func(u ggui.UI) { m.Open(u, rungv.ExpandHome(r.Spec.Workspace)) }).Outline().Size(ui.ButtonExtraSmall)).Gap(8).Align(widget.AlignCenter))
 	}
 	return widget.Padding(widget.Column(parts...).Gap(10).Stretch(), 8, 0)
 }
@@ -399,8 +399,8 @@ func kubeConnect(m *Model, r Row) ggui.Widget {
 			}
 		}),
 		widget.Row(
-			ui.Button(tr("Reveal kubeconfig"), func() { m.Open(cfg) }).Outline().Size(ui.ButtonSmall),
-			ui.Button(tr("Open Kubernetes page"), func() { m.Go(PageKubernetes) }).Outline().Size(ui.ButtonSmall),
+			ui.Button(tr("Reveal kubeconfig"), func(u ggui.UI) { m.Open(u, cfg) }).Outline().Size(ui.ButtonSmall),
+			ui.Button(tr("Open Kubernetes page"), func(u ggui.UI) { m.Go(u, PageKubernetes) }).Outline().Size(ui.ButtonSmall),
 		).Gap(8),
 		ui.Divider(),
 	).Gap(10).Stretch()
@@ -419,7 +419,7 @@ func registryConnect(m *Model, r Row) ggui.Widget {
 		copyable(m, "kubectl create deployment app --image="+host+"/app:dev", tr("example deployment")),
 		sectionTitle(tr("From tools on this computer"), tr("Tools that run here, not in a sandbox, reach the registry as %s.", local)),
 		widget.Row(
-			ui.Button(tr("List images"), func() { m.Open(catalog) }).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.ExternalLink, 14)).Disabled(r.State.Status != sandbox.Running || r.State.Paused),
+			ui.Button(tr("List images"), func(u ggui.UI) { m.Open(u, catalog) }).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.ExternalLink, 14)).Disabled(r.State.Status != sandbox.Running || r.State.Paused),
 		).Gap(8),
 		ui.Divider(),
 	).Gap(10).Stretch()
@@ -583,10 +583,10 @@ func sandboxSnapshots(m *Model, r Row) ggui.Widget {
 				ui.Alert(tr("Snapshots are off for this sandbox"),
 					tr("A snapshot needs a control socket and a bundle directory opened before the guest starts. Turn snapshots on, then restart the sandbox.")).
 					Icon(icons.Info).
-					Action(ui.Button(tr("Turn on"), func() {
+					Action(ui.Button(tr("Turn on"), func(u ggui.UI) {
 						spec := r.Spec.Clone()
 						spec.Checkpoint = true
-						m.OpenEditor(spec)
+						m.OpenEditor(u, spec)
 					}).Size(ui.ButtonExtraSmall).Outline()),
 				snapshotList(m, snaps, false, ggui.Const("")),
 			).Gap(12).Stretch(), 8, 0)
@@ -594,8 +594,8 @@ func sandboxSnapshots(m *Model, r Row) ggui.Widget {
 		running := r.State.Status.Active() && r.State.Status != sandbox.Stopping && !r.State.Paused && (r.Spec.Checkpoint || r.State.CheckpointStream)
 		return widget.Padding(widget.Column(
 			widget.Row(
-				ui.Button(tr("Snapshot and stop"), func() { m.Checkpoint(id, false) }).Disabled(!running).Icon(glyph(lucide.Camera, 14)),
-				ui.Button(tr("Snapshot, keep running"), func() { m.Checkpoint(id, true) }).Outline().Disabled(!running),
+				ui.Button(tr("Snapshot and stop"), func(u ggui.UI) { m.Checkpoint(u, id, false) }).Disabled(!running).Leading(glyph(lucide.Camera, 14)),
+				ui.Button(tr("Snapshot, keep running"), func(u ggui.UI) { m.Checkpoint(u, id, true) }).Outline().Disabled(!running),
 			).Gap(8),
 			ui.Caption(tr("A snapshot holds the task graph, memory pages, volumes and network namespaces. Restoring needs the same mounts, which this sandbox's settings provide.")),
 			snapshotList(m, snaps, false, ggui.Const(tr("No snapshots yet."))),
@@ -609,8 +609,8 @@ func snapshotList(m *Model, snaps ggui.Readable[[]sandbox.Snapshot], showSandbox
 
 func snapshotListWithSelection(m *Model, snaps ggui.Readable[[]sandbox.Snapshot], showSandbox bool, emptyText ggui.Readable[string], sel *ggui.StateValue[map[string]bool]) ggui.Widget {
 	render := func(specNames map[string]string) ggui.Widget {
-		return widget.EachKeyed(snaps, func(s sandbox.Snapshot) string { return s.Dir }, func(row widget.EachItem[sandbox.Snapshot]) ggui.Widget {
-			s := row.Initial()
+		return widget.EachKeyed(snaps, func(s sandbox.Snapshot) string { return s.Dir }, func(_ ggui.Build, _ string, row ggui.Source[sandbox.Snapshot]) ggui.Widget {
+			s := snapshot(row)
 			title := s.Time.Format(tr("Jan 2, 15:04:05"))
 			desc := formatBytes(s.Size)
 			if s.CPUProfile != "" {
@@ -627,18 +627,18 @@ func snapshotListWithSelection(m *Model, snaps ggui.Readable[[]sandbox.Snapshot]
 			if sel != nil {
 				dir := s.Dir
 				cb := quietTableCheckbox(ui.Checkbox(ggui.Bind(
-					func() bool { return sel.Get()[dir] },
-					func(on bool) { toggleSelectionKey(sel, dir, on) },
+					func(r ggui.Read) bool { return r.Get(sel)[dir] },
+					func(u ggui.UI, on bool) { toggleSelectionKey(u, sel, dir, on) },
 				), "").Name(tr("Select %s", title)))
 				media = widget.Row(cb, media).Gap(8).Align(widget.AlignCenter)
 			}
 			return ui.Item(title, desc+" · "+s.Dir).
 				Media(media).
 				Action(widget.Row(
-					ui.Button(tr("Restore"), func() { m.Restore(s) }).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.RotateCcw, 14)),
-					tip(iconButton(lucide.Upload, tr("Export snapshot"), func() { exportSnapshot(m, s) }), tr("Export to a file, for another computer")),
-					tip(iconButton(lucide.FolderOpen, tr("Reveal"), func() { m.Open(s.Dir) }), tr("Reveal in file manager")),
-					tip(iconButton(lucide.Trash, tr("Delete snapshot"), func() { m.DeleteSnapshot(s) }), tr("Delete snapshot")),
+					ui.Button(tr("Restore"), func(u ggui.UI) { m.Restore(u, s) }).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.RotateCcw, 14)),
+					tip(iconButton(lucide.Upload, tr("Export snapshot"), func(u ggui.UI) { exportSnapshot(u, m, s) }), tr("Export to a file, for another computer")),
+					tip(iconButton(lucide.FolderOpen, tr("Reveal"), func(u ggui.UI) { m.Open(u, s.Dir) }), tr("Reveal in file manager")),
+					tip(iconButton(lucide.Trash, tr("Delete snapshot"), func(u ggui.UI) { m.DeleteSnapshot(u, s) }), tr("Delete snapshot")),
 				).Gap(4).Align(widget.AlignCenter)).Outline().Small()
 		}).Gap(8).Else(func() ggui.Widget {
 			return ui.CaptionOf(emptyText)
@@ -663,26 +663,26 @@ func snapshotFiles() []platform.FileFilter {
 }
 
 // exportSnapshot asks where to write a snapshot's file, and writes it.
-func exportSnapshot(m *Model, s sandbox.Snapshot) {
+func exportSnapshot(u ggui.UI, m *Model, s sandbox.Snapshot) {
 	host := ggui.CurrentHost()
 	name := m.SnapshotFileName(s)
-	ggui.Async(func() (string, error) {
+	ask(u, func() (string, error) {
 		return host.Dialogs().SaveFile(platform.FileDialog{Title: tr("Export snapshot"), FileName: name, Filters: snapshotFiles()})
-	}, func(path string, err error) {
+	}, func(u ggui.UI, path string, err error) {
 		if err == nil && path != "" {
-			m.ExportSnapshot(s, path)
+			m.ExportSnapshot(u, s, path)
 		}
 	})
 }
 
 // importSnapshot asks for a snapshot file, and asks before importing it.
-func importSnapshot(m *Model) {
+func importSnapshot(u ggui.UI, m *Model) {
 	host := ggui.CurrentHost()
-	ggui.Async(func() (string, error) {
+	ask(u, func() (string, error) {
 		return host.Dialogs().OpenFile(platform.FileDialog{Title: tr("Import snapshot"), Filters: snapshotFiles()})
-	}, func(path string, err error) {
+	}, func(u ggui.UI, path string, err error) {
 		if err == nil && path != "" {
-			m.AskImportSnapshot(path)
+			m.AskImportSnapshot(u, path)
 		}
 	})
 }

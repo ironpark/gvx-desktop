@@ -303,51 +303,51 @@ func formatOverview(tiles []Tile) string {
 
 // EditOverview starts changing the Overview page's tiles. What it held is
 // kept until Done, for Cancel to put back.
-func (m *Model) EditOverview() {
-	if ggui.Peek(m.OverviewEdit) {
+func (m *Model) EditOverview(u ggui.UI) {
+	if u.Peek(m.OverviewEdit) {
 		return
 	}
-	m.overviewBefore = slices.Clone(ggui.Peek(m.Overview))
+	m.overviewBefore = slices.Clone(u.Peek(m.Overview))
 	m.overviewAt = map[string]int{}
-	m.OverviewEdit.Set(true)
+	u.Set(m.OverviewEdit, true)
 }
 
 // DoneOverview keeps the page as it was changed.
-func (m *Model) DoneOverview() {
-	if !ggui.Peek(m.OverviewEdit) {
+func (m *Model) DoneOverview(u ggui.UI) {
+	if !u.Peek(m.OverviewEdit) {
 		return
 	}
-	m.OverviewEdit.Set(false)
-	line := formatOverview(ggui.Peek(m.Overview))
-	if ggui.Peek(m.Settings).Overview != line {
-		m.UpdateSettings(func(s *store.Settings) { s.Overview = line })
+	u.Set(m.OverviewEdit, false)
+	line := formatOverview(u.Peek(m.Overview))
+	if u.Peek(m.Settings).Overview != line {
+		m.UpdateSettings(u, func(s *store.Settings) { s.Overview = line })
 	}
 }
 
 // CancelOverview puts the page back as it was when EditOverview began.
-func (m *Model) CancelOverview() {
-	if !ggui.Peek(m.OverviewEdit) {
+func (m *Model) CancelOverview(u ggui.UI) {
+	if !u.Peek(m.OverviewEdit) {
 		return
 	}
-	m.Overview.Set(m.overviewBefore)
-	m.OverviewEdit.Set(false)
+	u.Set(m.Overview, m.overviewBefore)
+	u.Set(m.OverviewEdit, false)
 }
 
 // ResetOverview makes the page the default one. It stays being edited, so
 // Cancel still undoes it.
-func (m *Model) ResetOverview() { m.Overview.Set(defaultOverview()) }
+func (m *Model) ResetOverview(u ggui.UI) { u.Set(m.Overview, defaultOverview()) }
 
 // ToggleTile takes the tile of a kind off the page, or puts it back where it
 // was taken from while this edit lasts, and at the end otherwise. Of a kind
 // the page holds several of, it adds one more.
-func (m *Model) ToggleTile(id string) {
+func (m *Model) ToggleTile(u ggui.UI, id string) {
 	if tileMulti(id) {
-		m.AddTile(id)
+		m.AddTile(u, id)
 		return
 	}
-	tiles := slices.Clone(ggui.Peek(m.Overview))
+	tiles := slices.Clone(u.Peek(m.Overview))
 	if tileAt(tiles, id) >= 0 {
-		m.RemoveTile(id)
+		m.RemoveTile(u, id)
 		return
 	}
 	at := slices.IndexFunc(overviewTiles, func(t Tile) bool { return t.ID == id })
@@ -362,14 +362,14 @@ func (m *Model) ToggleTile(id string) {
 	if !ok || to > len(tiles) {
 		to = len(tiles)
 	}
-	m.setOverview(slices.Insert(tiles, to, t))
+	m.setOverview(u, slices.Insert(tiles, to, t))
 }
 
 // AddTile puts one more tile of a kind the page holds several of at its
 // end, as the kind is at first: it is then set to show something else.
-func (m *Model) AddTile(id string) {
+func (m *Model) AddTile(u ggui.UI, id string) {
 	at := slices.IndexFunc(overviewTiles, func(t Tile) bool { return t.ID == id })
-	tiles := slices.Clone(ggui.Peek(m.Overview))
+	tiles := slices.Clone(u.Peek(m.Overview))
 	if at < 0 || !tileMulti(id) || len(tiles) >= overviewMost {
 		return
 	}
@@ -377,12 +377,12 @@ func (m *Model) AddTile(id string) {
 	for tileAt(tiles, t.Key()) >= 0 {
 		t.N++
 	}
-	m.setOverview(append(tiles, t))
+	m.setOverview(u, append(tiles, t))
 }
 
 // RemoveTile takes the tile of a key off the page.
-func (m *Model) RemoveTile(key string) {
-	tiles := slices.Clone(ggui.Peek(m.Overview))
+func (m *Model) RemoveTile(u ggui.UI, key string) {
+	tiles := slices.Clone(u.Peek(m.Overview))
 	at := tileAt(tiles, key)
 	if at < 0 {
 		return
@@ -390,26 +390,26 @@ func (m *Model) RemoveTile(key string) {
 	if m.overviewAt != nil {
 		m.overviewAt[key] = at
 	}
-	m.setOverview(slices.Delete(tiles, at, at+1))
+	m.setOverview(u, slices.Delete(tiles, at, at+1))
 }
 
 // setOverview makes the page tiles. While it is not being edited there is
 // no Done to keep it, so it is kept at once.
-func (m *Model) setOverview(tiles []Tile) {
-	m.Overview.Set(tiles)
-	if ggui.Peek(m.OverviewEdit) {
+func (m *Model) setOverview(u ggui.UI, tiles []Tile) {
+	u.Set(m.Overview, tiles)
+	if u.Peek(m.OverviewEdit) {
 		return
 	}
 	line := formatOverview(tiles)
-	if ggui.Peek(m.Settings).Overview != line {
-		m.UpdateSettings(func(s *store.Settings) { s.Overview = line })
+	if u.Peek(m.Settings).Overview != line {
+		m.UpdateSettings(u, func(s *store.Settings) { s.Overview = line })
 	}
 }
 
 // SetTileOption sets what the tile of a key shows for an option of its
 // kind.
-func (m *Model) SetTileOption(key, option, value string) {
-	tiles := slices.Clone(ggui.Peek(m.Overview))
+func (m *Model) SetTileOption(u ggui.UI, key, option, value string) {
+	tiles := slices.Clone(u.Peek(m.Overview))
 	at := tileAt(tiles, key)
 	if at < 0 {
 		return
@@ -419,13 +419,13 @@ func (m *Model) SetTileOption(key, option, value string) {
 		return
 	}
 	tiles[at] = next
-	m.setOverview(tiles)
+	m.setOverview(u, tiles)
 }
 
 // MoveTile puts a tile at index to of the page, counted as the page is
 // without it: 0 is first.
-func (m *Model) MoveTile(key string, to int) {
-	tiles := slices.Clone(ggui.Peek(m.Overview))
+func (m *Model) MoveTile(u ggui.UI, key string, to int) {
+	tiles := slices.Clone(u.Peek(m.Overview))
 	from := tileAt(tiles, key)
 	if from < 0 {
 		return
@@ -433,16 +433,16 @@ func (m *Model) MoveTile(key string, to int) {
 	t := tiles[from]
 	tiles = slices.Delete(tiles, from, from+1)
 	tiles = slices.Insert(tiles, max(0, min(to, len(tiles))), t)
-	m.Overview.Set(tiles)
+	u.Set(m.Overview, tiles)
 }
 
 // DropTile puts the tile of a key beside the tile at: before it, or after.
-func (m *Model) DropTile(key, at string, before bool) {
+func (m *Model) DropTile(u ggui.UI, key, at string, before bool) {
 	if key == at {
 		return
 	}
 	var rest []Tile
-	for _, t := range ggui.Peek(m.Overview) {
+	for _, t := range u.Peek(m.Overview) {
 		if t.Key() != key {
 			rest = append(rest, t)
 		}
@@ -454,19 +454,19 @@ func (m *Model) DropTile(key, at string, before bool) {
 	if !before {
 		to++
 	}
-	m.MoveTile(key, to)
+	m.MoveTile(u, key, to)
 }
 
 // SizeTile makes a tile a third, a half or all of the page wide.
-func (m *Model) SizeTile(key string, size rune) {
+func (m *Model) SizeTile(u ggui.UI, key string, size rune) {
 	if !slices.Contains(tileSizes, size) {
 		return
 	}
-	tiles := slices.Clone(ggui.Peek(m.Overview))
+	tiles := slices.Clone(u.Peek(m.Overview))
 	at := tileAt(tiles, key)
 	if at < 0 || tiles[at].Size == size {
 		return
 	}
 	tiles[at].Size = size
-	m.Overview.Set(tiles)
+	u.Set(m.Overview, tiles)
 }

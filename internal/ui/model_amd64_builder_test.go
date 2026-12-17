@@ -58,27 +58,31 @@ func TestAmd64BuilderSwitchGatingAndRequirementsUI(t *testing.T) {
 		return n.Disabled
 	}
 
-	m.Go(PageLabs)
-	m.Amd64Check.Set(Amd64CheckState{
-		Checked: true,
-		Result: vmhelper.CheckResult{
-			AppleSilicon:   true,
-			MacOS:          "15.4",
-			Virtualization: true,
-			Rosetta:        vmhelper.RosettaInstalled,
-		},
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageLabs) })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Amd64Check, Amd64CheckState{
+			Checked: true,
+			Result: vmhelper.CheckResult{
+				AppleSilicon:   true,
+				MacOS:          "15.4",
+				Virtualization: true,
+				Rosetta:        vmhelper.RosettaInstalled,
+			},
+		})
 	})
 	p.Frame()
 
 	// 1. Rosetta missing: switch stays disabled and offers Install Rosetta + CLI fallback.
-	m.Amd64Check.Set(Amd64CheckState{
-		Checked: true,
-		Result: vmhelper.CheckResult{
-			AppleSilicon:   true,
-			MacOS:          "15.4",
-			Virtualization: true,
-			Rosetta:        vmhelper.RosettaNotInstalled,
-		},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Amd64Check, Amd64CheckState{
+			Checked: true,
+			Result: vmhelper.CheckResult{
+				AppleSilicon:   true,
+				MacOS:          "15.4",
+				Virtualization: true,
+				Rosetta:        vmhelper.RosettaNotInstalled,
+			},
+		})
 	})
 	p.Frame()
 	if !switchDisabled() {
@@ -90,18 +94,20 @@ func TestAmd64BuilderSwitchGatingAndRequirementsUI(t *testing.T) {
 	if !shows("softwareupdate --install-rosetta") {
 		t.Errorf("missing softwareupdate --install-rosetta fallback:\n%s", p.Semantics())
 	}
-	m.SetAmd64Builds(true)
-	if ggui.Peek(m.Settings).Amd64Builds {
+	ggui.RunAction(func(u ggui.UI) { m.SetAmd64Builds(u, true) })
+	if snapshot(m.Settings).Amd64Builds {
 		t.Error("SetAmd64Builds(true) should be ignored when Rosetta is missing")
 	}
 
 	// 2. Not Apple silicon: switch disabled and feature marked unavailable.
-	m.Amd64Check.Set(Amd64CheckState{
-		Checked: true,
-		Result: vmhelper.CheckResult{
-			AppleSilicon: false,
-			Rosetta:      vmhelper.RosettaNotSupported,
-		},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Amd64Check, Amd64CheckState{
+			Checked: true,
+			Result: vmhelper.CheckResult{
+				AppleSilicon: false,
+				Rosetta:      vmhelper.RosettaNotSupported,
+			},
+		})
 	})
 	p.Frame()
 	if !switchDisabled() {
@@ -112,14 +118,16 @@ func TestAmd64BuilderSwitchGatingAndRequirementsUI(t *testing.T) {
 	}
 
 	// 3. macOS < 13: switch disabled and version requirement shown.
-	m.Amd64Check.Set(Amd64CheckState{
-		Checked: true,
-		Result: vmhelper.CheckResult{
-			AppleSilicon:   true,
-			MacOS:          "12.6",
-			Virtualization: true,
-			Rosetta:        vmhelper.RosettaNotSupported,
-		},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Amd64Check, Amd64CheckState{
+			Checked: true,
+			Result: vmhelper.CheckResult{
+				AppleSilicon:   true,
+				MacOS:          "12.6",
+				Virtualization: true,
+				Rosetta:        vmhelper.RosettaNotSupported,
+			},
+		})
 	})
 	p.Frame()
 	if !switchDisabled() {
@@ -130,28 +138,34 @@ func TestAmd64BuilderSwitchGatingAndRequirementsUI(t *testing.T) {
 	}
 
 	// 4. All requirements met: switch enabled; turning on shows status, download progress, disk size, buildx node.
-	m.Amd64Check.Set(Amd64CheckState{
-		Checked: true,
-		Result: vmhelper.CheckResult{
-			AppleSilicon:   true,
-			MacOS:          "15.4",
-			Virtualization: true,
-			Rosetta:        vmhelper.RosettaInstalled,
-		},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Amd64Check, Amd64CheckState{
+			Checked: true,
+			Result: vmhelper.CheckResult{
+				AppleSilicon:   true,
+				MacOS:          "15.4",
+				Virtualization: true,
+				Rosetta:        vmhelper.RosettaInstalled,
+			},
+		})
 	})
 	p.Frame()
 	if switchDisabled() {
 		t.Error("switch should be enabled when SandboxEngine is on and requirements pass")
 	}
 
-	m.SetAmd64Builds(true)
-	m.Amd64State.Set(engine.Amd64State{
-		Enabled:   true,
-		Status:    engine.BuilderRunning,
-		Assets:    "1",
-		DiskBytes: 512_000_000,
+	ggui.RunAction(func(u ggui.UI) { m.SetAmd64Builds(u, true) })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Amd64State, engine.Amd64State{
+			Enabled:   true,
+			Status:    engine.BuilderRunning,
+			Assets:    "1",
+			DiskBytes: 512_000_000,
+		})
 	})
-	m.BuildxStatus.Set(BuildxStatus{Checked: true, Ready: true, Selected: true, Amd64Node: true})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.BuildxStatus, BuildxStatus{Checked: true, Ready: true, Selected: true, Amd64Node: true})
+	})
 	p.Frame()
 	for _, want := range []string{
 		"amd64 builder: running",
@@ -166,13 +180,15 @@ func TestAmd64BuilderSwitchGatingAndRequirementsUI(t *testing.T) {
 	}
 
 	// Download progress and error rendering.
-	m.Amd64State.Set(engine.Amd64State{
-		Enabled:     true,
-		Status:      engine.BuilderStarting,
-		Downloading: true,
-		Done:        23_000_000,
-		Total:       50_000_000,
-		Err:         "assets not published yet",
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Amd64State, engine.Amd64State{
+			Enabled:     true,
+			Status:      engine.BuilderStarting,
+			Downloading: true,
+			Done:        23_000_000,
+			Total:       50_000_000,
+			Err:         "assets not published yet",
+		})
 	})
 	p.Frame()
 	for _, want := range []string{
@@ -211,14 +227,16 @@ func TestAmd64BuilderToggleWiringAndLifecycle(t *testing.T) {
 		syncCalls = append(syncCalls, on)
 		syncMu.Unlock()
 	}
-	m.Amd64Check.Set(Amd64CheckState{
-		Checked: true,
-		Result: vmhelper.CheckResult{
-			AppleSilicon:   true,
-			MacOS:          "15.4",
-			Virtualization: true,
-			Rosetta:        vmhelper.RosettaInstalled,
-		},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Amd64Check, Amd64CheckState{
+			Checked: true,
+			Result: vmhelper.CheckResult{
+				AppleSilicon:   true,
+				MacOS:          "15.4",
+				Virtualization: true,
+				Rosetta:        vmhelper.RosettaInstalled,
+			},
+		})
 	})
 
 	waitForSync := func(wantLen int) {
@@ -238,7 +256,7 @@ func TestAmd64BuilderToggleWiringAndLifecycle(t *testing.T) {
 	}
 
 	// Toggle ON: SetAmd64(non-nil) then syncAmd64Node(true).
-	m.SetAmd64Builds(true)
+	ggui.RunAction(func(u ggui.UI) { m.SetAmd64Builds(u, true) })
 	waitForSync(1)
 
 	fake.mu.Lock()
@@ -258,12 +276,12 @@ func TestAmd64BuilderToggleWiringAndLifecycle(t *testing.T) {
 	}
 
 	// Reset disk opens confirm dialog and calls ResetAmd64Disk on confirm.
-	m.AskResetAmd64Disk()
+	ggui.RunAction(func(u ggui.UI) { m.AskResetAmd64Disk(u) })
 	p.Frame()
-	if !ggui.Peek(m.ConfirmOpen) {
+	if !snapshot(m.ConfirmOpen) {
 		t.Fatal("AskResetAmd64Disk did not open confirmation dialog")
 	}
-	m.RunConfirmed()
+	ggui.RunAction(func(u ggui.UI) { m.RunConfirmed(u) })
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		fake.mu.Lock()
@@ -282,7 +300,7 @@ func TestAmd64BuilderToggleWiringAndLifecycle(t *testing.T) {
 	fake.mu.Unlock()
 
 	// Toggle Amd64Builds OFF: SetAmd64(nil) then syncAmd64Node(false).
-	m.SetAmd64Builds(false)
+	ggui.RunAction(func(u ggui.UI) { m.SetAmd64Builds(u, false) })
 	waitForSync(2)
 
 	syncMu.Lock()
@@ -338,24 +356,24 @@ func TestAmd64HelperCheckAndInstallRosetta(t *testing.T) {
 		}, nil
 	}
 
-	m.CheckAmd64()
+	ggui.RunAction(func(u ggui.UI) { m.CheckAmd64(u) })
 	deadline := time.Now().Add(3 * time.Second)
-	for !ggui.Peek(m.Amd64Check).Checked && time.Now().Before(deadline) {
+	for !snapshot(m.Amd64Check).Checked && time.Now().Before(deadline) {
 		p.Frame()
 		time.Sleep(10 * time.Millisecond)
 	}
-	if c := ggui.Peek(m.Amd64Check); !c.Checked || c.OK() || c.Result.Rosetta != vmhelper.RosettaNotInstalled {
+	if c := snapshot(m.Amd64Check); !c.Checked || c.OK() || c.Result.Rosetta != vmhelper.RosettaNotInstalled {
 		t.Fatalf("after CheckAmd64: %+v", c)
 	}
 
-	m.InstallRosetta()
+	ggui.RunAction(func(u ggui.UI) { m.InstallRosetta(u) })
 	deadline = time.Now().Add(3 * time.Second)
-	for !ggui.Peek(m.Amd64Check).OK() && time.Now().Before(deadline) {
+	for !snapshot(m.Amd64Check).OK() && time.Now().Before(deadline) {
 		p.Frame()
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !ggui.Peek(m.Amd64Check).OK() {
-		t.Fatalf("after InstallRosetta: %+v, want OK", ggui.Peek(m.Amd64Check))
+	if !snapshot(m.Amd64Check).OK() {
+		t.Fatalf("after InstallRosetta: %+v, want OK", snapshot(m.Amd64Check))
 	}
 	mu.Lock()
 	got := slices.Clone(subcmds)
@@ -387,26 +405,28 @@ func TestForeignArchImageBadgeAndNoRunAction(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	m.DockerImages.Set(Listing[dockerapi.Image]{
-		Loaded: true,
-		Items: []dockerapi.Image{
-			{
-				ID: "sha256:aaaa111122223333", RepoTags: []string{"native-app:1"}, Size: 10 << 20, Created: time.Now().Unix(),
-				Manifests: []dockerapi.ImageManifest{{
-					ID: "sha256:aaaa", Available: true, Kind: "image",
-					ImageData: &dockerapi.ImageManifestData{Platform: dockerapi.ImagePlatform{Architecture: runtime.GOARCH, OS: "linux"}},
-				}},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.DockerImages, Listing[dockerapi.Image]{
+			Loaded: true,
+			Items: []dockerapi.Image{
+				{
+					ID: "sha256:aaaa111122223333", RepoTags: []string{"native-app:1"}, Size: 10 << 20, Created: time.Now().Unix(),
+					Manifests: []dockerapi.ImageManifest{{
+						ID: "sha256:aaaa", Available: true, Kind: "image",
+						ImageData: &dockerapi.ImageManifestData{Platform: dockerapi.ImagePlatform{Architecture: runtime.GOARCH, OS: "linux"}},
+					}},
+				},
+				{
+					ID: "sha256:bbbb111122223333", RepoTags: []string{"foreign-app:1"}, Size: 20 << 20, Created: time.Now().Unix(),
+					Manifests: []dockerapi.ImageManifest{{
+						ID: "sha256:bbbb", Available: true, Kind: "image",
+						ImageData: &dockerapi.ImageManifestData{Platform: dockerapi.ImagePlatform{Architecture: foreign, OS: "linux"}},
+					}},
+				},
 			},
-			{
-				ID: "sha256:bbbb111122223333", RepoTags: []string{"foreign-app:1"}, Size: 20 << 20, Created: time.Now().Unix(),
-				Manifests: []dockerapi.ImageManifest{{
-					ID: "sha256:bbbb", Available: true, Kind: "image",
-					ImageData: &dockerapi.ImageManifestData{Platform: dockerapi.ImagePlatform{Architecture: foreign, OS: "linux"}},
-				}},
-			},
-		},
+		})
 	})
-	m.GoImages(ImagesDocker)
+	ggui.RunAction(func(u ggui.UI) { m.GoImages(u, ImagesDocker) })
 	p.Frame()
 
 	// Foreign architecture badge is shown.
@@ -477,26 +497,26 @@ func TestForeignArchSameTagNotMarkedInUseAndRemovable(t *testing.T) {
 	if got := dockerImageUsers(ctrs, foreignRow); len(got) != 0 {
 		t.Errorf("dockerImageUsers(foreign) = %v, want empty", got)
 	}
-	if got := sandboxImageUsers(ggui.Peek(m.Rows), nativeRow); !slices.Equal(got, []string{"my-app"}) {
+	if got := sandboxImageUsers(snapshot(m.Rows), nativeRow); !slices.Equal(got, []string{"my-app"}) {
 		t.Errorf("sandboxImageUsers(native) = %v, want [my-app]", got)
 	}
-	if got := sandboxImageUsers(ggui.Peek(m.Rows), foreignRow); len(got) != 0 {
+	if got := sandboxImageUsers(snapshot(m.Rows), foreignRow); len(got) != 0 {
 		t.Errorf("sandboxImageUsers(foreign) = %v, want empty", got)
 	}
-	if got := dockerImageAllUsers(ctrs, ggui.Peek(m.Rows), foreignRow); len(got) != 0 {
+	if got := dockerImageAllUsers(ctrs, snapshot(m.Rows), foreignRow); len(got) != 0 {
 		t.Errorf("dockerImageAllUsers(foreign) = %v, want empty", got)
 	}
 
 	// AskRemoveDockerImage refuses the native row (used by sandbox) but allows removing the foreign row.
-	m.AskRemoveDockerImage(nativeRow)
+	ggui.RunAction(func(u ggui.UI) { m.AskRemoveDockerImage(u, nativeRow) })
 	p.Frame()
-	if ggui.Peek(m.ConfirmOpen) {
+	if snapshot(m.ConfirmOpen) {
 		t.Fatal("AskRemoveDockerImage opened confirm dialog for native row used by sandbox")
 	}
 
-	m.AskRemoveDockerImage(foreignRow)
+	ggui.RunAction(func(u ggui.UI) { m.AskRemoveDockerImage(u, foreignRow) })
 	p.Frame()
-	if !ggui.Peek(m.ConfirmOpen) {
+	if !snapshot(m.ConfirmOpen) {
 		t.Fatal("AskRemoveDockerImage did not open confirm dialog for foreign-arch row sharing tag with native sandbox image")
 	}
 }
@@ -552,7 +572,7 @@ func TestForeignArchRemoveAndPushUsePlatform(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	m.States.Set(map[string]sandbox.State{reg.ID: {Status: sandbox.Running}})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.States, map[string]sandbox.State{reg.ID: {Status: sandbox.Running}}) })
 	p.Frame()
 
 	waitForCall := func(match func(string) bool, desc string) {
@@ -584,21 +604,21 @@ func TestForeignArchRemoveAndPushUsePlatform(t *testing.T) {
 	}
 
 	// Remove foreign row sends platform=linux/<foreign>.
-	m.AskRemoveDockerImage(foreignRow)
+	ggui.RunAction(func(u ggui.UI) { m.AskRemoveDockerImage(u, foreignRow) })
 	p.Frame()
-	m.RunConfirmed()
+	ggui.RunAction(func(u ggui.UI) { m.RunConfirmed(u) })
 	wantDel := "DELETE /images/app:latest?force=1&platform=" + strings.ReplaceAll(wantPlatform, "/", "%2F")
 	waitForCall(func(c string) bool { return c == wantDel }, wantDel)
 
 	// Remove native row omits platform.
-	m.AskRemoveDockerImage(nativeRow)
+	ggui.RunAction(func(u ggui.UI) { m.AskRemoveDockerImage(u, nativeRow) })
 	p.Frame()
-	m.RunConfirmed()
+	ggui.RunAction(func(u ggui.UI) { m.RunConfirmed(u) })
 	wantNativeDel := "DELETE /images/app:latest?force=1"
 	waitForCall(func(c string) bool { return c == wantNativeDel }, wantNativeDel)
 
 	// PushToRegistry on foreign row tags with platform=linux/<foreign>.
-	m.PushToRegistry(foreignRow)
+	ggui.RunAction(func(u ggui.UI) { m.PushToRegistry(u, foreignRow) })
 	wantTag := "POST /images/app:latest/tag?platform=" + strings.ReplaceAll(wantPlatform, "/", "%2F") + "&"
 	waitForCall(func(c string) bool { return strings.HasPrefix(c, wantTag) }, wantTag)
 }

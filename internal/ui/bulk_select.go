@@ -3,6 +3,7 @@ package ui
 import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/icons/lucide"
+	"github.com/ironpark/ggui/layout"
 	"github.com/ironpark/ggui/ui"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -12,19 +13,19 @@ func newBulkSelection() *ggui.StateValue[map[string]bool] {
 	return ggui.State(map[string]bool(nil))
 }
 
-func toggleSelectionKey(sel *ggui.StateValue[map[string]bool], key string, on bool) {
-	ggui.SetKeys(sel, on, key)
+func toggleSelectionKey(u ggui.UI, sel *ggui.StateValue[map[string]bool], key string, on bool) {
+	setKeys(u, sel, on, key)
 }
 
-func setSelectionKeys(sel *ggui.StateValue[map[string]bool], keys []string, on bool) {
-	ggui.SetKeys(sel, on, keys...)
+func setSelectionKeys(u ggui.UI, sel *ggui.StateValue[map[string]bool], keys []string, on bool) {
+	setKeys(u, sel, on, keys...)
 }
 
-func clearSelection(sel *ggui.StateValue[map[string]bool]) {
-	if len(ggui.Peek(sel)) == 0 {
+func clearSelection(u ggui.UI, sel *ggui.StateValue[map[string]bool]) {
+	if len(u.Peek(sel)) == 0 {
 		return
 	}
-	sel.Set(nil)
+	u.Set(sel, nil)
 }
 
 func selectedItems[T any](items []T, sel map[string]bool, keyFn func(T) string, canSelect func(T) (bool, string)) []T {
@@ -48,8 +49,8 @@ func selectedItems[T any](items []T, sel map[string]bool, keyFn func(T) string, 
 
 // quietTableCheckbox renders a compact checkbox tuned for table rows and headers.
 func quietTableCheckbox(cb *ui.CheckboxWidget) ggui.Widget {
-	return uitheme.Override(func(t *uitheme.Theme) {
-		t.ControlSize = min(t.ControlSize, 15)
+	return uitheme.Override(func(t *uitheme.Tokens) {
+		t.ControlSize = layout.Px(min(t.ControlSize.Value(), 15))
 	}, cb)
 }
 
@@ -68,9 +69,9 @@ func selectCheckboxColumn[T any](
 		total   int
 		checked int
 	}
-	hs := ggui.Derived(func() headState {
-		items := visible.Get()
-		cur := sel.Get()
+	hs := ggui.Derived(func(r ggui.Read) headState {
+		items := r.Get(visible)
+		cur := r.Get(sel)
 		var st headState
 		for _, it := range items {
 			if canSelect != nil {
@@ -86,12 +87,12 @@ func selectCheckboxColumn[T any](
 		return st
 	})
 	headerAll := ggui.Bind(
-		func() bool {
-			st := hs.Get()
+		func(r ggui.Read) bool {
+			st := r.Get(hs)
 			return st.total > 0 && st.checked == st.total
 		},
-		func(on bool) {
-			items := ggui.Peek(visible)
+		func(u ggui.UI, on bool) {
+			items := u.Peek(visible)
 			var keys []string
 			for _, it := range items {
 				if canSelect != nil {
@@ -101,7 +102,7 @@ func selectCheckboxColumn[T any](
 				}
 				keys = append(keys, keyFn(it))
 			}
-			setSelectionKeys(sel, keys, on)
+			setSelectionKeys(u, sel, keys, on)
 		},
 	)
 	headerInd := ggui.Map(hs, func(st headState) bool { return st.checked > 0 && st.checked < st.total })
@@ -129,15 +130,15 @@ func selectCheckboxColumn[T any](
 		})
 		return ggui.View(info, func(rc rowCheck) ggui.Widget {
 			b := ggui.Bind(
-				func() bool {
-					cur := sel.Get()
+				func(r ggui.Read) bool {
+					cur := r.Get(sel)
 					return rc.ok && cur[rc.key]
 				},
-				func(on bool) {
+				func(u ggui.UI, on bool) {
 					if !rc.ok {
 						return
 					}
-					toggleSelectionKey(sel, rc.key, on)
+					toggleSelectionKey(u, sel, rc.key, on)
 				},
 			)
 			w := quietTableCheckbox(
@@ -157,7 +158,7 @@ func selectCheckboxColumn[T any](
 
 // bulkActionStrip renders the inline selection summary and bulk actions bar
 // shown whenever at least one item is checked.
-func bulkActionStrip(count ggui.Readable[int], clear func(), actions ...ggui.Widget) ggui.Widget {
+func bulkActionStrip(count ggui.Readable[int], clear func(ggui.UI), actions ...ggui.Widget) ggui.Widget {
 	label := ggui.View(count, func(n int) ggui.Widget {
 		return ui.Badge(trn(n, "%d selected", "%d selected")).Secondary()
 	})
@@ -169,7 +170,7 @@ func bulkActionStrip(count ggui.Readable[int], clear func(), actions ...ggui.Wid
 
 // bulkToolbar stacks a table's normal toolbar with an inline bulk action bar
 // that appears only when count > 0.
-func bulkToolbar(mainBar ggui.Widget, count ggui.Readable[int], clear func(), actions ...ggui.Widget) ggui.Widget {
+func bulkToolbar(mainBar ggui.Widget, count ggui.Readable[int], clear func(ggui.UI), actions ...ggui.Widget) ggui.Widget {
 	hasSel := ggui.Map(count, func(n int) bool { return n > 0 })
 	bar := ggui.If(hasSel, func() ggui.Widget {
 		return widget.Column(

@@ -80,7 +80,7 @@ func dashboardPage(m *Model) ggui.Widget {
 					continue
 				}
 				if used < 6 {
-					cells = append(cells, widget.Flex(widget.Box(), float64(6-used)))
+					cells = append(cells, widget.Flex(widget.EmptyBox(), float64(6-used)))
 				}
 				rows = append(rows, widget.Row(cells...).Gap(tileGap).Align(widget.AlignStretch))
 			}
@@ -88,11 +88,11 @@ func dashboardPage(m *Model) ggui.Widget {
 		}
 		return widget.Responsive(820, grid(false), grid(true))
 	})
-	summary := ggui.Derived(func() string {
-		if m.OverviewEdit.Get() {
+	summary := ggui.Derived(func(r ggui.Read) string {
+		if r.Get(m.OverviewEdit) {
 			return tr("Editing layout · drag a tile to move it")
 		}
-		if c := sandboxCounts(m); c.total > 0 {
+		if c := sandboxCounts(r, m); c.total > 0 {
 			return tr("%d of %d running", c.running, c.total)
 		}
 		return ""
@@ -203,7 +203,7 @@ func tileOptionsMenu(m *Model, t Tile, title string) ggui.Widget {
 		return nil
 	}
 	key := t.Key()
-	var entries []ggui.Widget
+	var entries []ui.MenuEntry
 	for i, o := range options {
 		if i > 0 {
 			entries = append(entries, ui.MenuSeparator())
@@ -211,16 +211,16 @@ func tileOptionsMenu(m *Model, t Tile, title string) ggui.Widget {
 		entries = append(entries, ui.MenuLabel(o.Title()))
 		for _, c := range o.Choices {
 			option, value := o.Key, c.Value
-			entries = append(entries, ui.MenuCheckbox(c.Label(), ggui.Bind(
-				func() bool { return t.Option(option) == value },
-				func(bool) { m.SetTileOption(key, option, value) },
+			entries = append(entries, ui.MenuCheck(c.Label(), ggui.Bind(
+				func(ggui.Read) bool { return t.Option(option) == value },
+				func(u ggui.UI, _ bool) { m.SetTileOption(u, key, option, value) },
 			)))
 		}
 	}
 	menu := ui.MenuWith(glyph(lucide.SlidersHorizontal, 14).Color(colorGray), entries...).Name(tr("Options of %s", title))
 	menu.Popup().Align(widget.PopupEnd)
-	return tip(uitheme.Override(func(th *uitheme.Theme) {
-		*th = *ui.ButtonDefault.Restyle(ui.ButtonOutline.Restyle(th, ui.ButtonGhost.Base), ui.ButtonIconSmall.Base)
+	return tip(restyled(func(th *uitheme.Theme) *uitheme.Theme {
+		return ui.ButtonDefault.Restyle(ui.ButtonOutline.Restyle(th, ui.ButtonGhost.Base), ui.ButtonIconSmall.Base)
 	}, menu), tr("Options"))
 }
 
@@ -260,9 +260,9 @@ func tileChips(m *Model) ggui.Widget {
 	chips = append(chips, widget.Box(dimText(tr("Tiles"))).Pad(6, 4, 6, 0))
 	for _, t := range overviewTiles {
 		id := t.ID
-		on := ggui.Derived(func() bool {
+		on := ggui.Derived(func(r ggui.Read) bool {
 			// A kind the page holds several of is always there to add.
-			return !tileMulti(id) && slices.ContainsFunc(m.Overview.Get(), func(t Tile) bool { return t.ID == id })
+			return !tileMulti(id) && slices.ContainsFunc(r.Get(m.Overview), func(t Tile) bool { return t.ID == id })
 		})
 		chips = append(chips, ggui.View(on, func(on bool) ggui.Widget {
 			icon, col := lucide.Plus, colorGray
@@ -272,14 +272,14 @@ func tileChips(m *Model) ggui.Widget {
 			}
 			face := widget.Row(glyph(icon, 13).Color(col), widget.Text(tileTitle(id)).Size(13).Color(text).NoWrap()).
 				Gap(6).Align(widget.AlignCenter)
-			return tileChip(face, on, tileTitle(id), func() { m.ToggleTile(id) })
+			return tileChip(face, on, tileTitle(id), func(u ggui.UI) { m.ToggleTile(u, id) })
 		}))
 	}
 	return widget.Wrap(chips...).Gap(8)
 }
 
 // tileChip is one of the editor's pills.
-func tileChip(face ggui.Widget, on bool, name string, toggle func()) ggui.Widget {
+func tileChip(face ggui.Widget, on bool, name string, toggle func(ggui.UI)) ggui.Widget {
 	hover := ggui.State(false)
 	body := widget.Box(face).Pad(5, 11, 5, 8)
 	var pill ggui.Widget
@@ -291,11 +291,11 @@ func tileChip(face ggui.Widget, on bool, name string, toggle func()) ggui.Widget
 				}
 				return colorStrong
 			})).Duration(hoverDuration)
-		pill = widget.Box(pill).Radius(14).Border(1, colorStrong)
+		pill = widget.Box(pill).Radius(14).Outline(1, colorStrong)
 	} else {
 		pill = dashedBorder(body, 14, colorStrong)
 	}
-	return widget.Pointer(ui.ButtonWith(pill, toggle).Ghost().Name(name).Size(tileChipSize)).OnHover(hover.Set)
+	return widget.Pointer(ui.ButtonWith(pill, toggle).Ghost().Name(name).Size(tileChipSize)).OnHover(act1(set(hover)))
 }
 
 // tileBody is what a tile shows: a line beside its title, where there is
@@ -303,11 +303,11 @@ func tileChip(face ggui.Widget, on bool, name string, toggle func()) ggui.Widget
 // edited is live false: its content answers no click.
 type tileBody struct {
 	sub     ggui.Widget
-	open    func()
+	open    func(ggui.UI)
 	content ggui.Widget
 }
 
-func tileBodyOf(m *Model, t Tile, live bool) tileBody {
+func tileBodyOf(u ggui.UI, m *Model, t Tile, live bool) tileBody {
 	switch t.ID {
 	case TileAttention:
 		return attentionTile(m, live)
@@ -330,7 +330,7 @@ func tileBodyOf(m *Model, t Tile, live bool) tileBody {
 			content: widget.Box(connectionMapView(m, opts, 300, live)).Pad(4, 0, 6, 0),
 		}
 	case TileResources:
-		return resourcesTile(m, live)
+		return resourcesTile(u, m, live)
 	case TileEngine:
 		return tileBody{sub: dimText("rungvx"), content: widget.Box(engineSummary(m)).Pad(4, 0, 6, 0)}
 	}
@@ -349,7 +349,7 @@ var tilePad = ggui.Insets(12, 16, 10, 16)
 // another to go beside it.
 func overviewTile(m *Model, t Tile, edit bool, at, n int, drop *ggui.StateValue[tileDrop], dragged *ggui.StateValue[string]) ggui.Widget {
 	id, title := t.Key(), tileTitleOf(t)
-	body := tileBodyOf(m, t, !edit)
+	body := call(func(u ggui.UI) tileBody { return tileBodyOf(u, m, t, !edit) })
 	heading := widget.Text(title).Size(13).Weight(ggui.WeightSemibold).NoWrap()
 
 	if !edit {
@@ -368,7 +368,7 @@ func overviewTile(m *Model, t Tile, edit bool, at, n int, drop *ggui.StateValue[
 		return widget.Box(widget.Column(
 			widget.Box(widget.Row(head...).Gap(8).Align(widget.AlignCenter)).Height(tileHeadHeight),
 			body.content,
-		).Stretch()).Padding(tilePad).Radius(10).Border(1, colorBorder)
+		).Stretch()).Padding(tilePad).Radius(10).Outline(1, colorBorder)
 	}
 
 	// How wide: a third, a half or all of the page, each a bar filled so far.
@@ -379,9 +379,9 @@ func overviewTile(m *Model, t Tile, edit bool, at, n int, drop *ggui.StateValue[
 		if size == t.Size {
 			col = uitheme.Fg
 		}
-		bar := widget.Box(widget.Row(widget.Box().Width(11*share).Height(5).Radius(1).Fill(col))).
-			Size(14, 8).Pad(1.5).Radius(2.5).Border(1, col)
-		b := ui.ButtonWith(bar, func() { m.SizeTile(id, size) }).Name(name + " — " + title).Size(tileWidthSize)
+		bar := widget.Box(widget.Row(widget.EmptyBox().Width(11*share).Height(5).Radius(1).Fill(col))).
+			Size(14, 8).Pad(1.5).Radius(2.5).Outline(1, col)
+		b := ui.ButtonWith(bar, func(u ggui.UI) { m.SizeTile(u, id, size) }).Name(name + " — " + title).Size(tileWidthSize)
 		if size == t.Size {
 			b = b.Variant(tileWidthOn)
 		} else {
@@ -392,12 +392,12 @@ func overviewTile(m *Model, t Tile, edit bool, at, n int, drop *ggui.StateValue[
 	// The steps earlier and later show under the pointer: a tile is dragged
 	// first, and stepped where dragging is not at hand.
 	over := ggui.State(false)
-	tool := func(g *icons.Glyph, name, hint string, fn func()) *ui.ButtonWidget {
+	tool := func(g *icons.Glyph, name, hint string, fn func(ggui.UI)) *ui.ButtonWidget {
 		return ui.ButtonWith(glyph(g, 14).Color(colorGray), fn).Name(name).Size(tileToolSize).Ghost()
 	}
 	steps := widget.Opacity(widget.Row(
-		tip(tool(lucide.ChevronLeft, tr("Move %s earlier", title), tr("Move earlier"), func() { m.MoveTile(id, at-1) }).Disabled(at == 0), tr("Move earlier")),
-		tip(tool(lucide.ChevronRight, tr("Move %s later", title), tr("Move later"), func() { m.MoveTile(id, at+1) }).Disabled(at == n-1), tr("Move later")),
+		tip(tool(lucide.ChevronLeft, tr("Move %s earlier", title), tr("Move earlier"), func(u ggui.UI) { m.MoveTile(u, id, at-1) }).Disabled(at == 0), tr("Move earlier")),
+		tip(tool(lucide.ChevronRight, tr("Move %s later", title), tr("Move later"), func(u ggui.UI) { m.MoveTile(u, id, at+1) }).Disabled(at == n-1), tr("Move later")),
 	), 0).BindOpacity(ggui.Map(over, func(over bool) float64 {
 		if over {
 			return 1
@@ -410,7 +410,7 @@ func overviewTile(m *Model, t Tile, edit bool, at, n int, drop *ggui.StateValue[
 	}
 	controlCells = append(controlCells,
 		widget.Box(widget.Row(widths...)).Pad(2).Radius(7).Fill(uitheme.Muted),
-		tip(tool(lucide.X, tr("Remove %s from the page", title), tr("Remove"), func() { m.RemoveTile(id) }), tr("Remove")),
+		tip(tool(lucide.X, tr("Remove %s from the page", title), tr("Remove"), func(u ggui.UI) { m.RemoveTile(u, id) }), tr("Remove")),
 	)
 	controls := widget.Row(controlCells...).Gap(4).Align(widget.AlignCenter)
 	frame := widget.Pointer(dashedBorder(widget.Box(widget.Column(
@@ -420,7 +420,7 @@ func overviewTile(m *Model, t Tile, edit bool, at, n int, drop *ggui.StateValue[
 			controls,
 		).Gap(6).Align(widget.AlignCenter)).Height(tileHeadHeight),
 		widget.Opacity(body.content, 0.5),
-	).Stretch()).Padding(tilePad), 10, colorStrong)).OnHover(over.Set).Cursor(ggui.CursorShapeMove)
+	).Stretch()).Padding(tilePad), 10, colorStrong)).OnHover(act1(set(over))).Cursor(ggui.CursorShapeMove)
 
 	// Where the tile being dragged would land shows as a line in the gap at
 	// this one's side: its left for before it, its right for after.
@@ -440,20 +440,22 @@ func overviewTile(m *Model, t Tile, edit bool, at, n int, drop *ggui.StateValue[
 			}
 			return color.RGBA{}
 		})
-		return widget.AnimatedBox(widget.Box()).Radius(1.5).BindFill(fill).Duration(hoverDuration)
+		return widget.AnimatedBox(widget.EmptyBox()).Radius(1.5).BindFill(fill).Duration(hoverDuration)
 	}
 	before := func(d widget.Dropped[string]) bool { return d.Pos.X < d.Size.W/2 }
 	zone := widget.DropZone(
-		&dropSidesWidget{child: frame, before: mark(-1), after: mark(1)},
+		dropSides(frame, mark(-1), mark(1)),
 		func(d widget.Dropped[string]) {
-			drop.Set(tileDrop{})
-			m.DropTile(d.Value, id, before(d))
+			ggui.RunAction(func(u ggui.UI) { u.Set(drop, tileDrop{}) })
+			ggui.RunAction(func(u ggui.UI) { m.DropTile(u, d.Value, id, before(d)) })
 		},
 	).Accept(func(v string) bool { return v != id }).
-		OnOver(func(d widget.Dropped[string]) { drop.Set(tileDrop{ID: id, Before: before(d)}) }).
+		OnOver(func(d widget.Dropped[string]) {
+			ggui.RunAction(func(u ggui.UI) { u.Set(drop, tileDrop{ID: id, Before: before(d)}) })
+		}).
 		OnHover(func(over bool) {
-			if !over && ggui.Peek(drop).ID == id {
-				drop.Set(tileDrop{})
+			if !over && snapshot(drop).ID == id {
+				ggui.RunAction(func(u ggui.UI) { u.Set(drop, tileDrop{}) })
 			}
 		})
 	// The tile that is dragged fades where it was.
@@ -464,36 +466,48 @@ func overviewTile(m *Model, t Tile, edit bool, at, n int, drop *ggui.StateValue[
 		return 1
 	}))
 	return widget.DragSource(faded, id).
-		OnDragStart(func() { dragged.Set(id) }).
-		OnDragEnd(func(bool) { drop.Set(tileDrop{}); dragged.Set("") })
+		OnDragStart(func() { ggui.RunAction(func(u ggui.UI) { u.Set(dragged, id) }) }).
+		OnDragEnd(func(bool) {
+			ggui.RunAction(func(u ggui.UI) { u.Set(drop, tileDrop{}) })
+			ggui.RunAction(func(u ggui.UI) { u.Set(dragged, "") })
+		})
 }
 
 // dropSidesWidget draws, in the gaps at its child's left and right, the
 // marks that say a dragged tile would land there. They take no room: the
 // tile is where it is without them.
 type dropSidesWidget struct {
-	child, before, after ggui.Widget
+	child, before, after ggui.ChildSlot
+}
+
+// dropSides is child with before in the gap at its left and after in the
+// one at its right.
+func dropSides(child, before, after ggui.Widget) ggui.Widget {
+	return ggui.Custom(func(m *ggui.Mount) *dropSidesWidget {
+		return &dropSidesWidget{child: m.Slot(child), before: m.Slot(before), after: m.Slot(after)}
+	})
 }
 
 // dropMarkWidth is how thick the mark at a tile's side is.
 const dropMarkWidth = 3
 
-// Layout implements ggui.Widget.
-func (w *dropSidesWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	size := w.child.Layout(c, env)
+// Layout implements ggui.CustomNode.
+func (w *dropSidesWidget) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+	lc.Present()
+	size := lc.Measure(w.child, c)
+	lc.Place(w.child, ggui.Point{})
 	mark := ggui.Tight(ggui.Sz(dropMarkWidth, size.H))
-	w.before.Layout(mark, env)
-	w.after.Layout(mark, env)
+	lc.Measure(w.before, mark)
+	lc.Measure(w.after, mark)
 	return size
 }
 
-// Paint implements ggui.Widget.
-func (w *dropSidesWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Paint(w.child, r)
-	size := ggui.Sz(dropMarkWidth, r.Size.H)
+// Paint implements ggui.CustomNode.
+func (w *dropSidesWidget) Paint(pc *ggui.Paint) {
+	pc.Child(w.child)
 	out := (tileGap + dropMarkWidth) / 2.0
-	dst.Paint(w.before, ggui.Rct(ggui.Pt(r.Origin.X-out, r.Origin.Y), size))
-	dst.Paint(w.after, ggui.Rct(ggui.Pt(r.Origin.X+r.Size.W+out-dropMarkWidth, r.Origin.Y), size))
+	pc.ChildAt(w.before, ggui.Pt(-out, 0))
+	pc.ChildAt(w.after, ggui.Pt(pc.Rect().Size.W+out-dropMarkWidth, 0))
 }
 
 // ---- What the tiles show --------------------------------------------------
@@ -505,8 +519,8 @@ func tileNote(text string) ggui.Widget {
 
 // tileRow is a line of a tile under the hairline that parts it from the
 // one before: 32 tall, and going somewhere when onTap is not nil.
-func tileRow(row ggui.Widget, onTap func()) ggui.Widget {
-	line := widget.Box().Height(1).Fill(uitheme.Muted)
+func tileRow(row ggui.Widget, onTap func(ggui.UI)) ggui.Widget {
+	line := widget.EmptyBox().Height(1).Fill(uitheme.Muted)
 	if onTap == nil {
 		return widget.Column(line, widget.Box(widget.Row(widget.Expanded(row)).Align(widget.AlignCenter)).Height(31)).Stretch()
 	}
@@ -519,12 +533,12 @@ func tileRow(row ggui.Widget, onTap func()) ggui.Widget {
 	})
 	return widget.Column(line, widget.Tap(
 		widget.AnimatedBox(widget.Row(widget.Expanded(row)).Align(widget.AlignCenter)).Height(31).BindFill(fill).Duration(hoverDuration), onTap).
-		OnHover(hover.Set).Cursor(ggui.CursorShapePointer)).Stretch()
+		OnHover(act1(set(hover))).Cursor(ggui.CursorShapePointer)).Stretch()
 }
 
 // tileLine is one line of a tile: a mark, a name, what there is to say of
 // it, and a value at the right. It goes somewhere when onTap is not nil.
-func tileLine(mark ggui.Widget, name, note, value string, onTap func()) ggui.Widget {
+func tileLine(mark ggui.Widget, name, note, value string, onTap func(ggui.UI)) ggui.Widget {
 	var cells []ggui.Widget
 	if mark != nil {
 		cells = append(cells, mark)
@@ -568,17 +582,17 @@ func tileMark(c color.Color) ggui.Widget { return stateDot(c) }
 
 // everyUnit lists all that the Sandboxes page can: every source's rows,
 // unfolded and unfiltered, without the heads.
-func everyUnit(m *Model) []unit {
+func everyUnit(r ggui.Read, m *Model) []unit {
 	q := unitsQuery{
-		Rows:  m.Rows.Get(),
-		Exts:  m.ExtRows.Get(),
+		Rows:  r.Get(m.Rows),
+		Exts:  r.Get(m.ExtRows),
 		Scope: ScopeAll,
 	}
-	if m.ContainersOpen.Get() {
-		q.Containers = m.DockerContainers.Get().Items
+	if r.Get(m.ContainersOpen) {
+		q.Containers = r.Get(m.DockerContainers).Items
 	}
-	if m.PodsOpen.Get() {
-		q.Pods, q.PodRows = sortPods(m.Pods.Get().Items), true
+	if r.Get(m.PodsOpen) {
+		q.Pods, q.PodRows = sortPods(r.Get(m.Pods).Items), true
 	}
 	units, _ := listUnits(q)
 	return units
@@ -626,9 +640,9 @@ func itemLines(m *Model, items ggui.Readable[[]tileItem], live bool, none string
 		}
 		lines := make([]ggui.Widget, 0, len(items))
 		for _, it := range items {
-			var open func()
+			var open func(ggui.UI)
 			if live {
-				open = func() { m.OpenUnit(it.key) }
+				open = func(u ggui.UI) { m.OpenUnit(u, it.key) }
 			}
 			lines = append(lines, tileLine(tileMark(it.col), it.name, it.note, it.value, open))
 		}
@@ -637,9 +651,9 @@ func itemLines(m *Model, items ggui.Readable[[]tileItem], live bool, none string
 }
 
 func attentionTile(m *Model, live bool) tileBody {
-	all := ggui.Derived(func() []tileItem {
+	all := ggui.Derived(func(r ggui.Read) []tileItem {
 		var out []tileItem
-		for _, u := range everyUnit(m) {
+		for _, u := range everyUnit(r, m) {
 			if u.Kind == unitHead || !unitFailed(u) {
 				continue
 			}
@@ -657,7 +671,7 @@ func attentionTile(m *Model, live bool) tileBody {
 	})).Size(12).Color(colorDim).NoWrap()
 	return tileBody{
 		sub:     count,
-		open:    func() { m.ShowScope(ScopeAll) },
+		open:    func(u ggui.UI) { m.ShowScope(u, ScopeAll) },
 		content: itemLines(m, shown, live, tr("Nothing failed. What does shows here.")),
 	}
 }
@@ -670,7 +684,7 @@ type sourceUse struct {
 }
 
 func usageTile(m *Model) tileBody {
-	uses := ggui.Derived(func() []sourceUse {
+	uses := ggui.Derived(func(rd ggui.Read) []sourceUse {
 		by := map[string]*sourceUse{}
 		add := func(scope string, u Usage) {
 			s := by[scope]
@@ -686,13 +700,13 @@ func usageTile(m *Model) tileBody {
 				s.u.Rx, s.u.Tx, s.u.HasNet = s.u.Rx+u.Rx, s.u.Tx+u.Tx, true
 			}
 		}
-		usage := m.SandboxUsage.Get()
-		for _, r := range m.Rows.Get() {
+		usage := rd.Get(m.SandboxUsage)
+		for _, r := range rd.Get(m.Rows) {
 			if u, ok := usage[r.Spec.ID]; ok && r.State.Status.Active() {
 				add(sandboxScope(r.Spec), u)
 			}
 		}
-		for _, u := range m.ContainerUsage.Get() {
+		for _, u := range rd.Get(m.ContainerUsage) {
 			add(ScopeDocker, u)
 		}
 		var out []sourceUse
@@ -703,7 +717,7 @@ func usageTile(m *Model) tileBody {
 		}
 		return out
 	}).WithEqual(nil)
-	total := ggui.Derived(func() usageView {
+	total := ggui.Derived(func(r ggui.Read) usageView {
 		var sum Usage
 		sum.HasCPU = true
 		ok := false
@@ -718,10 +732,10 @@ func usageTile(m *Model) tileBody {
 				}
 			}
 		}
-		add(m.SandboxUsage.Get())
+		add(r.Get(m.SandboxUsage))
 		// The Docker Engine's sandbox counts its containers already; those
 		// that are sandboxes themselves are counted here.
-		add(m.ContainerUsage.Get())
+		add(r.Get(m.ContainerUsage))
 		return usageOf(sum, ok)
 	})
 	rows := ggui.View(uses, func(uses []sourceUse) ggui.Widget {
@@ -758,8 +772,8 @@ func sourcesTile(m *Model, live bool) tileBody {
 		scope string
 		n     unitCounts
 	}
-	counts := ggui.Derived(func() []count {
-		q := m.unitsQuery()
+	counts := ggui.Derived(func(r ggui.Read) []count {
+		q := m.unitsQuery(r)
 		q.Scope, q.Query, q.Status, q.Projects = ScopeAll, "", "", false
 		_, by := listUnits(q)
 		var out []count
@@ -770,12 +784,12 @@ func sourcesTile(m *Model, live bool) tileBody {
 		}
 		return out
 	}).WithEqual(nil)
-	total := ggui.Derived(func() sandboxCount { return sandboxCounts(m) })
-	pods := ggui.Derived(func() [2]int {
-		if !m.PodsOpen.Get() {
+	total := ggui.Derived(func(r ggui.Read) sandboxCount { return sandboxCounts(r, m) })
+	pods := ggui.Derived(func(r ggui.Read) [2]int {
+		if !r.Get(m.PodsOpen) {
 			return [2]int{}
 		}
-		running, all, _ := podCounts(m.Pods.Get().Items)
+		running, all, _ := podCounts(r.Get(m.Pods).Items)
 		return [2]int{running, all}
 	})
 	rows := ggui.View(counts, func(counts []count) ggui.Widget {
@@ -788,9 +802,9 @@ func sourcesTile(m *Model, live bool) tileBody {
 			if c.n.Running > 0 {
 				col = colorGreen
 			}
-			var open func()
+			var open func(ggui.UI)
 			if live {
-				open = func() { m.ShowScope(c.scope) }
+				open = func(u ggui.UI) { m.ShowScope(u, c.scope) }
 			}
 			lines = append(lines, tileLine(tileMark(col), scopeTitle(c.scope), "", tr("%d of %d", c.n.Running, c.n.Total), open))
 		}
@@ -808,7 +822,7 @@ func sourcesTile(m *Model, live bool) tileBody {
 		return tileStats(cells...)
 	})
 	return tileBody{
-		open:    func() { m.ShowScope(ScopeAll) },
+		open:    func(u ggui.UI) { m.ShowScope(u, ScopeAll) },
 		content: widget.Column(stats, rows).Stretch(),
 	}
 }
@@ -831,14 +845,14 @@ func unitUse(u unit, sandboxes, containers map[string]Usage) (Usage, bool) {
 // rank is how much a row uses of it, with ok false for one it is not known
 // of, and text how that is written.
 func rankedItems(m *Model, rank func(Usage) (float64, bool), text func(Usage) string) ggui.Readable[[]tileItem] {
-	return ggui.Derived(func() []tileItem {
-		sandboxes, containers := m.SandboxUsage.Get(), m.ContainerUsage.Get()
+	return ggui.Derived(func(r ggui.Read) []tileItem {
+		sandboxes, containers := r.Get(m.SandboxUsage), r.Get(m.ContainerUsage)
 		type used struct {
 			it tileItem
 			by float64
 		}
 		var all []used
-		for _, u := range everyUnit(m) {
+		for _, u := range everyUnit(r, m) {
 			use, ok := unitUse(u, sandboxes, containers)
 			if !ok {
 				continue
@@ -871,7 +885,7 @@ func topTile(m *Model, t Tile, live bool) tileBody {
 		text = func(u Usage) string { return "↓" + rateShort(u.Rx) + " ↑" + rateShort(u.Tx) }
 	}
 	return tileBody{
-		open:    func() { m.ShowScope(ScopeAll) },
+		open:    func(u ggui.UI) { m.ShowScope(u, ScopeAll) },
 		content: itemLines(m, rankedItems(m, rank, text), live, tr("Nothing is running.")),
 	}
 }
@@ -889,9 +903,9 @@ func networkTile(m *Model, t Tile, live bool) tileBody {
 		}
 		sub = tr("since start")
 	}
-	total := ggui.Derived(func() Usage {
+	total := ggui.Derived(func(r ggui.Read) Usage {
 		var sum Usage
-		for _, all := range []map[string]Usage{m.SandboxUsage.Get(), m.ContainerUsage.Get()} {
+		for _, all := range []map[string]Usage{r.Get(m.SandboxUsage), r.Get(m.ContainerUsage)} {
 			for _, u := range all {
 				if u.HasNet {
 					sum.Rx, sum.Tx, sum.HasNet = sum.Rx+u.Rx, sum.Tx+u.Tx, true
@@ -911,9 +925,9 @@ func networkTile(m *Model, t Tile, live bool) tileBody {
 	none := ggui.Const("")
 	return tileBody{
 		sub: dimText(sub),
-		open: func() {
-			m.UnitSort.Set(UnitSort{Key: UnitSortNetwork, Desc: true})
-			m.ShowScope(ScopeAll)
+		open: func(u ggui.UI) {
+			u.Set(m.UnitSort, UnitSort{Key: UnitSortNetwork, Desc: true})
+			m.ShowScope(u, ScopeAll)
 		},
 		content: widget.Column(
 			tileStats(
@@ -960,12 +974,12 @@ func graphTile(m *Model, t Tile) tileBody {
 
 func portsTile(m *Model, t Tile, live bool) tileBody {
 	conflicts := t.Option("conflicts") == "show"
-	items := ggui.Derived(func() []tileItem {
+	items := ggui.Derived(func(rd ggui.Read) []tileItem {
 		var out []tileItem
 		// First what could not be published: a port something else has.
 		if conflicts {
 			waiting := map[string]bool{}
-			for _, r := range m.Rows.Get() {
+			for _, r := range rd.Get(m.Rows) {
 				for _, b := range r.State.Busy {
 					if len(out) == tileLines {
 						break
@@ -975,7 +989,7 @@ func portsTile(m *Model, t Tile, live bool) tileBody {
 						note: tr("port in use"), value: b.Host})
 				}
 			}
-			for _, c := range m.PortConflicts.Get() {
+			for _, c := range rd.Get(m.PortConflicts) {
 				if len(out) == tileLines || time.Since(c.At) > 10*time.Minute {
 					break
 				}
@@ -986,7 +1000,7 @@ func portsTile(m *Model, t Tile, live bool) tileBody {
 					note: tr("port was in use at %s", c.At.Format("15:04")), value: c.Port})
 			}
 		}
-		for _, u := range everyUnit(m) {
+		for _, u := range everyUnit(rd, m) {
 			if len(out) == tileLines {
 				break
 			}
@@ -1012,7 +1026,7 @@ func portsTile(m *Model, t Tile, live bool) tileBody {
 				break
 			}
 		}
-		for _, f := range m.Forwards.Get() {
+		for _, f := range rd.Get(m.Forwards) {
 			if len(out) == tileLines {
 				break
 			}
@@ -1033,8 +1047,8 @@ func portsTile(m *Model, t Tile, live bool) tileBody {
 	return tileBody{content: itemLines(m, items, live, tr("Nothing is published on this computer."))}
 }
 
-func resourcesTile(m *Model, live bool) tileBody {
-	line := func(icon *icons.Glyph, name string, count, more ggui.Readable[string], open func()) ggui.Widget {
+func resourcesTile(u ggui.UI, m *Model, live bool) tileBody {
+	line := func(icon *icons.Glyph, name string, count, more ggui.Readable[string], open func(ggui.UI)) ggui.Widget {
 		if !live {
 			open = nil
 		}
@@ -1049,8 +1063,8 @@ func resourcesTile(m *Model, live bool) tileBody {
 	sizeOf := func(kind string) ggui.Readable[string] {
 		return ggui.Map(m.Disk, func(d []rungv.DiskUsage) string { return diskSize(d, kind) })
 	}
-	networks := ggui.Derived(func() string {
-		if l := m.DockerNetworks.Get(); m.ContainersOpen.Get() && l.Loaded && l.Err == "" {
+	networks := ggui.Derived(func(r ggui.Read) string {
+		if l := r.Get(m.DockerNetworks); r.Get(m.ContainersOpen) && l.Loaded && l.Err == "" {
 			return itoa(len(l.Items))
 		}
 		return "—"
@@ -1066,9 +1080,9 @@ func resourcesTile(m *Model, live bool) tileBody {
 		return formatBytes(sum)
 	})
 	return tileBody{content: widget.Column(
-		line(lucide.Layers, tr("Images"), ggui.Map(m.Images, func(l Listing[rungv.Image]) string { return itoa(len(l.Items)) }), sizeOf("Images"), func() { m.Go(PageImages) }),
-		line(lucide.HardDrive, tr("Volumes"), ggui.Map(m.Volumes, func(l Listing[rungv.Volume]) string { return itoa(len(l.Items)) }), sizeOf("Local Volumes"), func() { m.Go(PageVolumes) }),
-		line(lucide.Network, tr("Networks"), networks, ggui.Const(""), func() { m.Go(PageNetworks) }),
-		line(lucide.Camera, tr("Snapshots"), ggui.Map(m.Snapshots, func(s []sandbox.Snapshot) string { return itoa(len(s)) }), snapshots, func() { m.Go(PageSnapshots) }),
+		line(lucide.Layers, tr("Images"), ggui.Map(m.Images, func(l Listing[rungv.Image]) string { return itoa(len(l.Items)) }), sizeOf("Images"), func(u ggui.UI) { m.Go(u, PageImages) }),
+		line(lucide.HardDrive, tr("Volumes"), ggui.Map(m.Volumes, func(l Listing[rungv.Volume]) string { return itoa(len(l.Items)) }), sizeOf("Local Volumes"), func(u ggui.UI) { m.Go(u, PageVolumes) }),
+		line(lucide.Network, tr("Networks"), networks, ggui.Const(""), func(u ggui.UI) { m.Go(u, PageNetworks) }),
+		line(lucide.Camera, tr("Snapshots"), ggui.Map(m.Snapshots, func(s []sandbox.Snapshot) string { return itoa(len(s)) }), snapshots, func(u ggui.UI) { m.Go(u, PageSnapshots) }),
 	).Gap(0).Stretch()}
 }

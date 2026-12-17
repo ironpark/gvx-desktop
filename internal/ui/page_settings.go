@@ -69,138 +69,141 @@ func trayPlace() string {
 }
 
 func settingsPage(m *Model) ggui.Widget {
-	set := ggui.Peek(m.Settings)
-	path := ggui.State(set.RungvPath)
-	cache := ggui.State(set.CacheDir)
-	volume := ggui.State(set.VolumeDir)
-	ggui.Watch(m.Settings, func(s storeSettings) {
-		if ggui.Peek(path) != s.RungvPath {
-			path.Set(s.RungvPath)
-		}
-		if ggui.Peek(cache) != s.CacheDir {
-			cache.Set(s.CacheDir)
-		}
-		if ggui.Peek(volume) != s.VolumeDir {
-			volume.Set(s.VolumeDir)
-		}
-	})
-	flag := func(get func(storeSettings) bool, put func(*storeSettings, bool)) ggui.Binding[bool] {
-		return ggui.Bind(func() bool { return get(m.Settings.Get()) }, func(v bool) { m.UpdateSettings(func(s *storeSettings) { put(s, v) }) })
-	}
-	theme := ggui.Bind(func() string { return m.Settings.Get().Theme }, func(v string) { m.UpdateSettings(func(s *storeSettings) { s.Theme = v }) })
-	language := ggui.Bind(func() string {
-		if l := m.Settings.Get().Language; l != LangSystem {
-			if _, ok := languageOf(l); ok {
-				return l
+	return ggui.Component(func(b ggui.Build) ggui.Widget {
+		set := snapshot(m.Settings)
+		path := ggui.State(set.RungvPath)
+		cache := ggui.State(set.CacheDir)
+		volume := ggui.State(set.VolumeDir)
+		b.Watch(m.Settings, func(u ggui.UI, s storeSettings) ggui.Cleanup {
+			if u.Peek(path) != s.RungvPath {
+				u.Set(path, s.RungvPath)
 			}
+			if u.Peek(cache) != s.CacheDir {
+				u.Set(cache, s.CacheDir)
+			}
+			if u.Peek(volume) != s.VolumeDir {
+				u.Set(volume, s.VolumeDir)
+			}
+			return nil
+		})
+		flag := func(get func(storeSettings) bool, put func(*storeSettings, bool)) ggui.Binding[bool] {
+			return ggui.Bind(func(r ggui.Read) bool { return get(r.Get(m.Settings)) }, func(u ggui.UI, v bool) { m.UpdateSettings(u, func(s *storeSettings) { put(s, v) }) })
 		}
-		return LangSystem
-	}, func(v string) { m.UpdateSettings(func(s *storeSettings) { s.Language = v }) })
-	showOverview := flag(func(s storeSettings) bool { return !s.HideOverview }, func(s *storeSettings, v bool) { s.HideOverview = !v })
-	tray := flag(func(s storeSettings) bool { return !s.NoTray }, func(s *storeSettings, v bool) { s.NoTray = !v })
-	hideOnClose := flag(func(s storeSettings) bool { return s.HideOnClose }, func(s *storeSettings, v bool) { s.HideOnClose = v })
-	stopOnQuit := flag(func(s storeSettings) bool { return s.StopOnQuit }, func(s *storeSettings, v bool) { s.StopOnQuit = v })
-	checkUpdates := flag(func(s storeSettings) bool { return !s.NoUpdateCheck }, func(s *storeSettings, v bool) { s.NoUpdateCheck = !v })
-	timeout := ggui.Bind(func() float64 { return float64(m.Settings.Get().StopTimeout) }, func(v float64) {
-		m.UpdateSettings(func(s *storeSettings) { s.StopTimeout = max(1, int(v)) })
-	})
-	channel := ggui.Bind(func() string {
-		if m.Settings.Get().UpdateChannel == ChannelSource {
-			return ChannelSource
+		theme := ggui.Bind(func(r ggui.Read) string { return r.Get(m.Settings).Theme }, func(u ggui.UI, v string) { m.UpdateSettings(u, func(s *storeSettings) { s.Theme = v }) })
+		language := ggui.Bind(func(r ggui.Read) string {
+			if l := r.Get(m.Settings).Language; l != LangSystem {
+				if _, ok := languageOf(l); ok {
+					return l
+				}
+			}
+			return LangSystem
+		}, func(u ggui.UI, v string) { m.UpdateSettings(u, func(s *storeSettings) { s.Language = v }) })
+		showOverview := flag(func(s storeSettings) bool { return !s.HideOverview }, func(s *storeSettings, v bool) { s.HideOverview = !v })
+		tray := flag(func(s storeSettings) bool { return !s.NoTray }, func(s *storeSettings, v bool) { s.NoTray = !v })
+		hideOnClose := flag(func(s storeSettings) bool { return s.HideOnClose }, func(s *storeSettings, v bool) { s.HideOnClose = v })
+		stopOnQuit := flag(func(s storeSettings) bool { return s.StopOnQuit }, func(s *storeSettings, v bool) { s.StopOnQuit = v })
+		checkUpdates := flag(func(s storeSettings) bool { return !s.NoUpdateCheck }, func(s *storeSettings, v bool) { s.NoUpdateCheck = !v })
+		timeout := ggui.Bind(func(r ggui.Read) float64 { return float64(r.Get(m.Settings).StopTimeout) }, func(u ggui.UI, v float64) {
+			m.UpdateSettings(u, func(s *storeSettings) { s.StopTimeout = max(1, int(v)) })
+		})
+		channel := ggui.Bind(func(r ggui.Read) string {
+			if r.Get(m.Settings).UpdateChannel == ChannelSource {
+				return ChannelSource
+			}
+			return ChannelRelease
+		}, m.SetChannel)
+		noTray := ggui.Map(m.Settings, func(s storeSettings) bool { return s.NoTray })
+		// Linux has no tray to keep the app in when its window closes; the app
+		// can keep running in the background instead.
+		trayed := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+		var keepRunningRow ggui.Widget
+		if !trayed {
+			keepRunning := flag(func(s storeSettings) bool { return s.KeepRunning }, func(s *storeSettings, v bool) { s.KeepRunning = v })
+			keepRunningRow = settingRow(tr("Keep running when the window closes"),
+				tr("Closing the window leaves the app and its sandboxes running in the background. Open GVX Desktop again to show the window, or press Ctrl+Q in it to quit. A start at login then opens no window."),
+				ui.Switch(keepRunning, "").Name(tr("Keep running when the window closes")))
 		}
-		return ChannelRelease
-	}, m.SetChannel)
-	noTray := ggui.Map(m.Settings, func(s storeSettings) bool { return s.NoTray })
-	// Linux has no tray to keep the app in when its window closes; the app
-	// can keep running in the background instead.
-	trayed := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
-	var keepRunningRow ggui.Widget
-	if !trayed {
-		keepRunning := flag(func(s storeSettings) bool { return s.KeepRunning }, func(s *storeSettings, v bool) { s.KeepRunning = v })
-		keepRunningRow = settingRow(tr("Keep running when the window closes"),
-			tr("Closing the window leaves the app and its sandboxes running in the background. Open GVX Desktop again to show the window, or press Ctrl+Q in it to quit. A start at login then opens no window."),
-			ui.Switch(keepRunning, "").Name(tr("Keep running when the window closes")))
-	}
 
-	general := []ggui.Widget{
-		settingsGroup(lucide.Palette, tr("General"),
-			settingRow(tr("Appearance"), tr("Light, dark, or as the system is."),
-				ui.ToggleGroup[string](theme).Options([]string{"system", "light", "dark"}).Format(themeName).Icon(themeIcon).Outline().Spacing(0).Name(tr("Appearance"))),
-			settingRow(tr("Language"), tr("The language the app is worded in."),
-				ui.Select(language).Options(append([]string{LangSystem}, LanguageTags()...)).Format(languageName).MinWidth(180).Name(tr("Language"))),
-			settingRow(tr("Show Overview"),
-				tr("Show the Overview page in the sidebar and open it at launch. When off, Sandboxes is the main page."),
-				ui.Switch(showOverview, "").Name(tr("Show Overview"))),
-			settingRow(tr("Start at login"),
-				tr("Starts the app when you log in, in the tray without its window when the tray icon is shown. Sandboxes set to start with the app start then."),
-				ui.Switch(ggui.Bind(m.Autostart.Get, m.SetAutostart), "").Name(tr("Start at login"))),
-			keepRunningRow,
-		),
-	}
-	if trayed {
-		trayTitle := tr("Show GVX Desktop in the %s", trayPlace())
-		general = append(general, settingsGroup(lucide.PanelTop, tr("Tray"),
-			settingRow(trayTitle,
-				tr("An icon with the sandboxes and what they are doing, to start and stop them without the window."),
-				ui.Switch(tray, "").Name(trayTitle)),
-			settingRow(tr("Keep running when the window closes"),
-				tr("Closing the window leaves the app and its sandboxes running behind the icon. Without the icon, closing the window quits."),
-				ui.Switch(hideOnClose, "").Name(tr("Keep running when the window closes")).BindDisabled(noTray)),
-		))
-	}
-	general = append(general,
-		settingsGroup(lucide.Box, tr("Sandboxes"),
-			settingRow(tr("Stop running sandboxes on quit without asking"),
-				tr("gvx has no daemon: sandboxes run as long as this app does."),
-				ui.Switch(stopOnQuit, "").Name(tr("Stop running sandboxes on quit without asking"))),
-			settingRow(tr("Stop timeout (seconds)"),
-				tr("How long a sandbox gets to exit after an interrupt before it is killed."),
-				widget.Box(ui.NumberInput(timeout).Range(1, 300).Step(1).Precision(0).Name(tr("Stop timeout"))).Width(120)),
-		),
-	)
-	rungvxUpdates := func() ggui.Widget {
-		return settingsGroup(lucide.Download, tr("rungvx updates"),
-			widget.Column(
-				settingRow(tr("Channel"),
-					tr("Releases are gvx's published builds. From source clones a git repository and builds rungvx on this computer, which needs git and Go."),
-					ui.ToggleGroup[string](channel).Options([]string{ChannelRelease, ChannelSource}).Format(channelName).Outline().Spacing(0).
-						BindDisabled(ggui.Map(m.Update, func(u Update) bool { return u.Installing })).Name(tr("Channel"))),
-				sourceFields(m),
-				releaseVersionField(m),
-				gpuExtensionField(m),
-			).Gap(12).Stretch(),
-			releaseRow(m),
-			settingRow(tr("Look for a newer rungvx when the app starts"),
-				tr("Asks GitHub for the newest release of gvx. Nothing is installed until you say so."),
-				ui.Switch(checkUpdates, "").Name(tr("Look for a newer rungvx when the app starts"))),
-		)
-	}
-	// A part is built when it is shown: what it holds follows the model, so
-	// nothing is lost between two showings.
-	part := func(tab int) []ggui.Widget {
-		switch tab {
-		case SettingsDocker:
-			return []ggui.Widget{dockerSettings(m)}
-		case SettingsKubernetes:
-			return []ggui.Widget{kubeSettings(m), localRegistrySettings(m)}
-		case SettingsRuntime:
-			return []ggui.Widget{rungvSettings(m, path, cache, volume), rungvxUpdates()}
-		case SettingsAbout:
-			return []ggui.Widget{appUpdateSettings(m), aboutCard(m)}
+		general := []ggui.Widget{
+			settingsGroup(lucide.Palette, tr("General"),
+				settingRow(tr("Appearance"), tr("Light, dark, or as the system is."),
+					ui.ToggleGroup[string](theme).Options([]string{"system", "light", "dark"}).Format(themeName).Icon(themeIcon).Outline().Spacing(0).Name(tr("Appearance"))),
+				settingRow(tr("Language"), tr("The language the app is worded in."),
+					ui.Select(language).Options(append([]string{LangSystem}, LanguageTags()...)).Format(languageName).MinWidth(180).Name(tr("Language"))),
+				settingRow(tr("Show Overview"),
+					tr("Show the Overview page in the sidebar and open it at launch. When off, Sandboxes is the main page."),
+					ui.Switch(showOverview, "").Name(tr("Show Overview"))),
+				settingRow(tr("Start at login"),
+					tr("Starts the app when you log in, in the tray without its window when the tray icon is shown. Sandboxes set to start with the app start then."),
+					ui.Switch(ggui.Bind(get(m.Autostart), m.SetAutostart), "").Name(tr("Start at login"))),
+				keepRunningRow,
+			),
 		}
-		return general
-	}
-	tabs := ui.Tabs(m.SettingsTab,
-		headTab(tr("General"), nil),
-		headTab("Docker", nil),
-		headTab("Kubernetes", nil),
-		headTab(tr("Runtime"), nil),
-		headTab(tr("App"), nil),
-	).Line().Name(tr("Settings"))
-	head := headed(pageHeader(tr("Settings"), ui.Caption(tr("How the app looks and starts, and what it runs sandboxes, containers and clusters with."))), engineAlertFor(m, true))
-	return partedPage(head, tabs, entering(m.SettingsTab, func(tab int) ggui.Widget {
-		return pageScroll(16, part(tab)...)
-	}))
+		if trayed {
+			trayTitle := tr("Show GVX Desktop in the %s", trayPlace())
+			general = append(general, settingsGroup(lucide.PanelTop, tr("Tray"),
+				settingRow(trayTitle,
+					tr("An icon with the sandboxes and what they are doing, to start and stop them without the window."),
+					ui.Switch(tray, "").Name(trayTitle)),
+				settingRow(tr("Keep running when the window closes"),
+					tr("Closing the window leaves the app and its sandboxes running behind the icon. Without the icon, closing the window quits."),
+					ui.Switch(hideOnClose, "").Name(tr("Keep running when the window closes")).BindDisabled(noTray)),
+			))
+		}
+		general = append(general,
+			settingsGroup(lucide.Box, tr("Sandboxes"),
+				settingRow(tr("Stop running sandboxes on quit without asking"),
+					tr("gvx has no daemon: sandboxes run as long as this app does."),
+					ui.Switch(stopOnQuit, "").Name(tr("Stop running sandboxes on quit without asking"))),
+				settingRow(tr("Stop timeout (seconds)"),
+					tr("How long a sandbox gets to exit after an interrupt before it is killed."),
+					widget.Box(ui.NumberInput(timeout).Range(1, 300).Step(1).Precision(0).Name(tr("Stop timeout"))).Width(120)),
+			),
+		)
+		rungvxUpdates := func() ggui.Widget {
+			return settingsGroup(lucide.Download, tr("rungvx updates"),
+				widget.Column(
+					settingRow(tr("Channel"),
+						tr("Releases are gvx's published builds. From source clones a git repository and builds rungvx on this computer, which needs git and Go."),
+						ui.ToggleGroup[string](channel).Options([]string{ChannelRelease, ChannelSource}).Format(channelName).Outline().Spacing(0).
+							BindDisabled(ggui.Map(m.Update, func(u Update) bool { return u.Installing })).Name(tr("Channel"))),
+					sourceFields(m),
+					releaseVersionField(m),
+					gpuExtensionField(m),
+				).Gap(12).Stretch(),
+				releaseRow(m),
+				settingRow(tr("Look for a newer rungvx when the app starts"),
+					tr("Asks GitHub for the newest release of gvx. Nothing is installed until you say so."),
+					ui.Switch(checkUpdates, "").Name(tr("Look for a newer rungvx when the app starts"))),
+			)
+		}
+		// A part is built when it is shown: what it holds follows the model, so
+		// nothing is lost between two showings.
+		part := func(tab int) []ggui.Widget {
+			switch tab {
+			case SettingsDocker:
+				return []ggui.Widget{dockerSettings(m)}
+			case SettingsKubernetes:
+				return []ggui.Widget{kubeSettings(m), localRegistrySettings(m)}
+			case SettingsRuntime:
+				return []ggui.Widget{rungvSettings(m, path, cache, volume), rungvxUpdates()}
+			case SettingsAbout:
+				return []ggui.Widget{appUpdateSettings(m), aboutCard(m)}
+			}
+			return general
+		}
+		tabs := ui.Tabs(m.SettingsTab,
+			headTab(tr("General"), nil),
+			headTab("Docker", nil),
+			headTab("Kubernetes", nil),
+			headTab(tr("Runtime"), nil),
+			headTab(tr("App"), nil),
+		).Line().Name(tr("Settings"))
+		head := headed(pageHeader(tr("Settings"), ui.Caption(tr("How the app looks and starts, and what it runs sandboxes, containers and clusters with."))), engineAlertFor(m, true))
+		return partedPage(head, tabs, entering(m.SettingsTab, func(tab int) ggui.Widget {
+			return pageScroll(16, part(tab)...)
+		}))
+	})
 }
 
 // The parts of the Settings page, in the order of its tabs.
@@ -213,9 +216,9 @@ const (
 )
 
 // GoSettings opens the Settings page at one of its parts.
-func (m *Model) GoSettings(tab int) {
-	m.SettingsTab.Set(tab)
-	m.Go(PageSettings)
+func (m *Model) GoSettings(u ggui.UI, tab int) {
+	u.Set(m.SettingsTab, tab)
+	m.Go(u, PageSettings)
 }
 
 // rungvSettings configures the rungv binary path, layer cache, volume
@@ -223,23 +226,29 @@ func (m *Model) GoSettings(tab int) {
 func rungvSettings(m *Model, path, cache, volume *ggui.StateValue[string]) ggui.Widget {
 	pathField := settingField(tr("rungvx path"), tr("Leave empty to search $GVX_RUNGVX, $GVX_RUNGV, PATH, ~/.gvx/bin and the app's own folder."), widget.Row(
 		widget.Expanded(ui.TextField(path).Placeholder(tr("Find automatically (PATH, ~/.gvx/bin, next to the app)")).Name(tr("rungvx path")).
-			OnCommit(func(v string) { m.UpdateSettings(func(s *storeSettings) { s.RungvPath = strings.TrimSpace(v) }) })),
-		ui.Button(tr("Browse…"), func() {
-			browseFile(m, path, func(v string) { m.UpdateSettings(func(s *storeSettings) { s.RungvPath = v }) })
+			OnCommit(func(v string) {
+				ggui.RunAction(func(u ggui.UI) { m.UpdateSettings(u, func(s *storeSettings) { s.RungvPath = strings.TrimSpace(v) }) })
+			})),
+		ui.Button(tr("Browse…"), func(u ggui.UI) {
+			browseFile(u, m, path, func(u ggui.UI, v string) { m.UpdateSettings(u, func(s *storeSettings) { s.RungvPath = v }) })
 		}).Outline(),
 	).Gap(8))
 	cacheField := settingField(tr("Layer cache directory"), tr("Passed as -cache-dir. Named volumes default to its volumes folder unless a volume directory is set (rungvx v0.24+)."), widget.Row(
 		widget.Expanded(ui.TextField(cache).Placeholder(tr("rungvx's default")).Name(tr("Layer cache directory")).
-			OnCommit(func(v string) { m.UpdateSettings(func(s *storeSettings) { s.CacheDir = strings.TrimSpace(v) }) })),
-		ui.Button(tr("Browse…"), func() {
-			browseFolder(m, cache, func(v string) { m.UpdateSettings(func(s *storeSettings) { s.CacheDir = v }) })
+			OnCommit(func(v string) {
+				ggui.RunAction(func(u ggui.UI) { m.UpdateSettings(u, func(s *storeSettings) { s.CacheDir = strings.TrimSpace(v) }) })
+			})),
+		ui.Button(tr("Browse…"), func(u ggui.UI) {
+			browseFolder(u, m, cache, func(u ggui.UI, v string) { m.UpdateSettings(u, func(s *storeSettings) { s.CacheDir = v }) })
 		}).Outline(),
 	).Gap(8))
 	volumeField := settingField(tr("Volume directory"), tr("Passed as -volume-dir on rungvx v0.24+ (works alongside a custom layer cache directory), or as GVX_VOLUME_DIR on earlier builds. Keep it out of cache folders: macOS empties ~/Library/Caches when the disk runs low."), widget.Row(
 		widget.Expanded(ui.TextField(volume).Placeholder(tr("rungvx's default")).Name(tr("Volume directory")).
-			OnCommit(func(v string) { m.UpdateSettings(func(s *storeSettings) { s.VolumeDir = strings.TrimSpace(v) }) })),
-		ui.Button(tr("Browse…"), func() {
-			browseFolder(m, volume, func(v string) { m.UpdateSettings(func(s *storeSettings) { s.VolumeDir = v }) })
+			OnCommit(func(v string) {
+				ggui.RunAction(func(u ggui.UI) { m.UpdateSettings(u, func(s *storeSettings) { s.VolumeDir = strings.TrimSpace(v) }) })
+			})),
+		ui.Button(tr("Browse…"), func(u ggui.UI) {
+			browseFolder(u, m, volume, func(u ggui.UI, v string) { m.UpdateSettings(u, func(s *storeSettings) { s.VolumeDir = v }) })
 		}).Outline(),
 	).Gap(8))
 	facts := engineFacts(m)
@@ -304,7 +313,7 @@ func rungvPathSettings(m *Model) ggui.Widget {
 			controls = append(controls, ui.Button(tr("Add to PATH"), m.AddRungvToPATH).Outline().Size(ui.ButtonSmall).Disabled(s.Busy))
 		}
 
-		var control ggui.Widget = widget.Box()
+		var control ggui.Widget = widget.EmptyBox()
 		if len(controls) == 1 {
 			control = controls[0]
 		} else if len(controls) > 1 {
@@ -318,7 +327,7 @@ func rungvPathSettings(m *Model) ggui.Widget {
 // that look again and sign it.
 func engineFacts(m *Model) ggui.Widget {
 	return ggui.View(m.Engine, func(e Engine) ggui.Widget {
-		again := ui.Button(tr("Check again"), func() { m.DetectEngine(nil) }).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.RefreshCw, 14))
+		again := ui.Button(tr("Check again"), func(u ggui.UI) { m.DetectEngine(u, nil) }).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.RefreshCw, 14))
 		if !e.Checked || e.Path == "" {
 			if e.Err != "" {
 				return widget.Column(ui.Alert(tr("Engine unavailable"), e.Err).Destructive().Icon(icons.Alert), widget.Row(again)).Gap(10).Stretch()
@@ -355,7 +364,7 @@ func engineFacts(m *Model) ggui.Widget {
 				}
 				extra = append(extra, kvText(tr("GPU"), gpuVal))
 			}
-			if note := volumeDirNote(e, ggui.Peek(m.Settings), f.VolumeDirFlag); note != nil {
+			if note := volumeDirNote(e, snapshot(m.Settings), f.VolumeDirFlag); note != nil {
 				extra = append(extra, note)
 			}
 			if len(extra) == 0 {
@@ -421,9 +430,9 @@ func aboutCard(m *Model) ggui.Widget {
 			widget.Row(ui.Heading("GVX Desktop").Size(16), ui.Badge(AppVersion).Outline()).Gap(8).Align(widget.AlignCenter),
 			ui.Caption(tr("gvx runs unmodified Linux containers on gVisor's user-space kernel, ported to macOS, Windows and Linux.")),
 			widget.Padding(widget.Row(
-				ui.Button(tr("gvx on GitHub"), func() { m.Open("https://github.com/gfire-sigs/gvx") }).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.ExternalLink, 14)),
-				ui.Button(tr("Releases"), func() { m.Open(rungv.ReleasesURL) }).Outline().Size(ui.ButtonSmall),
-				ui.Button(tr("App data folder"), func() { m.Open(m.store.Dir) }).Ghost().Size(ui.ButtonSmall),
+				ui.Button(tr("gvx on GitHub"), func(u ggui.UI) { m.Open(u, "https://github.com/gfire-sigs/gvx") }).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.ExternalLink, 14)),
+				ui.Button(tr("Releases"), func(u ggui.UI) { m.Open(u, rungv.ReleasesURL) }).Outline().Size(ui.ButtonSmall),
+				ui.Button(tr("App data folder"), func(u ggui.UI) { m.Open(u, m.store.Dir) }).Ghost().Size(ui.ButtonSmall),
 			).Gap(8), 6, 0, 0, 0),
 		).Gap(4)),
 	).Gap(16).Align(widget.AlignCenter))
@@ -434,43 +443,46 @@ func aboutCard(m *Model) ggui.Widget {
 func sourceFields(m *Model) ggui.Widget {
 	isSource := ggui.Map(m.Settings, func(s storeSettings) bool { return s.UpdateChannel == ChannelSource })
 	return ggui.If(isSource, func() ggui.Widget {
-		set := ggui.Peek(m.Settings)
-		repo := ggui.State(set.SourceRepo)
-		branch := ggui.State(set.SourceBranch)
-		ggui.Watch(m.Settings, func(s storeSettings) {
-			if ggui.Peek(repo) != s.SourceRepo {
-				repo.Set(s.SourceRepo)
-			}
-			if ggui.Peek(branch) != s.SourceBranch {
-				branch.Set(s.SourceBranch)
-			}
+		return ggui.Component(func(b ggui.Build) ggui.Widget {
+			set := snapshot(m.Settings)
+			repo := ggui.State(set.SourceRepo)
+			branch := ggui.State(set.SourceBranch)
+			b.Watch(m.Settings, func(u ggui.UI, s storeSettings) ggui.Cleanup {
+				if u.Peek(repo) != s.SourceRepo {
+					u.Set(repo, s.SourceRepo)
+				}
+				if u.Peek(branch) != s.SourceBranch {
+					u.Set(branch, s.SourceBranch)
+				}
+				return nil
+			})
+			installing := ggui.Map(m.Update, func(u Update) bool { return u.Installing })
+			custom := ggui.Map(m.Settings, func(s storeSettings) bool { return s.SourceRepo != "" || s.SourceBranch != "" })
+			commit := func(u ggui.UI, _ string) { m.SetSource(u, u.Peek(repo), u.Peek(branch)) }
+			reset := ggui.If(custom, func() ggui.Widget {
+				return ui.Button(tr("Reset"), func(u ggui.UI) {
+					u.Set(repo, "")
+					u.Set(branch, "")
+					m.SetSource(u, "", "")
+				}).Outline().Size(ui.ButtonSmall).BindDisabled(installing)
+			})
+			return widget.Column(
+				widget.Row(
+					widget.Expanded(widget.Column(
+						ui.Caption(tr("Repository")).Size(12),
+						ui.TextField(repo).Placeholder(rungv.SourceURL).Name(tr("Source repository")).
+							OnCommit(act1(commit)).BindDisabled(installing),
+					).Gap(4).Stretch()),
+					widget.Box(widget.Column(
+						ui.Caption(tr("Branch")).Size(12),
+						ui.TextField(branch).Placeholder(rungv.SourceBranch).Name(tr("Source branch")).
+							OnCommit(act1(commit)).BindDisabled(installing),
+					).Gap(4).Stretch()).Width(180),
+					widget.Padding(reset, 18, 0, 0, 0),
+				).Gap(8).Align(widget.AlignStart),
+				ui.Caption(tr("Git URL, GitHub owner/repo, or a local checkout. Leave empty for gfire-sigs/gvx (main).")),
+			).Gap(6).Stretch()
 		})
-		installing := ggui.Map(m.Update, func(u Update) bool { return u.Installing })
-		custom := ggui.Map(m.Settings, func(s storeSettings) bool { return s.SourceRepo != "" || s.SourceBranch != "" })
-		commit := func(string) { m.SetSource(ggui.Peek(repo), ggui.Peek(branch)) }
-		reset := ggui.If(custom, func() ggui.Widget {
-			return ui.Button(tr("Reset"), func() {
-				repo.Set("")
-				branch.Set("")
-				m.SetSource("", "")
-			}).Outline().Size(ui.ButtonSmall).BindDisabled(installing)
-		})
-		return widget.Column(
-			widget.Row(
-				widget.Expanded(widget.Column(
-					ui.Caption(tr("Repository")).Size(12),
-					ui.TextField(repo).Placeholder(rungv.SourceURL).Name(tr("Source repository")).
-						OnCommit(commit).BindDisabled(installing),
-				).Gap(4).Stretch()),
-				widget.Box(widget.Column(
-					ui.Caption(tr("Branch")).Size(12),
-					ui.TextField(branch).Placeholder(rungv.SourceBranch).Name(tr("Source branch")).
-						OnCommit(commit).BindDisabled(installing),
-				).Gap(4).Stretch()).Width(180),
-				widget.Padding(reset, 18, 0, 0, 0),
-			).Gap(8).Align(widget.AlignStart),
-			ui.Caption(tr("Git URL, GitHub owner/repo, or a local checkout. Leave empty for gfire-sigs/gvx (main).")),
-		).Gap(6).Stretch()
 	})
 }
 
@@ -484,12 +496,12 @@ func releaseVersionField(m *Model) ggui.Widget {
 			u    Update
 			rels []rungv.Release
 		}
-		combined := ggui.Derived(func() state {
-			return state{m.Engine.Get(), m.Update.Get(), m.Releases.Get()}
+		combined := ggui.Derived(func(r ggui.Read) state {
+			return state{r.Get(m.Engine), r.Get(m.Update), r.Get(m.Releases)}
 		}).WithEqual(func(a, b state) bool {
 			return a.e.Equal(b.e) && a.u == b.u && slices.EqualFunc(a.rels, b.rels, releaseEqual)
 		})
-		selected := ggui.Bind(m.SelectedRelease.Get, m.SetSelectedRelease)
+		selected := ggui.Bind(get(m.SelectedRelease), m.SetSelectedRelease)
 		return ggui.View(combined, func(s state) ggui.Widget {
 			opts := make([]string, 0, len(s.rels)+1)
 			opts = append(opts, "")
@@ -539,8 +551,8 @@ func gpuExtensionField(m *Model) ggui.Widget {
 	isRelease := ggui.Map(m.Settings, func(s storeSettings) bool { return s.UpdateChannel != ChannelSource })
 	return ggui.If(isRelease, func() ggui.Widget {
 		gpu := ggui.Bind(
-			func() bool { return m.Settings.Get().RungvGPU },
-			func(v bool) { m.UpdateSettings(func(s *storeSettings) { s.RungvGPU = v }) },
+			func(r ggui.Read) bool { return r.Get(m.Settings).RungvGPU },
+			func(u ggui.UI, v bool) { m.UpdateSettings(u, func(s *storeSettings) { s.RungvGPU = v }) },
 		)
 		installing := ggui.Map(m.Update, func(u Update) bool { return u.Installing })
 		type state struct {
@@ -551,14 +563,14 @@ func gpuExtensionField(m *Model) ggui.Widget {
 			rels []rungv.Release
 			sel  string
 		}
-		combined := ggui.Derived(func() state {
+		combined := ggui.Derived(func(r ggui.Read) state {
 			return state{
-				e:    m.Engine.Get(),
-				f:    m.RungvFeatures.Get(),
-				gpu:  m.Settings.Get().RungvGPU,
-				u:    m.Update.Get(),
-				rels: m.Releases.Get(),
-				sel:  m.SelectedRelease.Get(),
+				e:    r.Get(m.Engine),
+				f:    r.Get(m.RungvFeatures),
+				gpu:  r.Get(m.Settings).RungvGPU,
+				u:    r.Get(m.Update),
+				rels: r.Get(m.Releases),
+				sel:  r.Get(m.SelectedRelease),
 			}
 		}).WithEqual(func(a, b state) bool {
 			return a.e.Equal(b.e) && a.f == b.f && a.gpu == b.gpu && a.u == b.u &&
@@ -591,17 +603,17 @@ func gpuExtensionField(m *Model) ggui.Widget {
 				switch {
 				case s.gpu && !s.f.GPU:
 					lines = append(lines, widget.Row(
-						ui.Button(tr("Reinstall with GPU"), func() { m.InstallRungvRelease(s.sel) }).Outline().Size(ui.ButtonSmall).Disabled(busy || !canInstallExt),
+						ui.Button(tr("Reinstall with GPU"), func(u ggui.UI) { m.InstallRungvRelease(u, s.sel) }).Outline().Size(ui.ButtonSmall).Disabled(busy || !canInstallExt),
 						widget.Expanded(ui.Caption(tr("Installed rungvx is a standard build without GPU support."))),
 					).Gap(10).Align(widget.AlignCenter))
 				case s.gpu && s.f.GPU && s.e.GPURenderer == "":
 					lines = append(lines, widget.Row(
-						ui.Button(tr("Reinstall with GPU"), func() { m.InstallRungvRelease(s.sel) }).Outline().Size(ui.ButtonSmall).Disabled(busy || !canInstallExt),
+						ui.Button(tr("Reinstall with GPU"), func(u ggui.UI) { m.InstallRungvRelease(u, s.sel) }).Outline().Size(ui.ButtonSmall).Disabled(busy || !canInstallExt),
 						widget.Expanded(ui.Caption(tr("gvx-gpu-renderer is not installed yet."))),
 					).Gap(10).Align(widget.AlignCenter))
 				case !s.gpu && s.f.GPU:
 					lines = append(lines, widget.Row(
-						ui.Button(tr("Reinstall standard"), func() { m.InstallRungvRelease(s.sel) }).Outline().Size(ui.ButtonSmall).Disabled(busy),
+						ui.Button(tr("Reinstall standard"), func(u ggui.UI) { m.InstallRungvRelease(u, s.sel) }).Outline().Size(ui.ButtonSmall).Disabled(busy),
 						widget.Expanded(ui.Caption(tr("Installed rungvx has GPU support; reinstall to switch back to the standard build."))),
 					).Gap(10).Align(widget.AlignCenter))
 				case s.gpu && s.f.GPU && s.e.GPURenderer != "":
@@ -634,8 +646,8 @@ func releaseRow(m *Model) ggui.Widget {
 		u   Update
 		sel string
 	}
-	both := ggui.Derived(func() state {
-		return state{m.Engine.Get(), m.Update.Get(), m.SelectedRelease.Get()}
+	both := ggui.Derived(func(r ggui.Read) state {
+		return state{r.Get(m.Engine), r.Get(m.Update), r.Get(m.SelectedRelease)}
 	}).WithEqual(func(a, b state) bool {
 		return a.e.Equal(b.e) && a.u == b.u && a.sel == b.sel
 	})
@@ -643,7 +655,7 @@ func releaseRow(m *Model) ggui.Widget {
 		e, u, sel := s.e, s.u, s.sel
 		branch := u.BranchName()
 		var text string
-		var action ggui.Widget = widget.Box()
+		var action ggui.Widget = widget.EmptyBox()
 		install := tr("Install rungvx")
 		if u.Source {
 			install = tr("Build and install")
@@ -675,7 +687,7 @@ func releaseRow(m *Model) ggui.Widget {
 				action = installReleaseButton(m, u, sel, install).Size(ui.ButtonSmall)
 			case e.Version.Version == sel:
 				text = tr("rungvx %s is currently installed.", ver)
-				action = ui.Button(tr("Reinstall"), func() { m.InstallRungvRelease(sel) }).Outline().Size(ui.ButtonSmall)
+				action = ui.Button(tr("Reinstall"), func(u ggui.UI) { m.InstallRungvRelease(u, sel) }).Outline().Size(ui.ButtonSmall)
 			case rungv.Newer(sel, e.Version.Version):
 				text = tr("rungvx %s is selected; this computer has %s.", ver, engineVersion(e))
 				action = installReleaseButton(m, u, sel, tr("Install %s", ver)).Size(ui.ButtonSmall)
@@ -706,7 +718,7 @@ func releaseRow(m *Model) ggui.Widget {
 		}
 		return widget.Row(
 			action,
-			ui.Button(tr("Check for updates"), func() { m.CheckUpdate(false) }).Outline().Size(ui.ButtonSmall).
+			ui.Button(tr("Check for updates"), func(u ggui.UI) { m.CheckUpdate(u, false) }).Outline().Size(ui.ButtonSmall).
 				Disabled(u.Checking || u.Installing),
 			widget.Expanded(ui.Caption(text)),
 		).Gap(10).Align(widget.AlignCenter)
@@ -741,129 +753,134 @@ func themeIcon(theme string) *icons.Widget {
 // dockerSettings chooses the docker command the app runs and the endpoint the
 // app's Docker API proxy listens on.
 func dockerSettings(m *Model) ggui.Widget {
-	path := ggui.State(ggui.Peek(m.Settings).DockerPath)
-	setPath := func(v string) { m.UpdateSettings(func(s *storeSettings) { s.DockerPath = strings.TrimSpace(v) }) }
-	found := ui.CaptionOf(ggui.Combine(m.Settings, m.BundledDocker, func(s storeSettings, bd BundledDockerState) string {
-		p, ok := m.DockerCLI()
-		switch {
-		case ok && (dockercli.IsBundledPath(p) || (bd.Available && bd.Using && strings.TrimSpace(s.DockerPath) == "")):
-			return tr("Using bundled Docker CLI (%s).", tildePath(p))
-		case ok:
-			return tr("Using %s.", tildePath(p))
-		case strings.TrimSpace(s.DockerPath) != "":
-			return tr("Nothing is at that path.")
+	return ggui.Component(func(b ggui.Build) ggui.Widget {
+		path := ggui.State(snapshot(m.Settings).DockerPath)
+		setPath := func(u ggui.UI, v string) {
+			m.UpdateSettings(u, func(s *storeSettings) { s.DockerPath = strings.TrimSpace(v) })
 		}
-		return tr("docker was not found. Install the Docker CLI alone; no local engine is needed.")
-	}))
+		found := ui.CaptionOf(ggui.Combine(m.Settings, m.BundledDocker, func(s storeSettings, bd BundledDockerState) string {
+			p, ok := m.DockerCLI()
+			switch {
+			case ok && (dockercli.IsBundledPath(p) || (bd.Available && bd.Using && strings.TrimSpace(s.DockerPath) == "")):
+				return tr("Using bundled Docker CLI (%s).", tildePath(p))
+			case ok:
+				return tr("Using %s.", tildePath(p))
+			case strings.TrimSpace(s.DockerPath) != "":
+				return tr("Nothing is at that path.")
+			}
+			return tr("docker was not found. Install the Docker CLI alone; no local engine is needed.")
+		}))
 
-	endpoint := ggui.Bind(func() string {
-		m.Settings.Get()
-		if m.DockerAPI().TCP {
-			return DockerTCPEndpoint
+		endpoint := ggui.Bind(func(r ggui.Read) string {
+			r.Get(m.Settings)
+			if m.DockerAPI(r).TCP {
+				return DockerTCPEndpoint
+			}
+			return DockerSocketEndpoint
+		}, func(u ggui.UI, v string) {
+			api := compute(func(r ggui.Read) recipes.DockerAPI { return m.DockerAPI(r) })
+			api.TCP = v == DockerTCPEndpoint
+			m.SetDockerAPI(u, api)
+		})
+		port := ggui.State(strconv.Itoa(compute(func(r ggui.Read) recipes.DockerAPI { return m.DockerAPI(r) }).Port))
+		b.Watch(m.Settings, func(u ggui.UI, s storeSettings) ggui.Cleanup {
+			if u.Peek(path) != s.DockerPath {
+				u.Set(path, s.DockerPath)
+			}
+			wantPort := strconv.Itoa(dockerSettingOf(s).Port)
+			if u.Peek(port) != wantPort {
+				u.Set(port, wantPort)
+			}
+			return nil
+		})
+		setPort := func(u ggui.UI, v string) {
+			n, err := strconv.Atoi(strings.TrimSpace(v))
+			if err != nil || n < 1 || n > 65535 {
+				u.Set(port, strconv.Itoa(compute(func(r ggui.Read) recipes.DockerAPI { return m.DockerAPI(r) }).Port)) // not a port: put back what holds
+				return
+			}
+			api := compute(func(r ggui.Read) recipes.DockerAPI { return m.DockerAPI(r) })
+			api.Port = n
+			m.SetDockerAPI(u, api)
 		}
-		return DockerSocketEndpoint
-	}, func(v string) {
-		api := m.DockerAPI()
-		api.TCP = v == DockerTCPEndpoint
-		m.SetDockerAPI(api)
-	})
-	port := ggui.State(strconv.Itoa(m.DockerAPI().Port))
-	ggui.Watch(m.Settings, func(s storeSettings) {
-		if ggui.Peek(path) != s.DockerPath {
-			path.Set(s.DockerPath)
-		}
-		wantPort := strconv.Itoa(dockerSettingOf(s).Port)
-		if ggui.Peek(port) != wantPort {
-			port.Set(wantPort)
-		}
-	})
-	setPort := func(v string) {
-		n, err := strconv.Atoi(strings.TrimSpace(v))
-		if err != nil || n < 1 || n > 65535 {
-			port.Set(strconv.Itoa(m.DockerAPI().Port)) // not a port: put back what holds
-			return
-		}
-		api := m.DockerAPI()
-		api.Port = n
-		m.SetDockerAPI(api)
-	}
-	overTCP := ggui.Map(endpoint, func(v string) bool { return v == DockerTCPEndpoint })
-	host := ui.CaptionOf(ggui.Map(m.DockerEndpoint, func(h string) string { return tr("DOCKER_HOST is %s.", h) }))
-	proxyErr := ggui.View(ggui.Combine(m.DockerEndpoint, m.DockerProxyErr, func(h, err string) [2]string { return [2]string{h, err} }), func(v [2]string) ggui.Widget {
-		if v[1] == "" {
-			return ggui.Empty()
-		}
-		return widget.Row(
-			glyph(lucide.TriangleExclamationPoint, 14).Color(colorAmber),
-			widget.Expanded(ui.Caption(tr("Could not listen on %s: %s", v[0], v[1]))),
-		).Gap(8).Align(widget.AlignStart)
-	})
+		overTCP := ggui.Map(endpoint, func(v string) bool { return v == DockerTCPEndpoint })
+		host := ui.CaptionOf(ggui.Map(m.DockerEndpoint, func(h string) string { return tr("DOCKER_HOST is %s.", h) }))
+		proxyErr := ggui.View(ggui.Combine(m.DockerEndpoint, m.DockerProxyErr, func(h, err string) [2]string { return [2]string{h, err} }), func(v [2]string) ggui.Widget {
+			if v[1] == "" {
+				return ggui.Empty()
+			}
+			return widget.Row(
+				glyph(lucide.TriangleExclamationPoint, 14).Color(colorAmber),
+				widget.Expanded(ui.Caption(tr("Could not listen on %s: %s", v[0], v[1]))),
+			).Gap(8).Align(widget.AlignStart)
+		})
 
-	exposeLAN := ggui.Bind(m.DockerExposeLAN.Get, m.SetDockerExposeLAN)
-	sshAgent := ggui.Bind(m.DockerSSHAgent.Get, m.SetDockerSSHAgent)
-	bindSymlinks := ggui.Bind(m.DockerBindSymlinks.Get, m.SetDockerBindSymlinks)
-	bindHostPerms := ggui.Bind(m.DockerBindHostPerms.Get, m.SetDockerBindHostPerms)
+		exposeLAN := ggui.Bind(get(m.DockerExposeLAN), m.SetDockerExposeLAN)
+		sshAgent := ggui.Bind(get(m.DockerSSHAgent), m.SetDockerSSHAgent)
+		bindSymlinks := ggui.Bind(get(m.DockerBindSymlinks), m.SetDockerBindSymlinks)
+		bindHostPerms := ggui.Bind(get(m.DockerBindHostPerms), m.SetDockerBindHostPerms)
 
-	apiRows := []ggui.Widget{
-		widget.Row(
-			widget.Expanded(widget.Column(
-				widget.Text(tr("Engine API")).Size(14).Weight(ggui.WeightMedium),
-				ui.Caption(tr("How docker reaches GVX Desktop's sandbox engine. Changes take effect immediately.")),
-			).Gap(2)),
+		apiRows := []ggui.Widget{
 			widget.Row(
-				ggui.If(overTCP, func() ggui.Widget {
-					return widget.Box(ui.TextField(port).Filter(digits).Name(tr("Docker API port")).OnCommit(setPort)).Width(84)
-				}),
-				ui.ToggleGroup(endpoint).Options([]string{DockerSocketEndpoint, DockerTCPEndpoint}).Format(dockerEndpointName).Outline().Spacing(0).Name(tr("Engine API")),
-			).Gap(8).Align(widget.AlignCenter),
-		).Gap(24).Align(widget.AlignCenter),
-	}
-	if runtime.GOOS == "windows" {
-		apiRows = append(apiRows, ui.Caption(tr("A Docker CLI on Windows reaches a Unix socket only from version 29 on. TCP on this computer's loopback address works with any version, on every system.")))
-	}
-	apiRows = append(apiRows, host, proxyErr)
-
-	builderRow := dockerBuilderSettings(m)
-	cliRow := widget.Column(
-		settingField(tr("docker path"), tr("The docker command the app sets a context up with. Leave empty to look where a terminal would."), widget.Row(
-			widget.Expanded(ui.TextField(path).Placeholder(tr("Find automatically (PATH, Homebrew, Docker Desktop, bundled)")).Name(tr("docker path")).OnCommit(setPath)),
-			ui.Button(tr("Browse…"), func() { browseFile(m, path, setPath) }).Outline(),
-		).Gap(8)),
-		found,
-	).Gap(4).Stretch()
-	bundledRow := bundledDockerSettings(m)
-	apiCol := widget.Column(apiRows...).Gap(6).Stretch()
-	lanRow := settingRow(
-		tr("Publish container ports on local network (0.0.0.0)"),
-		tr("Published container ports default to 127.0.0.1 only. Turning this on binds ports on 0.0.0.0, exposing them to other devices on your local network (requires rungvx v0.21+ for Docker Engine)."),
-		ui.Switch(exposeLAN, "").Name(tr("Publish container ports on local network (0.0.0.0)")),
-	)
-	sshRow := settingRow(
-		tr("Forward host SSH agent"),
-		tr("Relays this machine's SSH_AUTH_SOCK to /run/host-services/ssh-auth.sock for containers that mount it. Requires rungvx v0.21+."),
-		ui.Switch(sshAgent, "").Name(tr("Forward host SSH agent")),
-	)
-	symlinkRow := settingRow(
-		tr("Create host symbolic links in bind mounts"),
-		tr("Materializes safe relative symbolic links inside container bind mounts on macOS and Linux (symlinks=contained) so host tools and IDEs see them. Requires rungvx v0.26+."),
-		ui.Switch(bindSymlinks, "").Name(tr("Create host symbolic links in bind mounts")),
-	)
-
-	hasBundled := ggui.Map(m.BundledDocker, func(s BundledDockerState) bool { return s.Available })
-	return ggui.View(hasBundled, func(avail bool) ggui.Widget {
-		rows := []ggui.Widget{builderRow, cliRow}
-		if avail {
-			rows = append(rows, bundledRow)
+				widget.Expanded(widget.Column(
+					widget.Text(tr("Engine API")).Size(14).Weight(ggui.WeightMedium),
+					ui.Caption(tr("How docker reaches GVX Desktop's sandbox engine. Changes take effect immediately.")),
+				).Gap(2)),
+				widget.Row(
+					ggui.If(overTCP, func() ggui.Widget {
+						return widget.Box(ui.TextField(port).Filter(digits).Name(tr("Docker API port")).OnCommit(act1(setPort))).Width(84)
+					}),
+					ui.ToggleGroup(endpoint).Options([]string{DockerSocketEndpoint, DockerTCPEndpoint}).Format(dockerEndpointName).Outline().Spacing(0).Name(tr("Engine API")),
+				).Gap(8).Align(widget.AlignCenter),
+			).Gap(24).Align(widget.AlignCenter),
 		}
-		rows = append(rows, apiCol, lanRow, sshRow, symlinkRow)
-		if runtime.GOOS != "windows" {
-			rows = append(rows, settingRow(
-				tr("Keep permissions in the host's own files"),
-				tr("Mounts the folders that new containers bind with perms=host: a chmod in a container changes the file on this computer, no .gvx_meta is written into the folder, and a symbolic link made there is a link on this computer too. A container can then not chown what it binds, so an image that does at its start, as postgres does with its data folder, fails there: keep such data in a volume. Requires rungvx v0.32+."),
-				ui.Switch(bindHostPerms, "").Name(tr("Keep permissions in the host's own files")),
-			))
+		if runtime.GOOS == "windows" {
+			apiRows = append(apiRows, ui.Caption(tr("A Docker CLI on Windows reaches a Unix socket only from version 29 on. TCP on this computer's loopback address works with any version, on every system.")))
 		}
-		return settingsGroup(dockerIcon, "Docker", rows...)
+		apiRows = append(apiRows, host, proxyErr)
+
+		builderRow := dockerBuilderSettings(m)
+		cliRow := widget.Column(
+			settingField(tr("docker path"), tr("The docker command the app sets a context up with. Leave empty to look where a terminal would."), widget.Row(
+				widget.Expanded(ui.TextField(path).Placeholder(tr("Find automatically (PATH, Homebrew, Docker Desktop, bundled)")).Name(tr("docker path")).OnCommit(act1(setPath))),
+				ui.Button(tr("Browse…"), func(u ggui.UI) { browseFile(u, m, path, setPath) }).Outline(),
+			).Gap(8)),
+			found,
+		).Gap(4).Stretch()
+		bundledRow := bundledDockerSettings(m)
+		apiCol := widget.Column(apiRows...).Gap(6).Stretch()
+		lanRow := settingRow(
+			tr("Publish container ports on local network (0.0.0.0)"),
+			tr("Published container ports default to 127.0.0.1 only. Turning this on binds ports on 0.0.0.0, exposing them to other devices on your local network (requires rungvx v0.21+ for Docker Engine)."),
+			ui.Switch(exposeLAN, "").Name(tr("Publish container ports on local network (0.0.0.0)")),
+		)
+		sshRow := settingRow(
+			tr("Forward host SSH agent"),
+			tr("Relays this machine's SSH_AUTH_SOCK to /run/host-services/ssh-auth.sock for containers that mount it. Requires rungvx v0.21+."),
+			ui.Switch(sshAgent, "").Name(tr("Forward host SSH agent")),
+		)
+		symlinkRow := settingRow(
+			tr("Create host symbolic links in bind mounts"),
+			tr("Materializes safe relative symbolic links inside container bind mounts on macOS and Linux (symlinks=contained) so host tools and IDEs see them. Requires rungvx v0.26+."),
+			ui.Switch(bindSymlinks, "").Name(tr("Create host symbolic links in bind mounts")),
+		)
+
+		hasBundled := ggui.Map(m.BundledDocker, func(s BundledDockerState) bool { return s.Available })
+		return ggui.View(hasBundled, func(avail bool) ggui.Widget {
+			rows := []ggui.Widget{builderRow, cliRow}
+			if avail {
+				rows = append(rows, bundledRow)
+			}
+			rows = append(rows, apiCol, lanRow, sshRow, symlinkRow)
+			if runtime.GOOS != "windows" {
+				rows = append(rows, settingRow(
+					tr("Keep permissions in the host's own files"),
+					tr("Mounts the folders that new containers bind with perms=host: a chmod in a container changes the file on this computer, no .gvx_meta is written into the folder, and a symbolic link made there is a link on this computer too. A container can then not chown what it binds, so an image that does at its start, as postgres does with its data folder, fails there: keep such data in a volume. Requires rungvx v0.32+."),
+					ui.Switch(bindHostPerms, "").Name(tr("Keep permissions in the host's own files")),
+				))
+			}
+			return settingsGroup(dockerIcon, "Docker", rows...)
+		})
 	})
 }
 
@@ -877,7 +894,7 @@ func bundledDockerSettings(m *Model) ggui.Widget {
 		bin := tildePath(s.BinDir)
 		prof := tildePath(s.Profile)
 		var help string
-		var control ggui.Widget = widget.Box()
+		var control ggui.Widget = widget.EmptyBox()
 		if s.InPATH {
 			help = tr("Ships %s inside the app (%s). Used automatically when no external docker CLI is installed; %s is on your terminal PATH.", s.ToolsList(), tildePath(s.CLIPath), bin)
 			if s.Managed {
@@ -906,7 +923,7 @@ func dockerBuilderSettings(m *Model) ggui.Widget {
 // amd64BuilderSettings is the shared Apple silicon requirements header plus the
 // "amd64 builds with Rosetta" switch, in Labs.
 func amd64BuilderSettings(m *Model) ggui.Widget {
-	enabled := ggui.Bind(func() bool { return m.Settings.Get().Amd64Builds }, m.SetAmd64Builds)
+	enabled := ggui.Bind(func(r ggui.Read) bool { return r.Get(m.Settings).Amd64Builds }, m.SetAmd64Builds)
 	disabled := ggui.Combine(m.Settings, m.Amd64Check, func(s storeSettings, c Amd64CheckState) bool {
 		if s.Amd64Builds {
 			return false
@@ -928,83 +945,86 @@ func amd64BuilderSettings(m *Model) ggui.Widget {
 // microVMSettings is the "Micro-VM container runtime" switch, default per-VM
 // resource fields, and live status card in Labs (Apple silicon macOS).
 func microVMSettings(m *Model) ggui.Widget {
-	enabled := ggui.Bind(func() bool { return m.Settings.Get().MicroVMContainers }, m.SetMicroVMContainers)
-	disabled := ggui.Combine(m.Settings, m.Amd64Check, func(s storeSettings, c Amd64CheckState) bool {
-		if s.MicroVMContainers {
-			return false
+	return ggui.Component(func(b ggui.Build) ggui.Widget {
+		enabled := ggui.Bind(func(r ggui.Read) bool { return r.Get(m.Settings).MicroVMContainers }, m.SetMicroVMContainers)
+		disabled := ggui.Combine(m.Settings, m.Amd64Check, func(s storeSettings, c Amd64CheckState) bool {
+			if s.MicroVMContainers {
+				return false
+			}
+			return !c.MicroVMOK() || c.Checking || c.Installing
+		})
+
+		initSet := snapshot(m.Settings)
+		cpusField := ggui.State(strconv.Itoa(initSet.MicroVMCPUsOrDefault()))
+		memField := ggui.State(strconv.Itoa(initSet.MicroVMMemoryMiBOrDefault()))
+		b.Watch(m.Settings, func(u ggui.UI, s storeSettings) ggui.Cleanup {
+			wantCPUs := strconv.Itoa(s.MicroVMCPUsOrDefault())
+			if u.Peek(cpusField) != wantCPUs {
+				u.Set(cpusField, wantCPUs)
+			}
+			wantMem := strconv.Itoa(s.MicroVMMemoryMiBOrDefault())
+			if u.Peek(memField) != wantMem {
+				u.Set(memField, wantMem)
+			}
+			return nil
+		})
+		commitResources := func(u ggui.UI, _ string) {
+			cur := u.Peek(m.Settings)
+			c, err1 := strconv.Atoi(strings.TrimSpace(u.Peek(cpusField)))
+			mem, err2 := strconv.Atoi(strings.TrimSpace(u.Peek(memField)))
+			if err1 != nil || err2 != nil || c <= 0 || mem <= 0 {
+				u.Set(cpusField, strconv.Itoa(cur.MicroVMCPUsOrDefault()))
+				u.Set(memField, strconv.Itoa(cur.MicroVMMemoryMiBOrDefault()))
+				return
+			}
+			m.SetMicroVMResources(u, c, mem)
+			after := u.Peek(m.Settings)
+			u.Set(cpusField, strconv.Itoa(after.MicroVMCPUsOrDefault()))
+			u.Set(memField, strconv.Itoa(after.MicroVMMemoryMiBOrDefault()))
 		}
-		return !c.MicroVMOK() || c.Checking || c.Installing
+
+		resourcesRow := settingRow(
+			tr("Default resources per VM"),
+			tr("Per-container defaults when docker run does not pass --cpus or -m. Defaults match apple/container (%d CPUs, %d MiB).", store.DefaultMicroVMCPUs, store.DefaultMicroVMMemoryMiB),
+			widget.Row(
+				ui.Caption(tr("CPUs")).Size(12),
+				widget.Box(ui.TextField(cpusField).Filter(digits).Name(tr("Default micro-VM CPUs")).OnCommit(act1(commitResources))).Width(64),
+				ui.Caption(tr("Memory (MiB)")).Size(12),
+				widget.Box(ui.TextField(memField).Filter(digits).Name(tr("Default micro-VM memory (MiB)")).OnCommit(act1(commitResources))).Width(84),
+			).Gap(8).Align(widget.AlignCenter),
+		)
+
+		statusBox := ggui.If(ggui.Map(m.Settings, func(s storeSettings) bool { return s.MicroVMContainers }), func() ggui.Widget {
+			return microVMStatus(m)
+		})
+
+		return widget.Column(
+			settingRow(tr("Micro-VM container runtime"),
+				tr("Run linux/amd64 containers automatically with Rosetta, or run linux/arm64 containers on a real Linux kernel with --runtime=microvm. Each container gets an isolated VM and returns all memory when stopped."),
+				ui.Switch(enabled, "").Name(tr("Micro-VM container runtime")).BindDisabled(disabled)),
+			resourcesRow,
+			microVMImagesSection(m),
+			statusBox,
+		).Gap(10).Stretch()
 	})
-
-	initSet := ggui.Peek(m.Settings)
-	cpusField := ggui.State(strconv.Itoa(initSet.MicroVMCPUsOrDefault()))
-	memField := ggui.State(strconv.Itoa(initSet.MicroVMMemoryMiBOrDefault()))
-	ggui.Watch(m.Settings, func(s storeSettings) {
-		wantCPUs := strconv.Itoa(s.MicroVMCPUsOrDefault())
-		if ggui.Peek(cpusField) != wantCPUs {
-			cpusField.Set(wantCPUs)
-		}
-		wantMem := strconv.Itoa(s.MicroVMMemoryMiBOrDefault())
-		if ggui.Peek(memField) != wantMem {
-			memField.Set(wantMem)
-		}
-	})
-	commitResources := func(string) {
-		cur := ggui.Peek(m.Settings)
-		c, err1 := strconv.Atoi(strings.TrimSpace(ggui.Peek(cpusField)))
-		mem, err2 := strconv.Atoi(strings.TrimSpace(ggui.Peek(memField)))
-		if err1 != nil || err2 != nil || c <= 0 || mem <= 0 {
-			cpusField.Set(strconv.Itoa(cur.MicroVMCPUsOrDefault()))
-			memField.Set(strconv.Itoa(cur.MicroVMMemoryMiBOrDefault()))
-			return
-		}
-		m.SetMicroVMResources(c, mem)
-		after := ggui.Peek(m.Settings)
-		cpusField.Set(strconv.Itoa(after.MicroVMCPUsOrDefault()))
-		memField.Set(strconv.Itoa(after.MicroVMMemoryMiBOrDefault()))
-	}
-
-	resourcesRow := settingRow(
-		tr("Default resources per VM"),
-		tr("Per-container defaults when docker run does not pass --cpus or -m. Defaults match apple/container (%d CPUs, %d MiB).", store.DefaultMicroVMCPUs, store.DefaultMicroVMMemoryMiB),
-		widget.Row(
-			ui.Caption(tr("CPUs")).Size(12),
-			widget.Box(ui.TextField(cpusField).Filter(digits).Name(tr("Default micro-VM CPUs")).OnCommit(commitResources)).Width(64),
-			ui.Caption(tr("Memory (MiB)")).Size(12),
-			widget.Box(ui.TextField(memField).Filter(digits).Name(tr("Default micro-VM memory (MiB)")).OnCommit(commitResources)).Width(84),
-		).Gap(8).Align(widget.AlignCenter),
-	)
-
-	statusBox := ggui.If(ggui.Map(m.Settings, func(s storeSettings) bool { return s.MicroVMContainers }), func() ggui.Widget {
-		return microVMStatus(m)
-	})
-
-	return widget.Column(
-		settingRow(tr("Micro-VM container runtime"),
-			tr("Run linux/amd64 containers automatically with Rosetta, or run linux/arm64 containers on a real Linux kernel with --runtime=microvm. Each container gets an isolated VM and returns all memory when stopped."),
-			ui.Switch(enabled, "").Name(tr("Micro-VM container runtime")).BindDisabled(disabled)),
-		resourcesRow,
-		microVMImagesSection(m),
-		statusBox,
-	).Gap(10).Stretch()
 }
 
 func microVMImagesSection(m *Model) ggui.Widget {
 	draft := ggui.State("")
-	submit := func() {
-		raw := strings.TrimSpace(ggui.Peek(draft))
+	submit := func(u ggui.UI) {
+		raw := strings.TrimSpace(u.Peek(draft))
 		if raw == "" {
 			return
 		}
-		m.AddMicroVMImage(raw)
-		draft.Set("")
+		m.AddMicroVMImage(u, raw)
+		u.Set(draft, "")
 	}
 	inputRow := widget.Row(
 		widget.Expanded(ui.TextField(draft).
 			Placeholder("postgres:16, ghcr.io/org/*").
 			Name(tr("Image or pattern")).
-			OnSubmit(func(string) { submit() })),
-		ui.Button(tr("Add"), submit).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.Plus, 14)),
+			OnSubmit(func(string) { ggui.RunAction(func(u ggui.UI) { submit(u) }) })),
+		ui.Button(tr("Add"), submit).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.Plus, 14)),
 	).Gap(8).Align(widget.AlignCenter)
 
 	images := ggui.Map(m.Settings, func(s storeSettings) []string { return s.MicroVMImages }).WithEqual(slices.Equal[[]string])
@@ -1018,10 +1038,10 @@ func microVMImagesSection(m *Model) ggui.Widget {
 			rows = append(rows, widget.Row(
 				glyph(lucide.Cpu, 14).Color(colorGray),
 				widget.Expanded(ui.Mono(pat).Size(12).NoWrap().Ellipsis()),
-				tip(iconButton(lucide.X, tr("Remove %s from micro-VM images", pat), func() { m.RemoveMicroVMImage(pat) }), tr("Remove")),
+				tip(iconButton(lucide.X, tr("Remove %s from micro-VM images", pat), func(u ggui.UI) { m.RemoveMicroVMImage(u, pat) }), tr("Remove")),
 			).Gap(8).Align(widget.AlignCenter))
 		}
-		return widget.Box(widget.Column(rows...).Gap(4).Stretch()).Pad(8, 10).Radius(8).Border(1, colorBorder)
+		return widget.Box(widget.Column(rows...).Gap(4).Stretch()).Pad(8, 10).Radius(8).Outline(1, colorBorder)
 	})
 
 	return widget.Column(
@@ -1110,7 +1130,7 @@ func microVMStatus(m *Model) ggui.Widget {
 			).Gap(8).Align(widget.AlignStart))
 		}
 
-		return widget.Box(widget.Column(rows...).Gap(6).Stretch()).Pad(10).Radius(8).Border(1, colorBorder)
+		return widget.Box(widget.Column(rows...).Gap(6).Stretch()).Pad(10).Radius(8).Outline(1, colorBorder)
 	})
 }
 
@@ -1193,8 +1213,8 @@ func amd64Requirements(m *Model) ggui.Widget {
 			).Gap(8).Align(widget.AlignCenter))
 			rows = append(rows, widget.Row(
 				widget.Expanded(ui.Caption(tr("Or run in a terminal: %s", "softwareupdate --install-rosetta")).Size(12)),
-				iconButton(lucide.Copy, tr("Copy %s", "softwareupdate --install-rosetta"), func() {
-					m.Copy("softwareupdate --install-rosetta", "softwareupdate --install-rosetta")
+				iconButton(lucide.Copy, tr("Copy %s", "softwareupdate --install-rosetta"), func(u ggui.UI) {
+					m.Copy(u, "softwareupdate --install-rosetta", "softwareupdate --install-rosetta")
 				}),
 			).Gap(8).Align(widget.AlignCenter))
 		default:
@@ -1206,7 +1226,7 @@ func amd64Requirements(m *Model) ggui.Widget {
 		rows = append(rows, widget.Row(
 			ui.Button(tr("Check again"), m.CheckAmd64).Outline().Size(ui.ButtonExtraSmall).Disabled(c.Checking || c.Installing),
 		))
-		return widget.Box(widget.Column(rows...).Gap(6).Stretch()).Pad(10).Radius(8).Border(1, colorBorder)
+		return widget.Box(widget.Column(rows...).Gap(6).Stretch()).Pad(10).Radius(8).Outline(1, colorBorder)
 	})
 }
 
@@ -1218,11 +1238,11 @@ func amd64BuilderStatus(m *Model) ggui.Widget {
 		bx        BuildxStatus
 		resetting bool
 	}
-	combined := ggui.Derived(func() viewState {
+	combined := ggui.Derived(func(r ggui.Read) viewState {
 		return viewState{
-			amd:       m.Amd64State.Get(),
-			bx:        m.BuildxStatus.Get(),
-			resetting: m.Amd64Resetting.Get(),
+			amd:       r.Get(m.Amd64State),
+			bx:        r.Get(m.BuildxStatus),
+			resetting: r.Get(m.Amd64Resetting),
 		}
 	})
 	return ggui.View(combined, func(v viewState) ggui.Widget {
@@ -1310,7 +1330,7 @@ func amd64BuilderStatus(m *Model) ggui.Widget {
 			).Gap(8).Align(widget.AlignCenter))
 		}
 
-		return widget.Box(widget.Column(rows...).Gap(6).Stretch()).Pad(10).Radius(8).Border(1, colorBorder)
+		return widget.Box(widget.Column(rows...).Gap(6).Stretch()).Pad(10).Radius(8).Outline(1, colorBorder)
 	})
 }
 
@@ -1391,49 +1411,51 @@ func sandboxBuilderStatus(m *Model) ggui.Widget {
 			).Gap(8).Align(widget.AlignCenter))
 		}
 
-		return widget.Box(widget.Column(rows...).Gap(6).Stretch()).Pad(10).Radius(8).Border(1, colorBorder)
+		return widget.Box(widget.Column(rows...).Gap(6).Stretch()).Pad(10).Radius(8).Outline(1, colorBorder)
 	})
 }
 
 // kubeSettings chooses what the Kubernetes recipe's cluster runs.
 func kubeSettings(m *Model) ggui.Widget {
-	serviceLB := ggui.Bind(func() bool {
-		m.Settings.Get() // follows the setting; the sandbox's own command is what counts
-		m.Rows.Get()
-		return m.ServiceLB()
-	}, m.SetServiceLB)
-	traefik := ggui.Bind(func() bool {
-		m.Settings.Get()
-		m.Rows.Get()
-		return m.Traefik()
-	}, m.SetTraefik)
-	// The recipe's default follows the rungvx in use, by its version alone.
-	rungvxVersion := ggui.Map(m.Engine, func(e Engine) string { return e.Version.Version })
-	k3sImg := ggui.Bind(func() string {
-		m.Settings.Get()
-		rungvxVersion.Get()
-		return m.DefaultK3sImage()
-	}, m.SetDefaultK3sImage)
-	ggui.Effect(func() ggui.Cleanup {
-		m.LoadK3sVersions(false)
-		return nil
+	return ggui.Component(func(b ggui.Build) ggui.Widget {
+		serviceLB := ggui.Bind(func(r ggui.Read) bool {
+			r.Get(m.Settings) // follows the setting; the sandbox's own command is what counts
+			r.Get(m.Rows)
+			return m.ServiceLB(r)
+		}, m.SetServiceLB)
+		traefik := ggui.Bind(func(r ggui.Read) bool {
+			r.Get(m.Settings)
+			r.Get(m.Rows)
+			return m.Traefik(r)
+		}, m.SetTraefik)
+		// The recipe's default follows the rungvx in use, by its version alone.
+		rungvxVersion := ggui.Map(m.Engine, func(e Engine) string { return e.Version.Version })
+		k3sImg := ggui.Bind(func(r ggui.Read) string {
+			r.Get(m.Settings)
+			r.Get(rungvxVersion)
+			return m.DefaultK3sImage(r)
+		}, m.SetDefaultK3sImage)
+		b.Effect(func(ggui.Read) ggui.Cleanup {
+			ggui.RunAction(func(u ggui.UI) { m.LoadK3sVersions(u, false) })
+			return nil
+		})
+		// Where the node's ports 80 and 443 are on this computer: as the
+		// cluster's sandbox publishes them, or as a new one would.
+		httpPort, httpsPort := m.WebPorts()
+		return settingsGroup(lucide.ShipWheel, "Kubernetes",
+			settingRow(tr("Kubernetes version for new clusters"),
+				tr("The rancher/k3s release a new cluster is made with. A cluster that exists keeps its own: change it on the Kubernetes page, under Version."),
+				k3sVersionPicker(m, k3sImg, 210)),
+			settingRow(tr("Service load balancer"),
+				tr("Runs k3s's ServiceLB, so a LoadBalancer service gets an address instead of staying pending. The node's ports 80 and 443 reach this computer at 127.0.0.1:%d and :%d. A running cluster changes when it is restarted.", httpPort, httpsPort)+
+					" "+tr("Turning it off turns Traefik off too."),
+				ui.Switch(serviceLB, "").Name(tr("Service load balancer"))),
+			settingRow(tr("Traefik ingress controller"),
+				tr("Runs k3s's bundled Traefik controller to route Kubernetes Ingress resources via 127.0.0.1:%d and :%d. A running cluster changes when it is restarted.", httpPort, httpsPort)+
+					" "+tr("It is reached through the load balancer, which turns on with it."),
+				ui.Switch(traefik, "").Name(tr("Traefik ingress controller"))),
+		)
 	})
-	// Where the node's ports 80 and 443 are on this computer: as the
-	// cluster's sandbox publishes them, or as a new one would.
-	httpPort, httpsPort := m.WebPorts()
-	return settingsGroup(lucide.ShipWheel, "Kubernetes",
-		settingRow(tr("Kubernetes version for new clusters"),
-			tr("The rancher/k3s release a new cluster is made with. A cluster that exists keeps its own: change it on the Kubernetes page, under Version."),
-			k3sVersionPicker(m, k3sImg, 210)),
-		settingRow(tr("Service load balancer"),
-			tr("Runs k3s's ServiceLB, so a LoadBalancer service gets an address instead of staying pending. The node's ports 80 and 443 reach this computer at 127.0.0.1:%d and :%d. A running cluster changes when it is restarted.", httpPort, httpsPort)+
-				" "+tr("Turning it off turns Traefik off too."),
-			ui.Switch(serviceLB, "").Name(tr("Service load balancer"))),
-		settingRow(tr("Traefik ingress controller"),
-			tr("Runs k3s's bundled Traefik controller to route Kubernetes Ingress resources via 127.0.0.1:%d and :%d. A running cluster changes when it is restarted.", httpPort, httpsPort)+
-				" "+tr("It is reached through the load balancer, which turns on with it."),
-			ui.Switch(traefik, "").Name(tr("Traefik ingress controller"))),
-	)
 }
 
 func localRegistryModeName(mode string) string {
@@ -1461,8 +1483,8 @@ func localRegistryShortModeName(mode string) string {
 // localRegistrySettings configures GVX Desktop's built-in local OCI image
 // registry mode and displays its status and storage usage.
 func localRegistrySettings(m *Model) ggui.Widget {
-	mode := ggui.Bind(func() string {
-		return m.Settings.Get().LocalRegistryMode()
+	mode := ggui.Bind(func(r ggui.Read) string {
+		return r.Get(m.Settings).LocalRegistryMode()
 	}, m.SetLocalRegistryMode)
 	modeRow := settingRow(
 		tr("Built-in OCI registry"),
@@ -1478,11 +1500,11 @@ func localRegistrySettings(m *Model) ggui.Widget {
 		mode      string
 		busyPrune bool
 	}
-	sv := ggui.Derived(func() statusView {
+	sv := ggui.Derived(func(r ggui.Read) statusView {
 		return statusView{
-			st:        m.LocalRegistry.Get(),
-			mode:      m.Settings.Get().LocalRegistryMode(),
-			busyPrune: m.BusyOps.Get()["lreg:prune"],
+			st:        r.Get(m.LocalRegistry),
+			mode:      r.Get(m.Settings).LocalRegistryMode(),
+			busyPrune: r.Get(m.BusyOps)["lreg:prune"],
 		}
 	})
 	statusRow := ggui.View(sv, func(v statusView) ggui.Widget {
@@ -1513,7 +1535,7 @@ func localRegistrySettings(m *Model) ggui.Widget {
 		}
 		var actions []ggui.Widget
 		if st.Err != "" {
-			actions = append(actions, ui.Button(tr("Retry"), m.RetryLocalRegistry).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.RefreshCw, 14)))
+			actions = append(actions, ui.Button(tr("Retry"), m.RetryLocalRegistry).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.RefreshCw, 14)))
 		}
 		if st.ReclaimableBytes > 0 {
 			actions = append(actions, ui.Button(tr("Prune"), m.AskPruneLocalRegistry).Outline().Size(ui.ButtonSmall).Disabled(v.busyPrune))

@@ -67,7 +67,7 @@ func TestT4_01_GitSourceExtensionFullLifecycle(t *testing.T) {
 
 	// 3. Verify PageExtension renders in desktop UI.
 	p, m := e2e4StartProbeUI(t, dataDir, false, ggui.Sz(1280, 840))
-	m.Go("ext:t4-git-app/main")
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, "ext:t4-git-app/main") })
 	sem := e2e4WaitSemantics(t, p, 5*time.Second, func(sem *ggui.SemTree) bool {
 		return e2e4SemContains(sem, "t4-git-app") &&
 			e2e4SemContains(sem, "Main") &&
@@ -662,7 +662,7 @@ func main() {
 	_ = mgr.Close(3 * time.Second)
 
 	p, m := e2e4StartProbeUI(t, dataDir, true, ggui.Sz(1280, 840))
-	m.Go("ext:t4-dev/main")
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, "ext:t4-dev/main") })
 	e2e4WaitSemantics(t, p, 10*time.Second, func(sem *ggui.SemTree) bool {
 		return e2e4SemContains(sem, "stream=") && e2e4SemContains(sem, "Unsandboxed")
 	})
@@ -681,8 +681,8 @@ func main() {
 	}
 
 	// Open ⌘K palette and execute contributed command.
-	m.PaletteQuery.Set("T4 Dev Command")
-	m.PaletteOpen.Set(true)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteQuery, "T4 Dev Command") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
 	e2e4WaitSemantics(t, p, 5*time.Second, func(sem *ggui.SemTree) bool {
 		_, found := sem.Find(ggui.RoleMenuItem, "T4 Dev Command")
 		return found
@@ -1278,7 +1278,7 @@ func main() {
 
 	// Render in ggui.ProbeBuilder at both wide (>=1000px) and narrow (<640px) widths.
 	p, m := e2e4StartProbeUI(t, dataDir, true, ggui.Sz(1280, 840))
-	m.Go("ext:t4-rich/main")
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, "ext:t4-rich/main") })
 	e2e4WaitSemantics(t, p, 10*time.Second, func(sem *ggui.SemTree) bool {
 		return e2e4SemContains(sem, "Submit Form") && e2e4SemContains(sem, "Review Dashboard")
 	})

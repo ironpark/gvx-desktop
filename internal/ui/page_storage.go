@@ -53,18 +53,18 @@ func volumeSortDefaultDesc(key string) bool {
 }
 
 // ToggleImageSort cycles column sorting for the Images tables.
-func (m *Model) ToggleImageSort(key string) {
-	m.ImageSort.Set(nextTableSort(ggui.Peek(m.ImageSort), key, imageSortDefaultDesc(key)))
+func (m *Model) ToggleImageSort(u ggui.UI, key string) {
+	u.Set(m.ImageSort, nextTableSort(u.Peek(m.ImageSort), key, imageSortDefaultDesc(key)))
 }
 
 // ToggleLocalRegistrySort cycles column sorting for the Local Registry table.
-func (m *Model) ToggleLocalRegistrySort(key string) {
-	m.LocalRegistrySort.Set(nextTableSort(ggui.Peek(m.LocalRegistrySort), key, imageSortDefaultDesc(key)))
+func (m *Model) ToggleLocalRegistrySort(u ggui.UI, key string) {
+	u.Set(m.LocalRegistrySort, nextTableSort(u.Peek(m.LocalRegistrySort), key, imageSortDefaultDesc(key)))
 }
 
 // ToggleVolumeSort cycles column sorting for the Volumes table.
-func (m *Model) ToggleVolumeSort(key string) {
-	m.VolumeSort.Set(nextTableSort(ggui.Peek(m.VolumeSort), key, volumeSortDefaultDesc(key)))
+func (m *Model) ToggleVolumeSort(u ggui.UI, key string) {
+	u.Set(m.VolumeSort, nextTableSort(u.Peek(m.VolumeSort), key, volumeSortDefaultDesc(key)))
 }
 
 // parseSizeBytes parses a human-formatted size such as "142.2 MB", "1.28 GB",
@@ -156,10 +156,10 @@ var localRegCols = []listCol{
 	{flex: 1.8}, {flex: 0.8}, {width: 112}, {width: 120}, {width: 108}, {width: 92, right: true}, {width: 100},
 }
 
-func cachedImageRowsFromModel(m *Model) []cachedImageRow {
-	open := m.ContainersOpen.Get()
-	dl := m.DockerImages.Get()
-	gl := m.Images.Get()
+func cachedImageRowsFromModel(r ggui.Read, m *Model) []cachedImageRow {
+	open := r.Get(m.ContainersOpen)
+	dl := r.Get(m.DockerImages)
+	gl := r.Get(m.Images)
 	if useDockerForCachedImages(open, dl, gl) {
 		drows := dockerImageRows(dl.Items)
 		out := make([]cachedImageRow, len(drows))
@@ -178,21 +178,21 @@ func cachedImageRowsFromModel(m *Model) []cachedImageRow {
 func imagesPage(m *Model) ggui.Widget {
 	registry := ggui.Map(m.ImageView, func(v int) bool { return v == ImagesRegistry })
 
-	cachedCount := ggui.Derived(func() string { return itoa(len(cachedImageRowsFromModel(m))) })
+	cachedCount := ggui.Derived(func(r ggui.Read) string { return itoa(len(cachedImageRowsFromModel(r, m))) })
 	regCount := ggui.Map(m.LocalRegistryImages, func(l Listing[localreg.ImageEntry]) string { return itoa(len(l.Items)) })
 
 	// The engine's images and gvx's own cache are one list: they share the
 	// layer cache, and an image is in both.
-	tab := ggui.Bind(func() int {
-		if m.ImageView.Get() == ImagesRegistry {
+	tab := ggui.Bind(func(r ggui.Read) int {
+		if r.Get(m.ImageView) == ImagesRegistry {
 			return 1
 		}
 		return 0
-	}, func(i int) {
+	}, func(u ggui.UI, i int) {
 		if i == 1 {
-			m.ImageView.Set(ImagesRegistry)
+			u.Set(m.ImageView, ImagesRegistry)
 		} else {
-			m.ImageView.Set(ImagesGVX)
+			u.Set(m.ImageView, ImagesGVX)
 		}
 	})
 	tabs := ui.Tabs(tab,
@@ -204,28 +204,28 @@ func imagesPage(m *Model) ggui.Widget {
 		if registry {
 			return storageActionGroup(
 				tip(iconButton(lucide.RefreshCw, tr("Refresh local registry"), m.LoadLocalRegistry), tr("Refresh")),
-				ui.Button(tr("Prune"), m.AskPruneLocalRegistry).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.Eraser, 14)).BindDisabled(ggui.Derived(func() bool {
-					return m.BusyOps.Get()["lreg:prune"] || m.LocalRegistry.Get().ReclaimableBytes == 0
+				ui.Button(tr("Prune"), m.AskPruneLocalRegistry).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.Eraser, 14)).BindDisabled(ggui.Derived(func(r ggui.Read) bool {
+					return r.Get(m.BusyOps)["lreg:prune"] || r.Get(m.LocalRegistry).ReclaimableBytes == 0
 				})),
-				ui.Button(tr("Copy address"), func() { m.Copy(recipes.RegistryLocal(), recipes.RegistryLocal()) }).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.Copy, 14)),
+				ui.Button(tr("Copy address"), func(u ggui.UI) { m.Copy(u, recipes.RegistryLocal(), recipes.RegistryLocal()) }).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.Copy, 14)),
 			)
 		}
 		return storageActionGroup(
-			tip(iconButton(lucide.RefreshCw, tr("Refresh images"), func() {
-				m.LoadImages()
-				m.LoadDockerImages()
+			tip(iconButton(lucide.RefreshCw, tr("Refresh images"), func(u ggui.UI) {
+				m.LoadImages(u)
+				m.LoadDockerImages(u)
 				m.LoadDisk()
 			}), tr("Refresh")),
-			ui.Button(tr("Prune"), m.AskPruneCachedImages).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.Eraser, 14)).BindDisabled(ggui.Map(m.BusyOps, func(b map[string]bool) bool {
+			ui.Button(tr("Prune"), m.AskPruneCachedImages).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.Eraser, 14)).BindDisabled(ggui.Map(m.BusyOps, func(b map[string]bool) bool {
 				return b["img:prune"] || b["dimg:prune"]
 			})),
-			ui.Button(tr("Pull image"), func() {
-				if ggui.Peek(m.ContainersOpen) {
-					m.OpenDockerPull("")
+			ui.Button(tr("Pull image"), func(u ggui.UI) {
+				if u.Peek(m.ContainersOpen) {
+					m.OpenDockerPull(u, "")
 				} else {
-					m.OpenPull("")
+					m.OpenPull(u, "")
 				}
-			}).Size(ui.ButtonSmall).Icon(glyph(lucide.Download, 14)),
+			}).Size(ui.ButtonSmall).Leading(glyph(lucide.Download, 14)),
 		)
 	})
 
@@ -407,7 +407,7 @@ func sortLocalRegistryImages(rows []localreg.ImageEntry, sort TableSort) []local
 
 func imageHeads(m *Model, selectAll ggui.Widget) ggui.Widget {
 	head := func(title, key string, right bool) ggui.Widget {
-		return sortHead(title, key, right, m.ImageSort, func() { m.ToggleImageSort(key) })
+		return sortHead(title, key, right, m.ImageSort, func(u ggui.UI) { m.ToggleImageSort(u, key) })
 	}
 	return listHeadWidgets(listGutter, imageCols, selectAll,
 		head(tr("Repository"), ImageSortRepo, false),
@@ -442,14 +442,14 @@ func imageSizeCell(sz ggui.Readable[string]) ggui.Widget {
 // actions in one flat sortable table without requiring the Docker API to browse
 // local cache.
 func cachedImagesView(m *Model) ggui.Widget {
-	all := ggui.Derived(func() []cachedImageRow {
-		return cachedImageRowsFromModel(m)
+	all := ggui.Derived(func(r ggui.Read) []cachedImageRow {
+		return cachedImageRowsFromModel(r, m)
 	}).WithEqual(nil)
-	visible := ggui.Derived(func() []cachedImageRow {
-		rows := filterCachedImages(all.Get(), m.ImageQuery.Get())
-		if m.ImageUnusedOnly.Get() {
-			ctrs := m.DockerContainers.Get().Items
-			sbs := m.Rows.Get()
+	visible := ggui.Derived(func(rd ggui.Read) []cachedImageRow {
+		rows := filterCachedImages(rd.Get(all), rd.Get(m.ImageQuery))
+		if rd.Get(m.ImageUnusedOnly) {
+			ctrs := rd.Get(m.DockerContainers).Items
+			sbs := rd.Get(m.Rows)
 			var unused []cachedImageRow
 			for _, r := range rows {
 				if len(dockerImageAllUsers(ctrs, sbs, r.docker)) == 0 {
@@ -458,7 +458,7 @@ func cachedImagesView(m *Model) ggui.Widget {
 			}
 			rows = unused
 		}
-		return sortCachedImages(rows, m.ImageSort.Get())
+		return sortCachedImages(rows, rd.Get(m.ImageSort))
 	}).WithEqual(nil)
 
 	checked := newBulkSelection()
@@ -468,29 +468,29 @@ func cachedImagesView(m *Model) ggui.Widget {
 	checkedCount := ggui.Map(checkedItems, func(rows []cachedImageRow) int { return len(rows) })
 	ticks := selectCheckboxColumn(visible, checked, cachedImageRow.Key, cachedImageRow.Ref, nil)
 
-	explore := func(row cachedImageRow, tab int) {
+	explore := func(u ggui.UI, row cachedImageRow, tab int) {
 		if row.fromGVX {
-			m.ExploreGVXImage(row.gvx, tab)
+			m.ExploreGVXImage(u, row.gvx, tab)
 		} else {
-			m.ExploreDockerImage(row.docker, tab)
+			m.ExploreDockerImage(u, row.docker, tab)
 		}
 	}
-	removeRow := func(row cachedImageRow) {
+	removeRow := func(u ggui.UI, row cachedImageRow) {
 		if row.fromGVX {
-			users := sandboxImageUsers(ggui.Peek(m.Rows), row.docker)
-			m.AskRemoveImageWithUsers(row.gvx, users)
+			users := sandboxImageUsers(u.Peek(m.Rows), row.docker)
+			m.AskRemoveImageWithUsers(u, row.gvx, users)
 		} else {
-			m.AskRemoveCachedImage(row.docker)
+			m.AskRemoveCachedImage(u, row.docker)
 		}
 	}
 
 	bulkBar := ggui.If(ggui.Map(checkedCount, func(n int) bool { return n > 0 }), func() ggui.Widget {
-		bulkRemove := ui.Button(tr("Remove…"), func() {
-			m.AskRemoveCachedImages(ggui.Peek(checkedItems), func() { clearSelection(checked) })
-		}).Destructive().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.Trash, 13)).BindDisabled(ggui.Map(m.BusyOps, func(b map[string]bool) bool {
+		bulkRemove := ui.Button(tr("Remove…"), func(u ggui.UI) {
+			m.AskRemoveCachedImages(u, u.Peek(checkedItems), func(u ggui.UI) { clearSelection(u, checked) })
+		}).Destructive().Size(ui.ButtonExtraSmall).Leading(glyph(lucide.Trash, 13)).BindDisabled(ggui.Map(m.BusyOps, func(b map[string]bool) bool {
 			return b["dimg:bulk"]
 		}))
-		return widget.Box(bulkActionStrip(checkedCount, func() { clearSelection(checked) }, bulkRemove)).Pad(8, pageSide, 0, pageSide)
+		return widget.Box(bulkActionStrip(checkedCount, func(u ggui.UI) { clearSelection(u, checked) }, bulkRemove)).Pad(8, pageSide, 0, pageSide)
 	})
 
 	heads := imageHeads(m, ticks.Header)
@@ -498,7 +498,7 @@ func cachedImagesView(m *Model) ggui.Widget {
 	nav := &rowNav{}
 	step := func(key string) func(int) {
 		return func(by int) {
-			rows := ggui.Peek(visible)
+			rows := snapshot(visible)
 			at := slices.IndexFunc(rows, func(r cachedImageRow) bool { return r.Key() == key })
 			if i := at + by; at >= 0 && i >= 0 && i < len(rows) {
 				nav.claim = rows[i].Key()
@@ -506,9 +506,9 @@ func cachedImagesView(m *Model) ggui.Widget {
 		}
 	}
 
-	list := widget.EachKeyed(visible, cachedImageRow.Key, func(it widget.EachItem[cachedImageRow]) ggui.Widget {
-		r := it.Value
-		init := it.Initial()
+	list := widget.EachKeyed(visible, cachedImageRow.Key, func(_ ggui.Build, _ string, it ggui.Source[cachedImageRow]) ggui.Widget {
+		r := it
+		init := snapshot(it)
 		key := init.Key()
 
 		repoWidget := func() ggui.Widget {
@@ -521,11 +521,11 @@ func cachedImagesView(m *Model) ggui.Widget {
 				microVM   bool
 				vmMatched bool
 			}
-			return ggui.View(ggui.Derived(func() repoCell {
-				row := r.Get()
-				ctrs := m.DockerContainers.Get()
-				set := m.Settings.Get()
-				users := dockerImageAllUsers(ctrs.Items, m.Rows.Get(), row.docker)
+			return ggui.View(ggui.Derived(func(rd ggui.Read) repoCell {
+				row := rd.Get(r)
+				ctrs := rd.Get(m.DockerContainers)
+				set := rd.Get(m.Settings)
+				users := dockerImageAllUsers(ctrs.Items, rd.Get(m.Rows), row.docker)
 				microVM := set.MicroVMContainers
 				return repoCell{
 					repo:      row.docker.Repository,
@@ -582,10 +582,10 @@ func cachedImagesView(m *Model) ggui.Widget {
 				microVM        bool
 				vmExact        bool
 			}
-			return ggui.View(ggui.Derived(func() actState {
-				row := r.Get()
-				b := m.BusyOps.Get()
-				set := m.Settings.Get()
+			return ggui.View(ggui.Derived(func(rd ggui.Read) actState {
+				row := rd.Get(r)
+				b := rd.Get(m.BusyOps)
+				set := rd.Get(m.Settings)
 				busy := b["dimg:"+row.docker.Key()]
 				if row.fromGVX {
 					busy = b["img:"+row.gvx.Key()]
@@ -594,7 +594,7 @@ func cachedImagesView(m *Model) ggui.Widget {
 				return actState{
 					row:            row,
 					busy:           busy,
-					containersOpen: m.ContainersOpen.Get(),
+					containersOpen: rd.Get(m.ContainersOpen),
 					microVM:        set.MicroVMContainers,
 					vmExact:        normRef != "" && slices.Contains(set.MicroVMImages, normRef),
 				}
@@ -603,47 +603,47 @@ func cachedImagesView(m *Model) ggui.Widget {
 				img := row.docker
 				ref := row.Ref()
 				canRun := img.Pullable() && !img.ForeignArch()
-				entries := []ggui.Widget{
-					ui.MenuItem(tr("Browse files"), func() { explore(row, ExploreFiles) }),
-					ui.MenuItem(tr("Run…"), func() { m.NewSandbox(ref) }).Disabled(!canRun),
-					ui.MenuItem(tr("Inspect"), func() { explore(row, ExploreInspect) }),
-					ui.MenuItem(tr("Pull again"), func() {
+				entries := []ui.MenuEntry{
+					ui.MenuItem(tr("Browse files"), func(u ggui.UI) { explore(u, row, ExploreFiles) }),
+					ui.MenuItem(tr("Run…"), func(u ggui.UI) { m.NewSandbox(u, ref) }).Disabled(!canRun),
+					ui.MenuItem(tr("Inspect"), func(u ggui.UI) { explore(u, row, ExploreInspect) }),
+					ui.MenuItem(tr("Pull again"), func(u ggui.UI) {
 						if row.fromGVX || !st.containersOpen {
-							m.OpenPull(ref)
+							m.OpenPull(u, ref)
 						} else {
-							m.OpenDockerPull(ref)
+							m.OpenDockerPull(u, ref)
 						}
-						m.Pull()
+						m.Pull(u)
 					}).Disabled(!img.Pullable()),
 					ui.MenuSeparator(),
-					ui.MenuItem(tr("Load into cluster"), func() { m.LoadIntoCluster(img) }).Disabled(!canRun || !st.containersOpen),
-					ui.MenuItem(tr("Push to local registry"), func() { m.PushToRegistry(img) }).Disabled(!img.Pullable() || !st.containersOpen),
+					ui.MenuItem(tr("Load into cluster"), func(u ggui.UI) { m.LoadIntoCluster(u, img) }).Disabled(!canRun || !st.containersOpen),
+					ui.MenuItem(tr("Push to local registry"), func(u ggui.UI) { m.PushToRegistry(u, img) }).Disabled(!img.Pullable() || !st.containersOpen),
 					ui.MenuSeparator(),
-					ui.MenuItem(tr("Copy reference"), func() { m.Copy(ref, ref) }),
-					ui.MenuItem(tr("Copy ID"), func() { m.Copy(img.ID, img.ShortID) }),
+					ui.MenuItem(tr("Copy reference"), func(u ggui.UI) { m.Copy(u, ref, ref) }),
+					ui.MenuItem(tr("Copy ID"), func(u ggui.UI) { m.Copy(u, img.ID, img.ShortID) }),
 				}
 				if !img.ForeignArch() {
-					entries = append(entries, ui.MenuItem(tr("Copy docker run command"), func() { m.Copy("docker run --rm -it "+ref, "docker run") }))
+					entries = append(entries, ui.MenuItem(tr("Copy docker run command"), func(u ggui.UI) { m.Copy(u, "docker run --rm -it "+ref, "docker run") }))
 					if st.microVM && img.EffectiveArch() == "arm64" {
-						entries = append(entries, ui.MenuItem(tr("Copy docker run (--runtime=microvm)"), func() { m.Copy("docker run --rm -it --runtime=microvm "+ref, "docker run") }))
+						entries = append(entries, ui.MenuItem(tr("Copy docker run (--runtime=microvm)"), func(u ggui.UI) { m.Copy(u, "docker run --rm -it --runtime=microvm "+ref, "docker run") }))
 						if img.Pullable() {
 							if st.vmExact {
-								entries = append(entries, ui.MenuItem(tr("Stop running in micro-VM"), func() { m.RemoveMicroVMImage(ref) }))
+								entries = append(entries, ui.MenuItem(tr("Stop running in micro-VM"), func(u ggui.UI) { m.RemoveMicroVMImage(u, ref) }))
 							} else {
-								entries = append(entries, ui.MenuItem(tr("Always run in micro-VM"), func() { m.AddMicroVMImage(ref) }))
+								entries = append(entries, ui.MenuItem(tr("Always run in micro-VM"), func(u ggui.UI) { m.AddMicroVMImage(u, ref) }))
 							}
 						}
 					}
 				} else if st.microVM && img.Arch == "amd64" {
-					entries = append(entries, ui.MenuItem(tr("Copy docker run command"), func() { m.Copy("docker run --rm -it --platform linux/amd64 "+ref, "docker run") }))
+					entries = append(entries, ui.MenuItem(tr("Copy docker run command"), func(u ggui.UI) { m.Copy(u, "docker run --rm -it --platform linux/amd64 "+ref, "docker run") }))
 				}
 				entries = append(entries,
 					ui.MenuSeparator(),
-					ui.MenuItem(tr("Remove…"), func() { removeRow(row) }).Destructive().Disabled(st.busy),
+					ui.MenuItem(tr("Remove…"), func(u ggui.UI) { removeRow(u, row) }).Destructive().Disabled(st.busy),
 				)
 				return widget.Row(
-					tip(iconButton(lucide.FolderSearch, tr("Browse files of %s", ref), func() { explore(row, ExploreFiles) }), tr("Browse files")),
-					tip(iconButton(lucide.Play, tr("Run %s", ref), func() { m.NewSandbox(ref) }).Disabled(!canRun), tr("Run in a new sandbox")),
+					tip(iconButton(lucide.FolderSearch, tr("Browse files of %s", ref), func(u ggui.UI) { explore(u, row, ExploreFiles) }), tr("Browse files")),
+					tip(iconButton(lucide.Play, tr("Run %s", ref), func(u ggui.UI) { m.NewSandbox(u, ref) }).Disabled(!canRun), tr("Run in a new sandbox")),
 					moreMenu(tr("More actions for %s", ref), entries...),
 				).Gap(2)
 			})
@@ -656,10 +656,10 @@ func cachedImagesView(m *Model) ggui.Widget {
 			createdWidget,
 			imageSizeCell(ggui.Map(r, func(row cachedImageRow) string { return row.sizeText })),
 		)
-		return listRow(init.Ref(), cells, func() {
-			row := ggui.Peek(r)
-			m.SelectedImage.Set(row.Key())
-			explore(row, ExploreFiles)
+		return listRow(init.Ref(), cells, func(u ggui.UI) {
+			row := u.Peek(r)
+			u.Set(m.SelectedImage, row.Key())
+			explore(u, row, ExploreFiles)
 		}).
 			Named(ggui.Map(r, cachedImageRow.Ref)).
 			Selected(ggui.Map(m.SelectedImage, func(sel string) bool { return sel == key })).
@@ -672,15 +672,15 @@ func cachedImagesView(m *Model) ggui.Widget {
 		state int // 0: table, 1: empty, 2: error, 3: loading, 4: filtered
 		err   string
 	}
-	state := ggui.Derived(func() cachedViewState {
-		open := m.ContainersOpen.Get()
-		dl := m.DockerImages.Get()
-		gl := m.Images.Get()
+	state := ggui.Derived(func(r ggui.Read) cachedViewState {
+		open := r.Get(m.ContainersOpen)
+		dl := r.Get(m.DockerImages)
+		gl := r.Get(m.Images)
 		if useDockerForCachedImages(open, dl, gl) {
 			if len(dl.Items) == 0 {
 				return cachedViewState{state: 1}
 			}
-			if len(visible.Get()) == 0 {
+			if len(r.Get(visible)) == 0 {
 				return cachedViewState{state: 4}
 			}
 			return cachedViewState{state: 0}
@@ -689,7 +689,7 @@ func cachedImagesView(m *Model) ggui.Widget {
 		case gl.Err != "":
 			return cachedViewState{state: 2, err: gl.Err}
 		case len(gl.Items) > 0:
-			if len(visible.Get()) == 0 {
+			if len(r.Get(visible)) == 0 {
 				return cachedViewState{state: 4}
 			}
 			return cachedViewState{state: 0}
@@ -711,13 +711,13 @@ func cachedImagesView(m *Model) ggui.Widget {
 			case 1:
 				return widget.Center(ui.EmptyState(tr("No images cached"), tr("Pull an image, or start a sandbox: a missing image is pulled on first run.")).
 					Media(glyph(lucide.Layers, 32).Color(colorGray)).
-					Action(ui.Button(tr("Pull an image"), func() {
-						if ggui.Peek(m.ContainersOpen) {
-							m.OpenDockerPull("")
+					Action(ui.Button(tr("Pull an image"), func(u ggui.UI) {
+						if u.Peek(m.ContainersOpen) {
+							m.OpenDockerPull(u, "")
 						} else {
-							m.OpenPull("")
+							m.OpenPull(u, "")
 						}
-					}).Icon(glyph(lucide.Download, 16))))
+					}).Leading(glyph(lucide.Download, 16))))
 			case 2:
 				return widget.Box(ui.Alert(tr("Could not list images"), st.err).Destructive().Icon(icons.Alert)).Pad(16, pageSide)
 			case 3:
@@ -725,9 +725,9 @@ func cachedImagesView(m *Model) ggui.Widget {
 			case 4:
 				return widget.Center(widget.Column(
 					ui.Caption(tr("No images match the current filter.")),
-					ui.Button(tr("Clear filter"), func() {
-						m.ImageQuery.Set("")
-						m.ImageUnusedOnly.Set(false)
+					ui.Button(tr("Clear filter"), func(u ggui.UI) {
+						u.Set(m.ImageQuery, "")
+						u.Set(m.ImageUnusedOnly, false)
 					}).Outline().Size(ui.ButtonExtraSmall),
 				).Gap(10).Align(widget.AlignCenter))
 			}
@@ -747,18 +747,18 @@ func localRegistryImagesView(m *Model) ggui.Widget {
 		legacyPaused bool
 		err          string
 	}
-	cs := ggui.Derived(func() cardState {
-		st := m.LocalRegistry.Get()
+	cs := ggui.Derived(func(r ggui.Read) cardState {
+		st := r.Get(m.LocalRegistry)
 		return cardState{
-			mode:         m.Settings.Get().LocalRegistryMode(),
+			mode:         r.Get(m.Settings).LocalRegistryMode(),
 			running:      st.Running,
 			legacyActive: st.LegacyActive,
 			legacyPaused: st.LegacyPaused,
 			err:          st.Err,
 		}
 	})
-	modeBind := ggui.Bind(func() string {
-		return m.Settings.Get().LocalRegistryMode()
+	modeBind := ggui.Bind(func(r ggui.Read) string {
+		return r.Get(m.Settings).LocalRegistryMode()
 	}, m.SetLocalRegistryMode)
 
 	endpointPill := func(label, addr string) ggui.Widget {
@@ -767,8 +767,8 @@ func localRegistryImagesView(m *Model) ggui.Widget {
 				ui.Caption(label).Size(11).NoWrap(),
 				ui.Mono(addr).Size(12).NoWrap(),
 				glyph(lucide.Copy, 12).Color(colorGray),
-			).Gap(6).Align(widget.AlignCenter), func() {
-				m.Copy(addr, addr)
+			).Gap(6).Align(widget.AlignCenter), func(u ggui.UI) {
+				m.Copy(u, addr, addr)
 			}).Outline().Size(ui.ButtonExtraSmall).Name(tr("Copy %s", addr)),
 			tr("Copy %s", addr),
 		)
@@ -798,12 +798,12 @@ func localRegistryImagesView(m *Model) ggui.Widget {
 
 		var controls []ggui.Widget
 		if st.err != "" {
-			controls = append(controls, ui.Button(tr("Retry"), m.RetryLocalRegistry).Outline().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.RefreshCw, 13)))
+			controls = append(controls, ui.Button(tr("Retry"), m.RetryLocalRegistry).Outline().Size(ui.ButtonExtraSmall).Leading(glyph(lucide.RefreshCw, 13)))
 		}
 		if st.legacyActive {
-			controls = append(controls, ui.Button(tr("Open sandbox"), func() {
-				if r, ok := m.RecipeSandbox(ggui.Peek(m.Rows), recipes.Registry); ok {
-					m.ShowSandbox(r.Spec.ID, connectTab)
+			controls = append(controls, ui.Button(tr("Open sandbox"), func(u ggui.UI) {
+				if r, ok := m.RecipeSandbox(u.Peek(m.Rows), recipes.Registry); ok {
+					m.ShowSandbox(u, r.Spec.ID, connectTab)
 				}
 			}).Outline().Size(ui.ButtonExtraSmall))
 		}
@@ -838,9 +838,9 @@ func localRegistryImagesView(m *Model) ggui.Widget {
 		).Stretch()).Pad(0, pageSide)
 	})
 
-	visible := ggui.Derived(func() []localreg.ImageEntry {
-		rows := filterLocalRegistryImages(m.LocalRegistryImages.Get().Items, m.LocalRegistryQuery.Get())
-		return sortLocalRegistryImages(rows, m.LocalRegistrySort.Get())
+	visible := ggui.Derived(func(r ggui.Read) []localreg.ImageEntry {
+		rows := filterLocalRegistryImages(r.Get(m.LocalRegistryImages).Items, r.Get(m.LocalRegistryQuery))
+		return sortLocalRegistryImages(rows, r.Get(m.LocalRegistrySort))
 	}).WithEqual(nil)
 
 	checked := newBulkSelection()
@@ -851,16 +851,16 @@ func localRegistryImagesView(m *Model) ggui.Widget {
 	ticks := selectCheckboxColumn(visible, checked, localreg.ImageEntry.Key, localreg.ImageEntry.Key, nil)
 
 	bulkBar := ggui.If(ggui.Map(checkedCount, func(n int) bool { return n > 0 }), func() ggui.Widget {
-		bulkDelete := ui.Button(tr("Delete…"), func() {
-			m.AskDeleteLocalRegistryImages(ggui.Peek(checkedItems), func() { clearSelection(checked) })
-		}).Destructive().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.Trash, 13)).BindDisabled(ggui.Map(m.BusyOps, func(b map[string]bool) bool {
+		bulkDelete := ui.Button(tr("Delete…"), func(u ggui.UI) {
+			m.AskDeleteLocalRegistryImages(u, u.Peek(checkedItems), func(u ggui.UI) { clearSelection(u, checked) })
+		}).Destructive().Size(ui.ButtonExtraSmall).Leading(glyph(lucide.Trash, 13)).BindDisabled(ggui.Map(m.BusyOps, func(b map[string]bool) bool {
 			return b["lreg:bulk"]
 		}))
-		return widget.Box(bulkActionStrip(checkedCount, func() { clearSelection(checked) }, bulkDelete)).Pad(8, pageSide, 0, pageSide)
+		return widget.Box(bulkActionStrip(checkedCount, func(u ggui.UI) { clearSelection(u, checked) }, bulkDelete)).Pad(8, pageSide, 0, pageSide)
 	})
 
 	head := func(title, key string, right bool) ggui.Widget {
-		return sortHead(title, key, right, m.LocalRegistrySort, func() { m.ToggleLocalRegistrySort(key) })
+		return sortHead(title, key, right, m.LocalRegistrySort, func(u ggui.UI) { m.ToggleLocalRegistrySort(u, key) })
 	}
 	heads := listHeadWidgets(listGutter, localRegCols, ticks.Header,
 		head(tr("Repository"), ImageSortRepo, false),
@@ -872,9 +872,9 @@ func localRegistryImagesView(m *Model) ggui.Widget {
 		dimText(""),
 	)
 
-	list := widget.EachKeyed(visible, localreg.ImageEntry.Key, func(it widget.EachItem[localreg.ImageEntry]) ggui.Widget {
-		r := it.Value
-		init := it.Initial()
+	list := widget.EachKeyed(visible, localreg.ImageEntry.Key, func(_ ggui.Build, _ string, it ggui.Source[localreg.ImageEntry]) ggui.Widget {
+		r := it
+		init := snapshot(it)
 		key := init.Key()
 
 		repoWidget := widget.Row(
@@ -895,15 +895,15 @@ func localRegistryImagesView(m *Model) ggui.Widget {
 				clusterRef := img.Ref(recipes.RegistryHost())
 				localRef := img.Ref(recipes.RegistryLocal())
 				return widget.Row(
-					tip(iconButton(lucide.Copy, tr("Copy %s", clusterRef), func() { m.Copy(clusterRef, clusterRef) }), tr("Copy cluster reference")),
-					tip(iconButton(lucide.Trash, tr("Delete %s", k), func() { m.AskDeleteLocalRegistryImage(img) }).Disabled(st.busy), tr("Delete")),
+					tip(iconButton(lucide.Copy, tr("Copy %s", clusterRef), func(u ggui.UI) { m.Copy(u, clusterRef, clusterRef) }), tr("Copy cluster reference")),
+					tip(iconButton(lucide.Trash, tr("Delete %s", k), func(u ggui.UI) { m.AskDeleteLocalRegistryImage(u, img) }).Disabled(st.busy), tr("Delete")),
 					moreMenu(tr("More actions for %s", k),
-						ui.MenuItem(tr("Copy cluster reference"), func() { m.Copy(clusterRef, clusterRef) }),
-						ui.MenuItem(tr("Copy local reference"), func() { m.Copy(localRef, localRef) }),
-						ui.MenuItem(tr("Copy docker pull command"), func() { m.Copy("docker pull "+localRef, "docker pull") }),
-						ui.MenuItem(tr("Copy digest"), func() { m.Copy(img.Digest, img.ShortDigest()) }),
+						ui.MenuItem(tr("Copy cluster reference"), func(u ggui.UI) { m.Copy(u, clusterRef, clusterRef) }),
+						ui.MenuItem(tr("Copy local reference"), func(u ggui.UI) { m.Copy(u, localRef, localRef) }),
+						ui.MenuItem(tr("Copy docker pull command"), func(u ggui.UI) { m.Copy(u, "docker pull "+localRef, "docker pull") }),
+						ui.MenuItem(tr("Copy digest"), func(u ggui.UI) { m.Copy(u, img.Digest, img.ShortDigest()) }),
 						ui.MenuSeparator(),
-						ui.MenuItem(tr("Delete…"), func() { m.AskDeleteLocalRegistryImage(img) }).Destructive().Disabled(st.busy),
+						ui.MenuItem(tr("Delete…"), func(u ggui.UI) { m.AskDeleteLocalRegistryImage(u, img) }).Destructive().Disabled(st.busy),
 					),
 				).Gap(2)
 			})
@@ -927,7 +927,7 @@ func localRegistryImagesView(m *Model) ggui.Widget {
 			})),
 			imageSizeCell(ggui.Map(r, func(e localreg.ImageEntry) string { return formatBytes(e.Size) })),
 		)
-		return listRow(key, cells, func() { m.SelectedLocalRegistryImage.Set(key) }).
+		return listRow(key, cells, func(u ggui.UI) { u.Set(m.SelectedLocalRegistryImage, key) }).
 			Named(ggui.Map(r, localreg.ImageEntry.Key)).
 			Selected(ggui.Map(m.SelectedLocalRegistryImage, func(sel string) bool { return sel == key })).
 			Lead(ticks.Cell(r)).
@@ -938,15 +938,15 @@ func localRegistryImagesView(m *Model) ggui.Widget {
 		state int // 0: table, 1: empty, 2: error, 3: loading, 4: off-empty, 5: filtered
 		err   string
 	}
-	bodyState := ggui.Derived(func() lregBodyState {
-		l := m.LocalRegistryImages.Get()
-		reg := m.LocalRegistry.Get()
-		mode := m.Settings.Get().LocalRegistryMode()
+	bodyState := ggui.Derived(func(r ggui.Read) lregBodyState {
+		l := r.Get(m.LocalRegistryImages)
+		reg := r.Get(m.LocalRegistry)
+		mode := r.Get(m.Settings).LocalRegistryMode()
 		switch {
 		case l.Err != "":
 			return lregBodyState{state: 2, err: l.Err}
 		case len(l.Items) > 0:
-			if len(visible.Get()) == 0 {
+			if len(r.Get(visible)) == 0 {
 				return lregBodyState{state: 5}
 			}
 			return lregBodyState{state: 0}
@@ -966,7 +966,7 @@ func localRegistryImagesView(m *Model) ggui.Widget {
 				tr("No images in the local registry"),
 				tr("Push from Images → Push to local registry, or run docker push %s/myapp:dev. For one-off loads into k3s without tagging, use Load into cluster.", recipes.RegistryLocal()),
 			).Media(glyph(lucide.Warehouse, 32).Color(colorGray)).
-				Action(ui.Button(tr("Copy push command"), func() { m.Copy(pushCmd, pushCmd) }).Outline().Icon(glyph(lucide.Copy, 16))))
+				Action(ui.Button(tr("Copy push command"), func(u ggui.UI) { m.Copy(u, pushCmd, pushCmd) }).Outline().Leading(glyph(lucide.Copy, 16))))
 		case 2:
 			return widget.Box(ui.Alert(tr("Could not list local registry images"), st.err).Destructive().Icon(icons.Alert)).Pad(16, pageSide)
 		case 3:
@@ -976,11 +976,11 @@ func localRegistryImagesView(m *Model) ggui.Widget {
 				tr("Local registry is off"),
 				tr("Enable it to push images with docker push %s/… and pull them from Kubernetes pods.", recipes.RegistryLocal()),
 			).Media(glyph(lucide.Warehouse, 32).Color(colorGray)).
-				Action(ui.Button(tr("Enable (Auto)"), func() { m.SetLocalRegistryMode(store.LocalRegistryAuto) })))
+				Action(ui.Button(tr("Enable (Auto)"), func(u ggui.UI) { m.SetLocalRegistryMode(u, store.LocalRegistryAuto) })))
 		case 5:
 			return widget.Center(widget.Column(
 				ui.Caption(tr("No images match the current filter.")),
-				ui.Button(tr("Clear filter"), func() { m.LocalRegistryQuery.Set("") }).Outline().Size(ui.ButtonExtraSmall),
+				ui.Button(tr("Clear filter"), func(u ggui.UI) { u.Set(m.LocalRegistryQuery, "") }).Outline().Size(ui.ButtonExtraSmall),
 			).Gap(10).Align(widget.AlignCenter))
 		}
 		return widget.Column(
@@ -1058,10 +1058,10 @@ func sortVolumes(items []rungv.Volume, rows []Row, engUsers map[string][]string,
 
 func volumesPage(m *Model) ggui.Widget {
 	type volCounts struct{ all, inUse, unused int }
-	counts := ggui.Derived(func() volCounts {
-		items := m.Volumes.Get().Items
-		rows := m.Rows.Get()
-		engUsers := m.EngineVolumeUsers.Get()
+	counts := ggui.Derived(func(r ggui.Read) volCounts {
+		items := r.Get(m.Volumes).Items
+		rows := r.Get(m.Rows)
+		engUsers := r.Get(m.EngineVolumeUsers)
 		c := volCounts{all: len(items)}
 		for _, v := range items {
 			if v.InUse || len(volumeUsersWithEngine(rows, engUsers, v.Name)) > 0 {
@@ -1073,12 +1073,12 @@ func volumesPage(m *Model) ggui.Widget {
 		return c
 	})
 
-	visible := ggui.Derived(func() []rungv.Volume {
-		items := m.Volumes.Get().Items
-		rows := m.Rows.Get()
-		engUsers := m.EngineVolumeUsers.Get()
-		scope := m.VolumeScope.Get()
-		q := strings.ToLower(strings.TrimSpace(m.VolumeQuery.Get()))
+	visible := ggui.Derived(func(r ggui.Read) []rungv.Volume {
+		items := r.Get(m.Volumes).Items
+		rows := r.Get(m.Rows)
+		engUsers := r.Get(m.EngineVolumeUsers)
+		scope := r.Get(m.VolumeScope)
+		q := strings.ToLower(strings.TrimSpace(r.Get(m.VolumeQuery)))
 
 		var out []rungv.Volume
 		for _, v := range items {
@@ -1102,7 +1102,7 @@ func volumesPage(m *Model) ggui.Widget {
 			}
 			out = append(out, v)
 		}
-		return sortVolumes(out, rows, engUsers, m.VolumeSort.Get())
+		return sortVolumes(out, rows, engUsers, r.Get(m.VolumeSort))
 	}).WithEqual(nil)
 
 	tabs := make([]ui.TabPage, len(volumeScopes))
@@ -1120,16 +1120,16 @@ func volumesPage(m *Model) ggui.Widget {
 		tabs[i] = ui.Tab(volumeScopeTitle(scope), nil).Header(storageTabHeader(volumeScopeTitle(scope), countText))
 	}
 	scopeBind := ggui.Bind(
-		func() int { return max(slices.Index(volumeScopes, m.VolumeScope.Get()), 0) },
-		func(i int) { m.VolumeScope.Set(volumeScopes[i]) },
+		func(r ggui.Read) int { return max(slices.Index(volumeScopes, r.Get(m.VolumeScope)), 0) },
+		func(u ggui.UI, i int) { u.Set(m.VolumeScope, volumeScopes[i]) },
 	)
 
 	volSummary := ggui.Map(m.Disk, func(d []rungv.DiskUsage) string { return diskSize(d, "Local Volumes") })
 	volTitleBar := pageTitleBar(tr("Volumes"), volSummary,
 		storageActionGroup(
 			tip(iconButton(lucide.RefreshCw, tr("Refresh volumes"), m.LoadVolumes), tr("Refresh")),
-			ui.Button(tr("Prune"), m.AskPruneVolumes).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.Eraser, 14)).BindDisabled(ggui.Map(m.BusyOps, func(b map[string]bool) bool { return b["vol:prune"] })),
-			ui.Button(tr("Create volume"), m.OpenVolumeDialog).Size(ui.ButtonSmall).Icon(glyph(lucide.Plus, 14)),
+			ui.Button(tr("Prune"), m.AskPruneVolumes).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.Eraser, 14)).BindDisabled(ggui.Map(m.BusyOps, func(b map[string]bool) bool { return b["vol:prune"] })),
+			ui.Button(tr("Create volume"), m.OpenVolumeDialog).Size(ui.ButtonSmall).Leading(glyph(lucide.Plus, 14)),
 		),
 	)
 	bar := widget.Column(
@@ -1155,16 +1155,16 @@ func volumesPage(m *Model) ggui.Widget {
 	ticks := selectCheckboxColumn(visible, checked, volKey, volKey, volCanSelect)
 
 	bulkBar := ggui.If(ggui.Map(checkedCount, func(n int) bool { return n > 0 }), func() ggui.Widget {
-		bulkDelete := ui.Button(tr("Delete…"), func() {
-			m.AskRemoveVolumes(ggui.Peek(checkedItems), func() { clearSelection(checked) })
-		}).Destructive().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.Trash, 13)).BindDisabled(ggui.Map(m.BusyOps, func(b map[string]bool) bool {
+		bulkDelete := ui.Button(tr("Delete…"), func(u ggui.UI) {
+			m.AskRemoveVolumes(u, u.Peek(checkedItems), func(u ggui.UI) { clearSelection(u, checked) })
+		}).Destructive().Size(ui.ButtonExtraSmall).Leading(glyph(lucide.Trash, 13)).BindDisabled(ggui.Map(m.BusyOps, func(b map[string]bool) bool {
 			return b["vol:bulk"]
 		}))
-		return widget.Box(bulkActionStrip(checkedCount, func() { clearSelection(checked) }, bulkDelete)).Pad(8, pageSide, 0, pageSide)
+		return widget.Box(bulkActionStrip(checkedCount, func(u ggui.UI) { clearSelection(u, checked) }, bulkDelete)).Pad(8, pageSide, 0, pageSide)
 	})
 
 	head := func(title, key string, right bool) ggui.Widget {
-		return sortHead(title, key, right, m.VolumeSort, func() { m.ToggleVolumeSort(key) })
+		return sortHead(title, key, right, m.VolumeSort, func(u ggui.UI) { m.ToggleVolumeSort(u, key) })
 	}
 	heads := listHeadWidgets(listGutter, volumeCols, ticks.Header,
 		head(tr("Name"), VolumeSortName, false),
@@ -1178,7 +1178,7 @@ func volumesPage(m *Model) ggui.Widget {
 	nav := &rowNav{}
 	step := func(key string) func(int) {
 		return func(by int) {
-			rows := ggui.Peek(visible)
+			rows := snapshot(visible)
 			at := slices.IndexFunc(rows, func(v rungv.Volume) bool { return v.Name == key })
 			if i := at + by; at >= 0 && i >= 0 && i < len(rows) {
 				nav.claim = rows[i].Name
@@ -1191,9 +1191,9 @@ func volumesPage(m *Model) ggui.Widget {
 		users string
 	}
 
-	list := widget.EachKeyed(visible, volKey, func(it widget.EachItem[rungv.Volume]) ggui.Widget {
-		r := it.Value
-		init := it.Initial()
+	list := widget.EachKeyed(visible, volKey, func(_ ggui.Build, _ string, it ggui.Source[rungv.Volume]) ggui.Widget {
+		r := it
+		init := snapshot(it)
 		key := init.Name
 
 		nameWidget := ggui.View(ggui.Map(r, volKey), func(name string) ggui.Widget {
@@ -1203,9 +1203,9 @@ func volumesPage(m *Model) ggui.Widget {
 			).Gap(8).Align(widget.AlignCenter)
 		})
 
-		statusWidget := ggui.View(ggui.Derived(func() volStatus {
-			v := r.Get()
-			users := volumeUsersWithEngine(m.Rows.Get(), m.EngineVolumeUsers.Get(), v.Name)
+		statusWidget := ggui.View(ggui.Derived(func(rd ggui.Read) volStatus {
+			v := rd.Get(r)
+			users := volumeUsersWithEngine(rd.Get(m.Rows), rd.Get(m.EngineVolumeUsers), v.Name)
 			return volStatus{inUse: v.InUse, users: strings.Join(users, ", ")}
 		}), func(st volStatus) ggui.Widget {
 			switch {
@@ -1254,24 +1254,24 @@ func volumesPage(m *Model) ggui.Widget {
 				return volActState{v: v, busy: b["vol:"+v.Name]}
 			}), func(st volActState) ggui.Widget {
 				v := st.v
-				menuItems := []ggui.Widget{
-					ui.MenuItem(tr("Reveal in file manager"), func() { m.Open(v.Mountpoint) }).Disabled(v.Mountpoint == ""),
-					ui.MenuItem(tr("Copy name"), func() { m.Copy(v.Name, v.Name) }),
+				menuItems := []ui.MenuEntry{
+					ui.MenuItem(tr("Reveal in file manager"), func(u ggui.UI) { m.Open(u, v.Mountpoint) }).Disabled(v.Mountpoint == ""),
+					ui.MenuItem(tr("Copy name"), func(u ggui.UI) { m.Copy(u, v.Name, v.Name) }),
 				}
 				if v.Mountpoint != "" {
-					menuItems = append(menuItems, ui.MenuItem(tr("Copy path"), func() { m.Copy(v.Mountpoint, v.Mountpoint) }))
+					menuItems = append(menuItems, ui.MenuItem(tr("Copy path"), func(u ggui.UI) { m.Copy(u, v.Mountpoint, v.Mountpoint) }))
 				}
 				menuItems = append(menuItems,
 					ui.MenuSeparator(),
-					ui.MenuItem(tr("Delete…"), func() { m.AskRemoveVolume(v) }).Destructive().Disabled(v.InUse || st.busy),
+					ui.MenuItem(tr("Delete…"), func(u ggui.UI) { m.AskRemoveVolume(u, v) }).Destructive().Disabled(v.InUse || st.busy),
 				)
 				delTip := tr("Delete")
 				if v.InUse {
 					delTip = tr("In use — stop the sandbox or container first.")
 				}
 				return widget.Row(
-					tip(iconButton(lucide.FolderOpen, tr("Reveal %s", v.Name), func() { m.Open(v.Mountpoint) }).Disabled(v.Mountpoint == ""), tr("Reveal in file manager")),
-					tip(iconButton(lucide.Trash, tr("Delete %s", v.Name), func() { m.AskRemoveVolume(v) }).Disabled(v.InUse || st.busy), delTip),
+					tip(iconButton(lucide.FolderOpen, tr("Reveal %s", v.Name), func(u ggui.UI) { m.Open(u, v.Mountpoint) }).Disabled(v.Mountpoint == ""), tr("Reveal in file manager")),
+					tip(iconButton(lucide.Trash, tr("Delete %s", v.Name), func(u ggui.UI) { m.AskRemoveVolume(u, v) }).Disabled(v.InUse || st.busy), delTip),
 					moreMenu(tr("More actions for %s", v.Name), menuItems...),
 				).Gap(2)
 			})
@@ -1284,7 +1284,7 @@ func volumesPage(m *Model) ggui.Widget {
 			imageSizeCell(ggui.Map(r, func(v rungv.Volume) string { return formatSize(v.Size) })),
 			createdWidget,
 		)
-		return listRow(key, cells, func() { m.SelectedVolume.Set(key) }).
+		return listRow(key, cells, func(u ggui.UI) { u.Set(m.SelectedVolume, key) }).
 			Named(ggui.Map(r, volKey)).
 			Selected(ggui.Map(m.SelectedVolume, func(sel string) bool { return sel == key })).
 			Lead(ticks.Cell(r)).
@@ -1296,8 +1296,8 @@ func volumesPage(m *Model) ggui.Widget {
 		state int // 0: list, 1: empty, 2: error, 3: loading, 4: filtered
 		err   string
 	}
-	body := ggui.View(ggui.Derived(func() volViewState {
-		l := m.Volumes.Get()
+	body := ggui.View(ggui.Derived(func(r ggui.Read) volViewState {
+		l := r.Get(m.Volumes)
 		switch {
 		case l.Err != "":
 			return volViewState{state: 2, err: l.Err}
@@ -1305,7 +1305,7 @@ func volumesPage(m *Model) ggui.Widget {
 			return volViewState{state: 1}
 		case !l.Loaded:
 			return volViewState{state: 3}
-		case len(visible.Get()) == 0:
+		case len(r.Get(visible)) == 0:
 			return volViewState{state: 4}
 		}
 		return volViewState{}
@@ -1314,7 +1314,7 @@ func volumesPage(m *Model) ggui.Widget {
 		case 1:
 			return widget.Center(ui.EmptyState(tr("No volumes"), tr("A sandbox creates a named volume the first time it mounts one, or create one here.")).
 				Media(glyph(lucide.HardDrive, 32).Color(colorGray)).
-				Action(ui.Button(tr("Create volume"), m.OpenVolumeDialog).Icon(glyph(lucide.Plus, 16))))
+				Action(ui.Button(tr("Create volume"), m.OpenVolumeDialog).Leading(glyph(lucide.Plus, 16))))
 		case 2:
 			return widget.Box(ui.Alert(tr("Could not list volumes"), st.err).Destructive().Icon(icons.Alert)).Pad(16, pageSide)
 		case 3:
@@ -1322,9 +1322,9 @@ func volumesPage(m *Model) ggui.Widget {
 		case 4:
 			return widget.Center(widget.Column(
 				ui.Caption(tr("No volumes match the current filter.")),
-				ui.Button(tr("Clear filter"), func() {
-					m.VolumeQuery.Set("")
-					m.VolumeScope.Set(VolumeScopeAll)
+				ui.Button(tr("Clear filter"), func(u ggui.UI) {
+					u.Set(m.VolumeQuery, "")
+					u.Set(m.VolumeScope, VolumeScopeAll)
 				}).Outline().Size(ui.ButtonExtraSmall),
 			).Gap(10).Align(widget.AlignCenter))
 		}
@@ -1376,10 +1376,10 @@ func snapshotsPage(m *Model) ggui.Widget {
 		}
 		return tr("Checkpoint a running sandbox and resume it later, in milliseconds.")
 	})).Size(13).NoWrap().Ellipsis()
-	visible := ggui.Derived(func() []sandbox.Snapshot {
-		all := m.Snapshots.Get()
-		specs := m.Specs.Get()
-		q := strings.ToLower(strings.TrimSpace(m.SnapshotQuery.Get()))
+	visible := ggui.Derived(func(r ggui.Read) []sandbox.Snapshot {
+		all := r.Get(m.Snapshots)
+		specs := r.Get(m.Specs)
+		q := strings.ToLower(strings.TrimSpace(r.Get(m.SnapshotQuery)))
 		if q == "" {
 			return all
 		}
@@ -1409,11 +1409,11 @@ func snapshotsPage(m *Model) ggui.Widget {
 		stage int // 0: reading, 1: none, 2: the list
 		on    bool
 	}
-	state := ggui.Derived(func() snapState {
-		s := m.Snapshots.Get()
-		st := snapState{stage: 2, on: len(enabled.Get()) > 0}
+	state := ggui.Derived(func(r ggui.Read) snapState {
+		s := r.Get(m.Snapshots)
+		st := snapState{stage: 2, on: len(r.Get(enabled)) > 0}
 		switch {
-		case !m.SnapshotsLoaded.Get() && len(s) == 0:
+		case !r.Get(m.SnapshotsLoaded) && len(s) == 0:
 			st.stage = 0
 		case len(s) == 0:
 			st.stage = 1
@@ -1433,7 +1433,7 @@ func snapshotsPage(m *Model) ggui.Widget {
 			}
 			return widget.Center(ui.EmptyState(tr("No snapshots yet"), text).
 				Media(glyph(lucide.Camera, 32).Color(colorGray)).
-				Action(ui.Button(tr("Open Sandboxes"), func() { m.Go(PageSandboxes) }).Outline().Icon(glyph(lucide.Box, 14))))
+				Action(ui.Button(tr("Open Sandboxes"), func(u ggui.UI) { m.Go(u, PageSandboxes) }).Outline().Leading(glyph(lucide.Box, 14))))
 		}
 		checked := newBulkSelection()
 		snapKey := func(s sandbox.Snapshot) string { return s.Dir }
@@ -1442,18 +1442,18 @@ func snapshotsPage(m *Model) ggui.Widget {
 		}).WithEqual(nil)
 		checkedCount := ggui.Map(checkedItems, func(rows []sandbox.Snapshot) int { return len(rows) })
 		allSelected := ggui.Bind(
-			func() bool {
-				v := visible.Get()
-				c := checkedCount.Get()
+			func(r ggui.Read) bool {
+				v := r.Get(visible)
+				c := r.Get(checkedCount)
 				return len(v) > 0 && c == len(v)
 			},
-			func(on bool) {
-				v := ggui.Peek(visible)
+			func(u ggui.UI, on bool) {
+				v := u.Peek(visible)
 				keys := make([]string, len(v))
 				for i, s := range v {
 					keys[i] = s.Dir
 				}
-				setSelectionKeys(checked, keys, on)
+				setSelectionKeys(u, checked, keys, on)
 			},
 		)
 		someSelected := ggui.Combine(visible, checkedCount, func(v []sandbox.Snapshot, c int) bool {
@@ -1469,10 +1469,10 @@ func snapshotsPage(m *Model) ggui.Widget {
 			selectAllBox,
 			widget.Expanded(filterBar(m.SnapshotQuery, tr("Filter snapshots"), count)),
 		).Gap(8).Align(widget.AlignCenter)
-		bulkDelete := ui.Button(tr("Delete…"), func() {
-			m.AskDeleteSnapshots(ggui.Peek(checkedItems), func() { clearSelection(checked) })
-		}).Destructive().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.Trash, 13))
-		toolbar := bulkToolbar(filterRow, checkedCount, func() { clearSelection(checked) }, bulkDelete)
+		bulkDelete := ui.Button(tr("Delete…"), func(u ggui.UI) {
+			m.AskDeleteSnapshots(u, u.Peek(checkedItems), func(u ggui.UI) { clearSelection(u, checked) })
+		}).Destructive().Size(ui.ButtonExtraSmall).Leading(glyph(lucide.Trash, 13))
+		toolbar := bulkToolbar(filterRow, checkedCount, func(u ggui.UI) { clearSelection(u, checked) }, bulkDelete)
 		return widget.Scroll(widget.Box(widget.Column(
 			ui.Card(toolbar).Pad(6, 10),
 			snapshotListWithSelection(m, visible, true, emptyText, checked),
@@ -1481,7 +1481,7 @@ func snapshotsPage(m *Model) ggui.Widget {
 	head := widget.Column(
 		pageTitleBar(tr("Snapshots"), summary,
 			storageActionGroup(
-				ui.Button(tr("Import…"), func() { importSnapshot(m) }).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.Download, 14)).Name(tr("Import snapshot")),
+				ui.Button(tr("Import…"), func(u ggui.UI) { importSnapshot(u, m) }).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.Download, 14)).Name(tr("Import snapshot")),
 				tip(iconButton(lucide.RefreshCw, tr("Refresh snapshots"), m.LoadSnapshots), tr("Refresh")),
 			),
 		),

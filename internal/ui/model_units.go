@@ -273,8 +273,8 @@ func unitSortDefaultDesc(key string) bool {
 // ToggleUnitSort cycles the Sandboxes table sort for a column:
 // default direction (ascending for text/status/ports, descending for
 // CPU/memory/uptime) -> opposite direction -> unsorted default order.
-func (m *Model) ToggleUnitSort(key string) {
-	m.UnitSort.Set(nextTableSort(ggui.Peek(m.UnitSort), key, unitSortDefaultDesc(key)))
+func (m *Model) ToggleUnitSort(u ggui.UI, key string) {
+	u.Set(m.UnitSort, nextTableSort(u.Peek(m.UnitSort), key, unitSortDefaultDesc(key)))
 }
 
 // unitsQuery is what the Sandboxes page lists and how.
@@ -882,41 +882,41 @@ func dockerUptimeDuration(c dockerapi.Container) (time.Duration, bool) {
 // unitsQuery is what the Sandboxes page lists now: every sandbox, the
 // engine's containers while it runs, and the cluster's pods while it
 // does, those of one workload alone where one is set.
-func (m *Model) unitsQuery() unitsQuery {
-	sort := m.UnitSort.Get()
+func (m *Model) unitsQuery(r ggui.Read) unitsQuery {
+	sort := r.Get(m.UnitSort)
 	q := unitsQuery{
-		Rows:    m.Rows.Get(),
-		Exts:    m.ExtRows.Get(),
-		Scope:   m.Scope.Get(),
-		Query:   m.Query.Get(),
-		Status:  m.SandboxStatus.Get(),
-		Grouped: m.GroupSources.Get(),
-		Folded:  m.SourceFolded.Get(),
+		Rows:    r.Get(m.Rows),
+		Exts:    r.Get(m.ExtRows),
+		Scope:   r.Get(m.Scope),
+		Query:   r.Get(m.Query),
+		Status:  r.Get(m.SandboxStatus),
+		Grouped: r.Get(m.GroupSources),
+		Folded:  r.Get(m.SourceFolded),
 		Sort:    sort,
 		// A project's containers are under its row.
 		Projects: true,
 	}
-	if m.ContainersOpen.Get() {
-		q.Containers = m.DockerContainers.Get().Items
+	if r.Get(m.ContainersOpen) {
+		q.Containers = r.Get(m.DockerContainers).Items
 	}
-	if m.PodsOpen.Get() {
+	if r.Get(m.PodsOpen) {
 		// For what each node counts: the pods are the Kubernetes page's.
-		q.Pods = m.Pods.Get().Items
+		q.Pods = r.Get(m.Pods).Items
 	}
 	switch sort.Key {
 	case UnitSortCPU, UnitSortMemory, UnitSortNetwork:
-		q.SandboxUsage = m.SandboxUsage.Get()
-		q.ContainerUsage = m.ContainerUsage.Get()
-		q.PodUsage = m.PodUsage.Get()
+		q.SandboxUsage = r.Get(m.SandboxUsage)
+		q.ContainerUsage = r.Get(m.ContainerUsage)
+		q.PodUsage = r.Get(m.PodUsage)
 	case UnitSortUptime:
-		q.Now = m.Now.Get()
+		q.Now = r.Get(m.Now)
 	}
 	return q
 }
 
 // ToggleSource folds a source's rows away under its head, or back.
-func (m *Model) ToggleSource(scope string) {
-	ggui.ToggleKey(m.SourceFolded, scope)
+func (m *Model) ToggleSource(u ggui.UI, scope string) {
+	setKeys(u, m.SourceFolded, !u.Peek(m.SourceFolded)[scope], scope)
 }
 
 // sandboxesPages are the pages the Sandboxes page stands for: itself, and
@@ -933,58 +933,58 @@ func sandboxesPages(page string) bool {
 // one's logs and usage as it was; Go opens the sheet for a container,
 // which is no page of its own. A pod, which the Overview lists with
 // them, opens among the Kubernetes page's.
-func (m *Model) OpenUnit(key string) {
+func (m *Model) OpenUnit(u ggui.UI, key string) {
 	switch {
 	case strings.HasPrefix(key, unitHeadPrefix):
-		m.ToggleSource(strings.TrimPrefix(key, unitHeadPrefix))
+		m.ToggleSource(u, strings.TrimPrefix(key, unitHeadPrefix))
 	case strings.HasPrefix(key, unitProjectPrefix):
 		// A project folds under its row, as a source under its head.
-		m.ToggleSource(key)
+		m.ToggleSource(u, key)
 	case strings.HasPrefix(key, unitContainerPrefix):
-		m.SelectContainer(strings.TrimPrefix(key, unitContainerPrefix))
-		m.Go(PageContainers)
+		m.SelectContainer(u, strings.TrimPrefix(key, unitContainerPrefix))
+		m.Go(u, PageContainers)
 	case strings.HasPrefix(key, unitPodPrefix):
-		m.OpenPod(strings.TrimPrefix(key, unitPodPrefix))
+		m.OpenPod(u, strings.TrimPrefix(key, unitPodPrefix))
 	case strings.HasPrefix(key, unitExtPrefix):
-		m.OpenExtensionUnit(strings.TrimPrefix(key, unitExtPrefix))
+		m.OpenExtensionUnit(u, strings.TrimPrefix(key, unitExtPrefix))
 	case strings.HasPrefix(key, unitSandboxPrefix):
-		m.Select(strings.TrimPrefix(key, unitSandboxPrefix))
-		m.SheetOpen.Set(true)
-		m.raiseSheet()
-		m.Go(PageSandboxes)
+		m.Select(u, strings.TrimPrefix(key, unitSandboxPrefix))
+		u.Set(m.SheetOpen, true)
+		m.raiseSheet(u)
+		m.Go(u, PageSandboxes)
 	}
 }
 
 // raiseSheet stands the sheet up from its head, where it was left there: a
 // row is opened to be read.
-func (m *Model) raiseSheet() {
-	if ggui.Peek(m.SheetSize) == SheetPeek {
-		m.SheetSize.Set(SheetHalf)
+func (m *Model) raiseSheet(u ggui.UI) {
+	if u.Peek(m.SheetSize) == SheetPeek {
+		u.Set(m.SheetSize, SheetHalf)
 	}
 }
 
 // CloseSheet puts the sheet away and leaves the list.
-func (m *Model) CloseSheet() {
-	m.SheetOpen.Set(false)
-	if ggui.Peek(m.Page) == PageContainers {
-		m.Page.Set(PageSandboxes)
+func (m *Model) CloseSheet(u ggui.UI) {
+	u.Set(m.SheetOpen, false)
+	if u.Peek(m.Page) == PageContainers {
+		u.Set(m.Page, PageSandboxes)
 	}
 }
 
 // openUnit is the key of the row the sheet shows, "" while it is closed
 // or what it showed is gone.
-func (m *Model) openUnit() string {
-	if !m.SheetOpen.Get() {
+func (m *Model) openUnit(r ggui.Read) string {
+	if !r.Get(m.SheetOpen) {
 		return ""
 	}
-	switch m.Page.Get() {
+	switch r.Get(m.Page) {
 	case PageContainers:
-		if c := m.Container.Get(); c.ID != "" {
+		if c := r.Get(m.Container); c.ID != "" {
 			return unitContainerPrefix + c.ID
 		}
 	case PageSandboxes:
-		id := m.Selected.Get()
-		for _, s := range m.Specs.Get() {
+		id := r.Get(m.Selected)
+		for _, s := range r.Get(m.Specs) {
 			if s.ID == id {
 				return unitSandboxPrefix + id
 			}
@@ -994,10 +994,10 @@ func (m *Model) openUnit() string {
 }
 
 // ShowScope opens the Sandboxes page on one source's rows, all of them.
-func (m *Model) ShowScope(scope string) {
-	m.Scope.Set(scope)
-	m.Query.Set("")
-	m.SandboxStatus.Set("all")
-	m.CloseSheet()
-	m.Go(PageSandboxes)
+func (m *Model) ShowScope(u ggui.UI, scope string) {
+	u.Set(m.Scope, scope)
+	u.Set(m.Query, "")
+	u.Set(m.SandboxStatus, "all")
+	m.CloseSheet(u)
+	m.Go(u, PageSandboxes)
 }

@@ -40,20 +40,20 @@ func TestSetServiceLBMovesTheSettingAndTheSandbox(t *testing.T) {
 	m, p, st := recipeModel(t)
 	// A cluster made anew has the load balancer and Traefik, unless the
 	// settings say otherwise.
-	if !m.ServiceLB() || !m.Traefik() {
+	if !compute(func(r ggui.Read) bool { return m.ServiceLB(r) }) || !compute(func(r ggui.Read) bool { return m.Traefik(r) }) {
 		t.Fatal("off with no cluster and no setting")
 	}
-	m.SetServiceLB(false)
+	ggui.RunAction(func(u ggui.UI) { m.SetServiceLB(u, false) })
 	p.Frame()
-	if m.ServiceLB() || m.Traefik() {
+	if compute(func(r ggui.Read) bool { return m.ServiceLB(r) }) || compute(func(r ggui.Read) bool { return m.Traefik(r) }) {
 		t.Fatal("the setting alone did not turn the load balancer off, and Traefik with it")
 	}
 
-	spec := recipes.KubernetesNodeWith(m.ServiceLB())
+	spec := recipes.KubernetesNodeWith(compute(func(r ggui.Read) bool { return m.ServiceLB(r) }))
 	spec.Memory = "4g"
-	m.saveSpecs([]sandbox.Spec{spec})
+	ggui.RunAction(func(u ggui.UI) { m.saveSpecs(u, []sandbox.Spec{spec}) })
 	p.Frame()
-	m.SetServiceLB(true)
+	ggui.RunAction(func(u ggui.UI) { m.SetServiceLB(u, true) })
 	p.Frame()
 	saved, err := st.Sandboxes()
 	if err != nil || len(saved) != 1 {
@@ -66,21 +66,21 @@ func TestSetServiceLBMovesTheSettingAndTheSandbox(t *testing.T) {
 		t.Errorf("the settings were not saved: %+v", set)
 	}
 	// The sandbox's command counts over the setting.
-	m.UpdateSettings(func(s *store.Settings) { s.K3sNoServiceLB = true })
-	if !m.ServiceLB() {
+	ggui.RunAction(func(u ggui.UI) { m.UpdateSettings(u, func(s *store.Settings) { s.K3sNoServiceLB = true }) })
+	if !compute(func(r ggui.Read) bool { return m.ServiceLB(r) }) {
 		t.Error("the setting won over the sandbox")
 	}
 
 	// Traefik is reached through the load balancer: on brings it, and the
 	// load balancer going takes Traefik.
-	m.SetServiceLB(false)
-	m.SetTraefik(true)
+	ggui.RunAction(func(u ggui.UI) { m.SetServiceLB(u, false) })
+	ggui.RunAction(func(u ggui.UI) { m.SetTraefik(u, true) })
 	p.Frame()
 	saved, _ = st.Sandboxes()
 	if !recipes.TraefikOf(saved[0]) || !recipes.ServiceLBOf(saved[0]) || len(saved[0].Ports) != 4 {
 		t.Errorf("Traefik on: %q %v", saved[0].Command, saved[0].Ports)
 	}
-	m.SetServiceLB(false)
+	ggui.RunAction(func(u ggui.UI) { m.SetServiceLB(u, false) })
 	p.Frame()
 	saved, _ = st.Sandboxes()
 	if recipes.TraefikOf(saved[0]) || recipes.ServiceLBOf(saved[0]) || len(saved[0].Ports) != 2 {
@@ -175,14 +175,14 @@ func TestOldRecipesAreUpgradedAtLoad(t *testing.T) {
 		!saved[2].Equal(web) {
 		t.Errorf("saved %+v", saved)
 	}
-	if got := ggui.Peek(m.Specs); len(got) != 3 || !got[0].Equal(saved[0]) {
+	if got := snapshot(m.Specs); len(got) != 3 || !got[0].Equal(saved[0]) {
 		t.Errorf("the model has %+v", got)
 	}
 	// It is listed with the user's sandboxes, and is no engine of the app's.
 	if got := sandboxScope(saved[0]); got != ScopeStandalone {
 		t.Errorf("listed under %q", got)
 	}
-	if got := ggui.Peek(m.ContainersAccess); got != ContainersOpen {
+	if got := snapshot(m.ContainersAccess); got != ContainersOpen {
 		t.Errorf("containers %v with the old engine stopped", got)
 	}
 }
@@ -224,31 +224,33 @@ func TestPushOffersTheRegistry(t *testing.T) {
 	img := DockerImageRow{ID: "sha256:1", Repository: "app", Tag: "dev"}
 
 	// Mode Off: offers to enable local registry and push.
-	m.SetLocalRegistryMode(store.LocalRegistryOff)
+	ggui.RunAction(func(u ggui.UI) { m.SetLocalRegistryMode(u, store.LocalRegistryOff) })
 	p.Frame()
-	m.PushToRegistry(img)
-	if !ggui.Peek(m.ConfirmOpen) || ggui.Peek(m.ConfirmTitle) != "Enable local registry?" {
-		t.Fatalf("asked %q, want Enable local registry?", ggui.Peek(m.ConfirmTitle))
+	ggui.RunAction(func(u ggui.UI) { m.PushToRegistry(u, img) })
+	if !snapshot(m.ConfirmOpen) || snapshot(m.ConfirmTitle) != "Enable local registry?" {
+		t.Fatalf("asked %q, want Enable local registry?", snapshot(m.ConfirmTitle))
 	}
-	m.ConfirmOpen.Set(false)
-	m.RunConfirmed()
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ConfirmOpen, false) })
+	ggui.RunAction(func(u ggui.UI) { m.RunConfirmed(u) })
 	waitPushes(1)
 	if saved, _ := st.Settings(); saved.LocalRegistryMode() != store.LocalRegistryAuto {
 		t.Fatalf("saved LocalRegistry = %q, want auto", saved.LocalRegistry)
 	}
 
 	// Mode Auto: pushes immediately without confirmation.
-	m.ConfirmOpen.Set(false)
-	m.PushToRegistry(img)
-	if ggui.Peek(m.ConfirmOpen) {
-		t.Fatalf("Auto mode unexpectedly asked %q", ggui.Peek(m.ConfirmTitle))
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ConfirmOpen, false) })
+	ggui.RunAction(func(u ggui.UI) { m.PushToRegistry(u, img) })
+	if snapshot(m.ConfirmOpen) {
+		t.Fatalf("Auto mode unexpectedly asked %q", snapshot(m.ConfirmTitle))
 	}
 	waitPushes(2)
 
 	// A dangling image has nothing to push.
-	m.ConfirmOpen.Set(false)
-	m.PushToRegistry(DockerImageRow{ID: "sha256:2", Repository: "<none>", Tag: "<none>", Dangling: true})
-	if ggui.Peek(m.ConfirmOpen) {
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ConfirmOpen, false) })
+	ggui.RunAction(func(u ggui.UI) {
+		m.PushToRegistry(u, DockerImageRow{ID: "sha256:2", Repository: "<none>", Tag: "<none>", Dangling: true})
+	})
+	if snapshot(m.ConfirmOpen) {
 		t.Error("a dangling image was offered a push")
 	}
 	mu.Lock()

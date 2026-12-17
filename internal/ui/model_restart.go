@@ -3,6 +3,7 @@ package ui
 import (
 	"time"
 
+	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 
 	"github.com/ironpark/gvx-desktop/internal/sandbox"
@@ -34,7 +35,7 @@ func restartDelay(early int) time.Duration {
 // says so of a run that ended as st, and says so in a toast with the way to
 // call it off. again reports a restart that waits; gaveUp one the policy
 // asks for and the app no longer makes, after restartMaxTries early ends.
-func (m *Model) restartByPolicy(spec sandbox.Spec, st sandbox.State) (again, gaveUp bool) {
+func (m *Model) restartByPolicy(u ggui.UI, spec sandbox.Spec, st sandbox.State) (again, gaveUp bool) {
 	if !spec.RestartsAfter(st.Status) {
 		return false, false
 	}
@@ -58,22 +59,22 @@ func (m *Model) restartByPolicy(spec sandbox.Spec, st sandbox.State) (again, gav
 	}
 	delay := restartDelay(rs.early - 1)
 	id, gen, ended := spec.ID, rs.gen, st.Status
-	m.afterDelay(delay, func() {
+	m.afterDelay(delay, func(u ggui.UI) {
 		if rs := m.restarts[id]; rs == nil || rs.gen != gen || m.quitting {
 			return
 		}
 		// The policy as it is by now, of the end there was: the user may
 		// have changed it while the restart waited.
 		if spec, ok := m.spec(id); ok && spec.RestartsAfter(ended) && !m.sup.State(id).Status.Active() {
-			m.startSandbox(id, true)
+			m.startSandbox(u, id, true)
 		}
 	})
 	title := tr("%s exited", spec.Name)
 	if st.Status == sandbox.Failed {
 		title = tr("%s failed (exit %d)", spec.Name, st.ExitCode)
 	}
-	m.Toasts.Push(ui.Toast(title, tr("Starting it again in %d s, as its restart policy says.", int(delay/time.Second))).Warning().Duration(8*time.Second).
-		Action(tr("Don't restart"), func() { m.forgetRestart(id) }))
+	m.Toasts.Push(u, ui.Toast(title, tr("Starting it again in %d s, as its restart policy says.", int(delay/time.Second))).Warning().Duration(8*time.Second).
+		Action(tr("Don't restart"), func(ggui.UI) { m.forgetRestart(id) }))
 	return true, false
 }
 
@@ -96,9 +97,9 @@ func (m *Model) forgetRestarts() {
 }
 
 // afterDelay runs fn on the UI thread after d.
-func (m *Model) afterDelay(d time.Duration, fn func()) {
+func (m *Model) afterDelay(d time.Duration, fn func(ggui.UI)) {
 	if m.after != nil {
-		m.after(d, fn)
+		m.after(d, act(fn))
 		return
 	}
 	time.AfterFunc(d, func() { m.post(fn) })

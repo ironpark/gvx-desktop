@@ -190,9 +190,11 @@ func TestTheClusterViewSaysWhatIsWrong(t *testing.T) {
 	why := "0/1 nodes are available: 1 Insufficient cpu."
 	stuck := testPod("default", "api-1", "Pending")
 	stuck.Status.Conditions = []kubeapi.Condition{{Type: "PodScheduled", Status: "False", Reason: "Unschedulable", Message: why}}
-	m.KubeNodes.Set([]kubeapi.Node{node("0")})
-	m.Pods.Set(Listing[kubeapi.Pod]{Loaded: true, Items: []kubeapi.Pod{stuck, testPod("default", "web-1", "Running")}})
-	m.Go(PageKubernetes)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.KubeNodes, []kubeapi.Node{node("0")}) })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Pods, Listing[kubeapi.Pod]{Loaded: true, Items: []kubeapi.Pod{stuck, testPod("default", "web-1", "Running")}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageKubernetes) })
 	p.Frame()
 	if !shows("Needs attention") || !shows("The nodes report no CPU") || !shows("1 pod is not scheduled") || !shows(why) {
 		t.Fatalf("the Cluster view of nodes with no CPU:\n%s", p.Semantics())
@@ -200,21 +202,23 @@ func TestTheClusterViewSaysWhatIsWrong(t *testing.T) {
 	// The nodes take their CPUs as they start: the way is a restart, asked first.
 	p.Tap("Restart cluster")
 	p.Frame()
-	if got := ggui.Peek(m.ConfirmTitle); got != "Restart the cluster?" || !ggui.Peek(m.ConfirmSafe) || !ggui.Peek(m.ConfirmOpen) {
-		t.Errorf("confirm title %q, safe %v", got, ggui.Peek(m.ConfirmSafe))
+	if got := snapshot(m.ConfirmTitle); got != "Restart the cluster?" || !snapshot(m.ConfirmSafe) || !snapshot(m.ConfirmOpen) {
+		t.Errorf("confirm title %q, safe %v", got, snapshot(m.ConfirmSafe))
 	}
-	m.ConfirmOpen.Set(false)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ConfirmOpen, false) })
 	p.Frame()
 	// The pod no node takes opens in the Pods view.
 	p.Tap("Open pod")
 	p.Frame()
-	if ggui.Peek(m.Page) != PagePods || !ggui.Peek(m.PodSheet) || ggui.Peek(m.Pod).Name() != "api-1" {
-		t.Errorf("Open pod: page %s, sheet %v, pod %s", ggui.Peek(m.Page), ggui.Peek(m.PodSheet), ggui.Peek(m.Pod).Name())
+	if snapshot(m.Page) != PagePods || !snapshot(m.PodSheet) || snapshot(m.Pod).Name() != "api-1" {
+		t.Errorf("Open pod: page %s, sheet %v, pod %s", snapshot(m.Page), snapshot(m.PodSheet), snapshot(m.Pod).Name())
 	}
 
-	m.KubeNodes.Set([]kubeapi.Node{node("8")})
-	m.Pods.Set(Listing[kubeapi.Pod]{Loaded: true, Items: []kubeapi.Pod{testPod("default", "web-1", "Running")}})
-	m.Go(PageKubernetes)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.KubeNodes, []kubeapi.Node{node("8")}) })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Pods, Listing[kubeapi.Pod]{Loaded: true, Items: []kubeapi.Pod{testPod("default", "web-1", "Running")}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageKubernetes) })
 	p.Frame()
 	if shows("Needs attention") {
 		t.Errorf("a cluster that is well:\n%s", p.Semantics())
@@ -241,10 +245,12 @@ func TestReachWeb(t *testing.T) {
 	if !recipes.TraefikOf(bare) || !recipes.ServiceLBOf(bare) {
 		t.Fatalf("command %q", bare.Command)
 	}
-	up := func() { m.States.Set(map[string]sandbox.State{k3s.ID: {Status: sandbox.Running}}) }
-	m.saveSpecs([]sandbox.Spec{bare})
+	up := func() {
+		ggui.RunAction(func(u ggui.UI) { u.Set(m.States, map[string]sandbox.State{k3s.ID: {Status: sandbox.Running}}) })
+	}
+	ggui.RunAction(func(u ggui.UI) { m.saveSpecs(u, []sandbox.Spec{bare}) })
 	up()
-	m.Go(PageKubernetes)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageKubernetes) })
 	p.Frame()
 	if !shows("Traefik and the load balancer run, but the node's ports 80 and 443 are not published") {
 		t.Fatalf("the cluster's HTTP fact:\n%s", p.Semantics())
@@ -255,17 +261,17 @@ func TestReachWeb(t *testing.T) {
 	if h, s := recipes.WebPorts(spec); h != recipes.ServiceLBHTTPPort || s != recipes.ServiceLBHTTPSPort {
 		t.Errorf("published %d and %d", h, s)
 	}
-	if got := ggui.Peek(m.ConfirmTitle); got != "Restart the cluster?" || !ggui.Peek(m.ConfirmOpen) {
+	if got := snapshot(m.ConfirmTitle); got != "Restart the cluster?" || !snapshot(m.ConfirmOpen) {
 		t.Errorf("a running cluster should be offered a restart, got %q", got)
 	}
-	m.ConfirmOpen.Set(false)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ConfirmOpen, false) })
 	p.Frame()
 	if !shows("127.0.0.1:8080 · :8443") || shows("Publish ports") {
 		t.Errorf("the cluster's HTTP fact once published:\n%s", p.Semantics())
 	}
 
 	// With both off, the one step turns them on with the ports.
-	m.saveSpecs([]sandbox.Spec{k3s})
+	ggui.RunAction(func(u ggui.UI) { m.saveSpecs(u, []sandbox.Spec{k3s}) })
 	up()
 	p.Frame()
 	if !shows("the load balancer and Traefik are off") {

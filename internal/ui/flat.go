@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/icons/lucide"
+	"github.com/ironpark/ggui/layout"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui"
 	uitheme "github.com/ironpark/ggui/ui/theme"
@@ -27,7 +28,7 @@ const (
 )
 
 // hairline is the line between two parts of a page.
-func hairline() ggui.Widget { return widget.Box().Height(1).Fill(colorBorder) }
+func hairline() ggui.Widget { return widget.EmptyBox().Height(1).Fill(colorBorder) }
 
 // dimText is a label: a column's head, a fact's name.
 func dimText(text string) *widget.TextWidget {
@@ -96,7 +97,7 @@ func listCellsOf(cols []listCol, cells []ggui.Widget, level int) ggui.Widget {
 			continue
 		}
 		// A column the row has no cell for keeps its room.
-		var cell ggui.Widget = widget.Box()
+		var cell ggui.Widget = widget.EmptyBox()
 		if i < len(cells) && cells[i] != nil {
 			cell = cells[i]
 		}
@@ -164,7 +165,7 @@ var sortHeadSize = ui.NewVariant("sort head", func(*uitheme.Theme) ui.ButtonSize
 
 // sortHead is a clickable flat-list column header that shows its direction
 // arrow while active.
-func sortHead(title, key string, right bool, active ggui.Readable[TableSort], onTap func()) ggui.Widget {
+func sortHead(title, key string, right bool, active ggui.Readable[TableSort], onTap func(ggui.UI)) ggui.Widget {
 	hover := ggui.State(false)
 	face := ggui.View(ggui.Combine(active, hover, func(s TableSort, over bool) [3]bool {
 		return [3]bool{s.Key == key, s.Desc, over}
@@ -189,7 +190,7 @@ func sortHead(title, key string, right bool, active ggui.Readable[TableSort], on
 		return widget.Row(lbl, glyph(arrow, 12).Color(uitheme.Fg)).Gap(3).Align(widget.AlignCenter)
 	})
 	name := tr("Sort by %s", title)
-	btn := widget.Pointer(tip(ui.ButtonWith(face, onTap).Ghost().Name(name).Size(sortHeadSize), name)).OnHover(hover.Set)
+	btn := widget.Pointer(tip(ui.ButtonWith(face, onTap).Ghost().Name(name).Size(sortHeadSize), name)).OnHover(act1(set(hover)))
 	if right {
 		return btn
 	}
@@ -234,7 +235,7 @@ func tabBar(tabs ggui.Widget, tools ...ggui.Widget) ggui.Widget {
 // strip gives the title its color, and eases it toward the text's as the
 // pointer crosses. Build one with tabHead.
 type tabHeadWidget struct {
-	child ggui.Widget
+	child ggui.ChildSlot
 }
 
 // tabHead is the head of a tab named title that counts count, where there
@@ -246,7 +247,8 @@ func tabHead(title string, count ggui.Readable[string]) ggui.Widget {
 	if count != nil {
 		cells = append(cells, widget.TextOf(count).Size(12).Color(colorDim).NoWrap())
 	}
-	return &tabHeadWidget{child: widget.Padding(widget.Row(cells...).Gap(6).Align(widget.AlignCenter), 4, 9)}
+	child := widget.Padding(widget.Row(cells...).Gap(6).Align(widget.AlignCenter), 4, 9)
+	return ggui.Custom(func(m *ggui.Mount) *tabHeadWidget { return &tabHeadWidget{child: m.Slot(child)} })
 }
 
 // headTab is a tab showing content under a tabHead of its label.
@@ -257,26 +259,30 @@ func headTab(label string, content ggui.Widget) ui.TabPage {
 // headTabs is a strip of tabs with tabHeads, which have the room around a
 // tab's words themselves.
 func headTabs(tabs ggui.Widget) ggui.Widget {
-	return uitheme.Override(func(t *uitheme.Theme) { t.TabPad = ggui.Insets(0) }, tabs)
+	return uitheme.Override(func(t *uitheme.Tokens) { t.TabPad = ggui.Insets(0) }, tabs)
 }
 
 var tabHeadSlot = ggui.NewSlot[*ggui.Motion]("tab head")
 
-// Layout implements ggui.Widget.
-func (h *tabHeadWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return h.child.Layout(c, env)
+// Layout implements ggui.CustomNode.
+func (h *tabHeadWidget) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+	lc.Present()
+	size := lc.Measure(h.child, c)
+	lc.Place(h.child, ggui.Point{})
+	return size
 }
 
-// Paint implements ggui.Widget.
-func (h *tabHeadWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+// Paint implements ggui.CustomNode.
+func (h *tabHeadWidget) Paint(pc *ggui.Paint) {
+	dst, r := pc.Canvas(), pc.Rect()
 	target := 0.0
 	if at, ok := dst.Pointer(); ok && r.Contains(at) {
 		target = 1
 	}
 	if k := dst.Ease(ggui.Anchor{Rect: r}, tabHeadSlot, target, hoverDuration); k > 0 {
-		dst.FillRoundRect(r, 6, uitheme.Accent.Alpha(k))
+		dst.FillRoundRect(r, 6, uitheme.Accent.Alpha(k).Resolve(pc.Env()))
 	}
-	dst.Paint(h.child, r)
+	pc.Child(h.child)
 }
 
 // mixColor is a moved toward b by k.
@@ -291,7 +297,7 @@ func mixColor(a, b color.Color, k float64) color.Color {
 
 // quietSwitch is a small switch with its words after it, quiet.
 func quietSwitch(on ggui.Binding[bool], label string) ggui.Widget {
-	return uitheme.Override(func(t *uitheme.Theme) { t.Fg = t.MutedFg }, ui.Switch(on, label).Small())
+	return uitheme.Override(func(t *uitheme.Tokens) { t.Fg = t.MutedFg }, ui.Switch(on, label).Small())
 }
 
 // quietFilter is a field to narrow a list by, with no box around it.
@@ -324,7 +330,7 @@ func compactToggle(on ggui.Binding[bool], iconOnly bool, name, tooltip string, f
 		size = compactToggleIconSize
 	}
 	return ggui.View(on, func(active bool) ggui.Widget {
-		b := ui.ButtonWith(face(active), func() { on.Set(!active) }).Name(name).Size(size)
+		b := ui.ButtonWith(face(active), func(u ggui.UI) { u.Set(on, !active) }).Name(name).Size(size)
 		if active {
 			b = b.Secondary()
 		} else {
@@ -348,36 +354,65 @@ type rowNav struct{ claim string }
 // listRowWidget is a row of a flat list: no line under it, a rounded fill
 // under the pointer and where it is the chosen one, with what is done to it
 // at its end. Build one with listRow.
+//
+// It is what the row is to be, which its setters say before it is shown;
+// the row a list shows of it is a listRowNode.
 type listRowWidget struct {
-	ggui.Interactive
-	props    property.Owner
+	ggui.CustomWidget
+	// inter is the row's role, its name, the identity it was built with
+	// and what the pointer and the keyboard have made of it, which is the
+	// row's however often it is mounted.
+	inter    ggui.Interactive
 	child    ggui.Widget
 	lead     ggui.Widget // in the gutter: an arrow, or a tick
 	actions  ggui.Widget // at the end
-	selected property.Value[bool]
-	onTap    func()
+	selected ggui.Readable[bool]
+	onTap    func(ggui.UI)
 	onStep   func(by int)
 	nav      *rowNav
 	key      string
 	height   float64
 	gutter   float64
 	flat     bool // a head: its fill runs square to the edges
-	leadSize ggui.Size
-	actSize  ggui.Size
+}
+
+// listRowNode is a listRowWidget where it is shown: its parts in their
+// places, and the row's handler there.
+type listRowNode struct {
+	*ggui.Interactive
+	row                  *listRowWidget
+	child, lead, actions ggui.ChildSlot
+	env                  ggui.Env
+	chosen               bool // as of the last layout
+	leadSize             ggui.Size
+	actSize              ggui.Size
 }
 
 // listRow is a row showing child after the gutter, which a tap opens.
-func listRow(name string, child ggui.Widget, onTap func()) *listRowWidget {
+func listRow(name string, child ggui.Widget, onTap func(ggui.UI)) *listRowWidget {
 	r := &listRowWidget{child: child, onTap: onTap, height: listRowHeight, gutter: listGutter}
-	r.Role = ggui.RoleRow
-	r.SetName(name)
-	r.AutoKey()
+	r.inter.Role = ggui.RoleRow
+	r.inter.SetName(name)
+	r.inter.AutoKey()
+	r.CustomWidget = ggui.Custom(r.mount)
 	return r
+}
+
+// mount is the row as it is shown.
+func (r *listRowWidget) mount(m *ggui.Mount) *listRowNode {
+	n := &listRowNode{Interactive: &r.inter, row: r, child: m.Slot(r.child)}
+	if r.lead != nil {
+		n.lead = m.Slot(r.lead)
+	}
+	if r.actions != nil {
+		n.actions = m.Slot(r.actions)
+	}
+	return n
 }
 
 // BindName has the row's name follow name.
 func (r *listRowWidget) Named(name ggui.Readable[string]) *listRowWidget {
-	r.BindName(name)
+	r.inter.BindName(name)
 	return r
 }
 
@@ -398,7 +433,8 @@ func (r *listRowWidget) Actions(w ggui.Widget) *listRowWidget { r.actions = w; r
 
 // Selected has the row be the chosen one while on says so.
 func (r *listRowWidget) Selected(on ggui.Readable[bool]) *listRowWidget {
-	property.Bind(&r.props, &r.selected, on, "Selected")
+	property.Require(on, "Selected")
+	r.selected = on
 	return r
 }
 
@@ -409,99 +445,113 @@ func (r *listRowWidget) Nav(nav *rowNav, key string, step func(by int)) *listRow
 	return r
 }
 
-// Layout implements ggui.Widget.
-func (r *listRowWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	defer r.props.Layout().EndLayout()
-	r.Sync()
-	r.selected.Get()
+// Layout implements ggui.CustomNode.
+func (n *listRowNode) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+	lc.Present()
+	r := n.row
+	n.env = lc.Env()
+	n.Sync()
+	// Read here for Paint: a row says whether it is chosen to more than its
+	// own pixels, which a repaint of the row alone would not reach.
+	n.chosen = r.selected != nil && lc.Get(r.selected)
 	size := ggui.Sz(c.MaxW, r.height)
 	if r.lead != nil {
-		r.leadSize = r.lead.Layout(ggui.Loose(ggui.Sz(r.gutter, r.height)), env)
+		n.leadSize = lc.Measure(n.lead, ggui.Loose(ggui.Sz(r.gutter, r.height)))
 	}
 	if r.actions != nil {
-		r.actSize = r.actions.Layout(ggui.Loose(ggui.Sz(size.W, r.height)), env)
+		n.actSize = lc.Measure(n.actions, ggui.Loose(ggui.Sz(size.W, r.height)))
 	}
-	r.child.Layout(ggui.Tight(ggui.Sz(max(0, size.W-r.gutter), r.height)), env)
+	lc.Measure(n.child, ggui.Tight(ggui.Sz(max(0, size.W-r.gutter), r.height)))
 	return size
 }
 
 // Describe implements ggui.Describer.
-func (r *listRowWidget) Describe() ggui.SemanticsNode {
-	return ggui.SemanticsNode{Role: r.Role, Name: r.SemanticName(), Selected: r.selected.Get(),
+func (n *listRowNode) Describe() ggui.SemanticsNode {
+	return ggui.SemanticsNode{Role: n.Role, Name: n.SemanticName(), Selected: n.chosen,
 		Actions: ggui.ActionPress | ggui.ActionFocus}
 }
 
 // Act implements ggui.Actor.
-func (r *listRowWidget) Act(a ggui.Action) bool {
-	if a.Kind != ggui.ActionPress && a.Kind != ggui.ActionSelect || r.onTap == nil {
+func (n *listRowNode) Act(a ggui.SemanticsAction) bool {
+	if a.Kind != ggui.ActionPress && a.Kind != ggui.ActionSelect || n.row.onTap == nil {
 		return false
 	}
-	r.onTap()
+	n.tap()
 	return true
 }
 
-// Paint implements ggui.Widget.
-func (r *listRowWidget) Paint(dst *ggui.Canvas, rc ggui.Rect) {
-	dst.DescribeNode(rc, r, func(dst *ggui.Canvas) { r.paint(dst, rc) })
+// Paint implements ggui.CustomNode.
+func (n *listRowNode) Paint(pc *ggui.Paint) {
+	rc := pc.Rect()
+	pc.Canvas().DescribeNode(rc, n, func(dst *ggui.Canvas) { n.paint(pc, dst, rc) })
 }
 
-func (r *listRowWidget) paint(dst *ggui.Canvas, rc ggui.Rect) {
+func (n *listRowNode) paint(pc *ggui.Paint, dst *ggui.Canvas, rc ggui.Rect) {
+	r := n.row
 	cursor := ggui.CursorShapePointer
 	if r.onTap == nil {
 		cursor = ggui.CursorShapeDefault
 	}
-	r.Hit(dst, rc, r, cursor)
+	n.Hit(dst, rc, n, cursor)
 	if r.nav != nil && r.key != "" && r.nav.claim == r.key {
 		r.nav.claim = ""
-		dst.RequestFocus(r)
+		dst.RequestFocus(n)
 	}
-	chosen := r.selected.Get()
 	target := 0.0
 	switch {
-	case chosen:
+	case n.chosen:
 		target = 1
-	case r.Hovered:
+	case n.Hovered:
 		target = .55
 	}
-	if amount := dst.Ease(r.Anchor(rc), rowFillSlot, target, hoverDuration); amount > 0 {
+	if amount := dst.Ease(n.Anchor(rc), rowFillSlot, target, hoverDuration); amount > 0 {
 		if r.flat {
-			dst.FillRect(rc, uitheme.Accent.Alpha(amount))
+			dst.FillRect(rc, uitheme.Accent.Alpha(amount).Resolve(pc.Env()))
 		} else {
-			dst.FillRoundRect(rc, rowRadius, uitheme.Accent.Alpha(amount))
+			dst.FillRoundRect(rc, rowRadius, uitheme.Accent.Alpha(amount).Resolve(pc.Env()))
 		}
 	}
 	if r.lead != nil {
-		at := ggui.Rct(ggui.Pt(rc.Origin.X+(r.gutter-r.leadSize.W)/2, rc.Origin.Y+(rc.Size.H-r.leadSize.H)/2), r.leadSize)
-		dst.Paint(r.lead, at)
+		pc.ChildAt(n.lead, ggui.Pt((r.gutter-n.leadSize.W)/2, (rc.Size.H-n.leadSize.H)/2))
 	}
-	body := ggui.Rct(ggui.Pt(rc.Origin.X+r.gutter, rc.Origin.Y), ggui.Sz(max(0, rc.Size.W-r.gutter), rc.Size.H))
-	dst.Paint(r.child, body)
+	pc.ChildAt(n.child, ggui.Pt(r.gutter, 0))
 	if r.actions != nil {
-		at := ggui.Rct(ggui.Pt(rc.Origin.X+rc.Size.W-r.actSize.W-6, rc.Origin.Y+(rc.Size.H-r.actSize.H)/2), r.actSize)
-		dst.Paint(r.actions, at)
+		pc.ChildAt(n.actions, ggui.Pt(rc.Size.W-n.actSize.W-6, (rc.Size.H-n.actSize.H)/2))
 	}
-	r.FocusRing(dst, ggui.Rct(rc.Origin.Add(ggui.Pt(2, 2)), ggui.Sz(rc.Size.W-4, rc.Size.H-4)), rowRadius-2, uitheme.Ring)
+	n.FocusRing(dst, ggui.Rct(rc.Origin.Add(ggui.Pt(2, 2)), ggui.Sz(rc.Size.W-4, rc.Size.H-4)), rowRadius-2, uitheme.Ring.Resolve(pc.Env()))
+}
+
+// tap opens the row. The pointer and the keyboard come with no ggui.UI:
+// what the tap does is an action of the row's own.
+func (n *listRowNode) tap() { ggui.InvokeAction(n.env, n.row.onTap) }
+
+// onTap is tap where the row has something to open, and nil otherwise.
+func (n *listRowNode) onTap() func() {
+	if n.row.onTap == nil {
+		return nil
+	}
+	return n.tap
 }
 
 // HandlePointer implements ggui.PointerHandler.
-func (r *listRowWidget) HandlePointer(ev ggui.PointerEvent) bool { return r.Pointer(ev, r.onTap) }
+func (n *listRowNode) HandlePointer(ev ggui.PointerEvent) bool { return n.Pointer(ev, n.onTap()) }
 
 // ConsumesKey implements ggui.KeyConsumer: the arrows move between rows.
-func (r *listRowWidget) ConsumesKey(ev ggui.KeyEvent) bool {
-	return ggui.Activates(ev) || (r.onStep != nil && ev.Kind == ggui.KeyPress && (ev.Key == ggui.KeyArrowUp || ev.Key == ggui.KeyArrowDown))
+func (n *listRowNode) ConsumesKey(ev ggui.KeyEvent) bool {
+	return ggui.Activates(ev) || (n.row.onStep != nil && ev.Kind == ggui.KeyPress && (ev.Key == ggui.KeyArrowUp || ev.Key == ggui.KeyArrowDown))
 }
 
 // HandleKey implements ggui.KeyHandler.
-func (r *listRowWidget) HandleKey(ev ggui.KeyEvent) {
-	r.Keyboard(ev, r.onTap)
-	if r.onStep == nil || ev.Kind != ggui.KeyPress {
+func (n *listRowNode) HandleKey(ev ggui.KeyEvent) {
+	n.Keyboard(ev, n.onTap())
+	if n.row.onStep == nil || ev.Kind != ggui.KeyPress {
 		return
 	}
 	switch ev.Key {
 	case ggui.KeyArrowUp:
-		r.onStep(-1)
+		n.row.onStep(-1)
 	case ggui.KeyArrowDown:
-		r.onStep(1)
+		n.row.onStep(1)
 	}
 }
 
@@ -523,7 +573,7 @@ const flatGutter = 10.0
 // flatTable is a list of rows in columns, on the page itself: the heads
 // over a line, then a row each with no line between them. What is done to
 // a row is at its end, and a tap on it does onTap, where there is one.
-func flatTable[T any](rows ggui.Readable[[]T], key, name func(T) string, cols []flatCol[T], actions func(ggui.Readable[T]) ggui.Widget, onTap func(T)) ggui.Widget {
+func flatTable[T any](rows ggui.Readable[[]T], key, name func(T) string, cols []flatCol[T], actions func(ggui.Readable[T]) ggui.Widget, onTap func(ggui.UI, T)) ggui.Widget {
 	return sortableFlatTable(rows, key, name, cols, nil, nil, actions, onTap)
 }
 
@@ -534,9 +584,9 @@ func sortableFlatTable[T any](
 	key, name func(T) string,
 	cols []flatCol[T],
 	sortState ggui.Readable[TableSort],
-	onSort func(string),
+	onSort func(ggui.UI, string),
 	actions func(ggui.Readable[T]) ggui.Widget,
-	onTap func(T),
+	onTap func(ggui.UI, T),
 ) ggui.Widget {
 	lc := make([]listCol, 0, len(cols)+1)
 	headCells := make([]ggui.Widget, 0, len(cols)+1)
@@ -544,7 +594,7 @@ func sortableFlatTable[T any](
 		lc = append(lc, c.col)
 		if c.sortKey != "" && sortState != nil && onSort != nil {
 			sk := c.sortKey
-			headCells = append(headCells, sortHead(c.title, sk, c.col.right, sortState, func() { onSort(sk) }))
+			headCells = append(headCells, sortHead(c.title, sk, c.col.right, sortState, func(u ggui.UI) { onSort(u, sk) }))
 		} else {
 			headCells = append(headCells, dimText(c.title))
 		}
@@ -553,18 +603,18 @@ func sortableFlatTable[T any](
 		lc = append(lc, listCol{width: 68})
 		headCells = append(headCells, dimText(""))
 	}
-	list := widget.EachKeyed(rows, key, func(it widget.EachItem[T]) ggui.Widget {
+	list := widget.EachKeyed(rows, key, func(_ ggui.Build, _ string, it ggui.Source[T]) ggui.Widget {
 		cells := make([]ggui.Widget, len(cols))
 		for i, c := range cols {
-			cells[i] = c.cell(it.Value)
+			cells[i] = c.cell(it)
 		}
-		var tap func()
+		var tap func(ggui.UI)
 		if onTap != nil {
-			tap = func() { onTap(ggui.Peek(it.Value)) }
+			tap = func(u ggui.UI) { onTap(u, u.Peek(it)) }
 		}
-		row := listRow(name(it.Initial()), listCells(lc, cells...), tap).Named(ggui.Map(it.Value, name)).Gutter(flatGutter)
+		row := listRow(name(snapshot(it)), listCells(lc, cells...), tap).Named(ggui.Map(it, name)).Gutter(flatGutter)
 		if actions != nil {
-			row.Actions(actions(it.Value))
+			row.Actions(actions(it))
 		}
 		return row
 	}).Stretch()
@@ -612,7 +662,7 @@ func partText(text string) ggui.Widget {
 }
 
 // smallButton is an outline button of a row's height.
-func smallButton(text string, onTap func()) *ui.ButtonWidget {
+func smallButton(text string, onTap func(ggui.UI)) *ui.ButtonWidget {
 	return ui.Button(text, onTap).Outline().Size(ui.ButtonSmall)
 }
 
@@ -646,13 +696,11 @@ var sheetEase = ggui.CubicBezier(0.2, 0.8, 0.2, 1)
 // to the whole page, or to any height between, where it stays. Build one
 // with sheetOverlay.
 type sheetOverlayWidget struct {
-	props       property.Owner
-	list, sheet ggui.Widget
-	open        property.Value[bool]
-	size        property.Value[int]
-	height      property.Value[float64] // where it stands at SheetHalf
-	onSize      func(int)
-	onHeight    func(float64)
+	list, sheet ggui.ChildSlot
+	open        ggui.Readable[bool]
+	size        *ggui.StateValue[int]     // how tall every page's sheet stands
+	height      *ggui.StateValue[float64] // where it stands at SheetHalf
+	env         ggui.Env
 	motion      ggui.Motion
 	grip        sheetGrip
 	block       sheetBlock
@@ -664,59 +712,68 @@ type sheetOverlayWidget struct {
 // sheetOverlay lays sheet over list while open says so, as tall as the
 // model says every page's sheet stands, which a drag of its grip changes.
 func sheetOverlay(m *Model, list, sheet ggui.Widget, open ggui.Readable[bool]) ggui.Widget {
-	w := &sheetOverlayWidget{list: list, sheet: sheet, onSize: m.SheetSize.Set, onHeight: m.SheetHeight.Set}
+	property.Require(open, "open")
+	w := &sheetOverlayWidget{open: open, size: m.SheetSize, height: m.SheetHeight}
 	w.motion.Easing(sheetEase)
 	w.grip.w = w
 	w.grip.Role = ggui.RoleButton
 	w.grip.SetName(tr("Resize the details"))
-	property.Bind(&w.props, &w.open, open, "open")
-	property.Bind(&w.props, &w.size, m.SheetSize, "size")
-	property.Bind(&w.props, &w.height, m.SheetHeight, "height")
-	return w
+	// One overlay however often it is mounted, so a sheet shown again
+	// stands where it stood: only the places of its parts are the mount's.
+	node := ggui.Custom(func(mt *ggui.Mount) *sheetOverlayWidget {
+		w.list, w.sheet = mt.Slot(list), mt.Slot(sheet)
+		return w
+	})
+	// All of it is kept to its own room: a sheet on its way up starts under
+	// the page's foot.
+	return widget.ClipRoundRect(node, 0)
 }
 
 // heightOf is how tall the sheet stands at a size.
-func (w *sheetOverlayWidget) heightOf(size int) float64 {
+func (w *sheetOverlayWidget) heightOf(lc *ggui.Layout, size int) float64 {
 	switch size {
 	case SheetPeek:
 		return min(sheetPeekH, w.full)
 	case SheetFull:
 		return w.full
 	}
-	return min(max(w.height.Get(), sheetMidMin), w.full)
+	return min(max(lc.Get(w.height), sheetMidMin), w.full)
 }
 
-// Layout implements ggui.Widget.
-func (w *sheetOverlayWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	defer w.props.Layout().EndLayout()
+// Layout implements ggui.CustomNode.
+func (w *sheetOverlayWidget) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+	lc.Present()
+	w.env = lc.Env()
 	size := ggui.Sz(c.MaxW, c.MaxH)
 	w.full = max(0, size.H-sheetSliver)
 	target, d := 0.0, sheetDuration
-	if w.open.Get() {
-		target = w.heightOf(w.size.Get())
+	if lc.Get(w.open) {
+		target = w.heightOf(lc, lc.Get(w.size))
 	}
 	if w.grip.dragging {
 		target, d = min(max(w.grip.height, sheetPeekH), w.full), 0
 	}
 	w.target = target
-	w.shown = w.motion.LayoutTo(env, target, d)
+	w.shown = w.motion.LayoutTo(w.env, target, d)
 	if target > 0 {
 		w.laid = target
 	}
 	// The list ends where the sheet will stand, so its last rows scroll
 	// clear of it; under a tall sheet it keeps a height it can lay out in.
 	w.listH = min(size.H, max(size.H-target, sheetListMin))
-	w.list.Layout(ggui.Tight(ggui.Sz(size.W, w.listH)), env)
+	lc.Measure(w.list, ggui.Tight(ggui.Sz(size.W, w.listH)))
+	lc.Place(w.list, ggui.Point{})
 	if w.laid > 0 {
-		w.sheet.Layout(ggui.Tight(ggui.Sz(size.W, max(0, w.laid-sheetGripH))), env)
+		lc.Measure(w.sheet, ggui.Tight(ggui.Sz(size.W, max(0, w.laid-sheetGripH))))
 	}
 	return size
 }
 
-// Paint implements ggui.Widget.
-func (w *sheetOverlayWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	in := dst.Clip(r)
-	in.Paint(w.list, ggui.Rct(r.Origin, ggui.Sz(r.Size.W, w.listH)))
+// Paint implements ggui.CustomNode. The Canvas it is handed is clipped to
+// its room already, by what sheetOverlay wraps it in.
+func (w *sheetOverlayWidget) Paint(pc *ggui.Paint) {
+	in, r, env := pc.Canvas(), pc.Rect(), pc.Env()
+	pc.Child(w.list)
 	if w.shown < 1 || w.laid <= 0 {
 		return
 	}
@@ -726,8 +783,8 @@ func (w *sheetOverlayWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// A rounded rectangle running past the sides and the bottom, so that
 	// only its top corners and its top line show.
 	over := ggui.Rct(ggui.Pt(at.Origin.X-1, at.Origin.Y), ggui.Sz(at.Size.W+2, at.Size.H+sheetRadius+1))
-	surface.FillRoundRect(over, sheetRadius, colorSheet)
-	surface.StrokeRoundRect(over, sheetRadius, 1, colorLine)
+	surface.FillRoundRect(over, sheetRadius, ggui.ResolveColor(colorSheet, env))
+	surface.StrokeRoundRect(over, sheetRadius, 1, ggui.ResolveColor(colorLine, env))
 	surface.HitPointer(at, &w.block)
 
 	grip := ggui.Rct(at.Origin, ggui.Sz(at.Size.W, sheetGripH))
@@ -737,8 +794,10 @@ func (w *sheetOverlayWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if w.grip.Hovered || w.grip.dragging {
 		mark = uitheme.MutedFg.Alpha(.9)
 	}
-	surface.FillRoundRect(pill, 1.5, mark)
-	surface.Paint(w.sheet, ggui.Rct(ggui.Pt(at.Origin.X, at.Origin.Y+sheetGripH), ggui.Sz(at.Size.W, max(0, w.laid-sheetGripH))))
+	surface.FillRoundRect(pill, 1.5, mark.Resolve(env))
+	// Under the grip, as tall as it was laid out: what of it is past the
+	// page's foot, while the sheet is on its way, is clipped with the rest.
+	pc.ChildAt(w.sheet, ggui.Pt(0, r.Size.H-w.shown+sheetGripH))
 }
 
 // sheetBlock keeps the pointer over the sheet from what is under it.
@@ -760,16 +819,17 @@ type sheetGrip struct {
 }
 
 // toggle stands the sheet tall, or back at half.
-func (g *sheetGrip) toggle() {
-	if g.w.onSize == nil {
-		return
-	}
-	if g.w.size.Get() == SheetFull {
-		g.w.onSize(SheetHalf)
+func (g *sheetGrip) toggle(u ggui.UI) {
+	if u.Peek(g.w.size) == SheetFull {
+		u.Set(g.w.size, SheetHalf)
 	} else {
-		g.w.onSize(SheetFull)
+		u.Set(g.w.size, SheetFull)
 	}
 }
+
+// tap is toggle for the pointer and the keyboard, which come with no
+// ggui.UI: an action of the grip's own.
+func (g *sheetGrip) tap() { ggui.InvokeAction(g.w.env, g.toggle) }
 
 // HandlePointer implements ggui.PointerHandler.
 func (g *sheetGrip) HandlePointer(ev ggui.PointerEvent) bool {
@@ -785,28 +845,26 @@ func (g *sheetGrip) HandlePointer(ev ggui.PointerEvent) bool {
 		}
 		g.dragging, g.moved = true, true
 		g.height = g.fromH + by
-		g.w.props.Changed()
+		ggui.Invalidate(g.w.env)
 	case ggui.PointerUp:
 		if g.dragging {
 			g.dragging = false
-			// Where it was let go is where it stands: near the page's
-			// foot its head alone, near its top all of it, and anywhere
-			// between as tall as it was left.
-			to := SheetHalf
-			switch h := min(max(g.height, sheetPeekH), g.w.full); {
-			case h < (sheetPeekH+sheetMidMin)/2:
-				to = SheetPeek
-			case h > g.w.full-sheetSnap:
-				to = SheetFull
-			default:
-				if g.w.onHeight != nil {
-					g.w.onHeight(max(h, sheetMidMin))
+			ggui.InvokeAction(g.w.env, func(u ggui.UI) {
+				// Where it was let go is where it stands: near the page's
+				// foot its head alone, near its top all of it, and anywhere
+				// between as tall as it was left.
+				to := SheetHalf
+				switch h := min(max(g.height, sheetPeekH), g.w.full); {
+				case h < (sheetPeekH+sheetMidMin)/2:
+					to = SheetPeek
+				case h > g.w.full-sheetSnap:
+					to = SheetFull
+				default:
+					u.Set(g.w.height, max(h, sheetMidMin))
 				}
-			}
-			g.w.props.Changed()
-			if g.w.onSize != nil {
-				g.w.onSize(to)
-			}
+				ggui.Invalidate(g.w.env)
+				u.Set(g.w.size, to)
+			})
 		}
 	case ggui.PointerTap:
 		if g.moved {
@@ -814,11 +872,11 @@ func (g *sheetGrip) HandlePointer(ev ggui.PointerEvent) bool {
 			return true
 		}
 	}
-	return g.Pointer(ev, g.toggle)
+	return g.Pointer(ev, g.tap)
 }
 
 // HandleKey implements ggui.KeyHandler.
-func (g *sheetGrip) HandleKey(ev ggui.KeyEvent) { g.Keyboard(ev, g.toggle) }
+func (g *sheetGrip) HandleKey(ev ggui.KeyEvent) { g.Keyboard(ev, g.tap) }
 
 // ---- Sections -----------------------------------------------------------
 
@@ -897,7 +955,7 @@ func notesSection(open ggui.Binding[[]string], notes ...note) ggui.Widget {
 		).Header(widget.Text(n.title).Size(13)))
 	}
 	parts = append(parts, hairline(),
-		uitheme.Override(func(t *uitheme.Theme) { t.Space = 6 }, ui.Accordion(open, items...).Multiple().Name(tr("Good to know"))))
+		uitheme.Override(func(t *uitheme.Tokens) { t.Space = layout.Px(6) }, ui.Accordion(open, items...).Multiple().Name(tr("Good to know"))))
 	return widget.Column(parts...).Stretch()
 }
 
@@ -908,7 +966,7 @@ var linkQuiet = ui.NewVariant("quiet link", func(t *uitheme.Theme) ui.ButtonStyl
 })
 
 // quietLink is a link in quiet words: a part's way to all of what it shows.
-func quietLink(text string, onTap func()) *ui.ButtonWidget {
+func quietLink(text string, onTap func(ggui.UI)) *ui.ButtonWidget {
 	return ui.Button(text, onTap).Variant(linkQuiet).Size(ui.ButtonExtraSmall)
 }
 
@@ -917,37 +975,44 @@ func quietLink(text string, onTap func()) *ui.ButtonWidget {
 // dashedWidget draws a dashed line around its child, with round corners:
 // the frame of what is being arranged, or of what is not there yet.
 type dashedWidget struct {
-	child  ggui.Widget
+	child  ggui.ChildSlot
 	radius float64
 	col    color.Color
 }
 
 // dashedBorder frames child in a dashed line of col.
 func dashedBorder(child ggui.Widget, radius float64, col color.Color) ggui.Widget {
-	return &dashedWidget{child: child, radius: radius, col: col}
+	return ggui.Custom(func(m *ggui.Mount) *dashedWidget {
+		return &dashedWidget{child: m.Slot(child), radius: radius, col: col}
+	})
 }
 
-// Layout implements ggui.Widget.
-func (d *dashedWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return d.child.Layout(c, env)
+// Layout implements ggui.CustomNode.
+func (d *dashedWidget) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+	lc.Present()
+	size := lc.Measure(d.child, c)
+	lc.Place(d.child, ggui.Point{})
+	return size
 }
 
-// Paint implements ggui.Widget.
-func (d *dashedWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+// Paint implements ggui.CustomNode.
+func (d *dashedWidget) Paint(pc *ggui.Paint) {
+	dst, r := pc.Canvas(), pc.Rect()
+	col := ggui.ResolveColor(d.col, pc.Env())
 	const on, off, thick = 4.0, 3.0, 1.0
 	rad := min(d.radius, r.Size.W/2, r.Size.H/2)
 	x0, y0, x1, y1 := r.Origin.X, r.Origin.Y, r.Origin.X+r.Size.W, r.Origin.Y+r.Size.H
 	// The corners are whole arcs, and the sides between them dashes.
 	for _, at := range []ggui.Point{{X: x0, Y: y0}, {X: x1 - rad, Y: y0}, {X: x0, Y: y1 - rad}, {X: x1 - rad, Y: y1 - rad}} {
-		dst.Clip(ggui.Rct(at, ggui.Sz(rad, rad))).StrokeRoundRect(r, rad, thick, d.col)
+		dst.Clip(ggui.Rct(at, ggui.Sz(rad, rad))).StrokeRoundRect(r, rad, thick, col)
 	}
 	for x := x0 + rad + off/2; x+on <= x1-rad; x += on + off {
-		dst.FillRect(ggui.Rct(ggui.Pt(x, y0), ggui.Sz(on, thick)), d.col)
-		dst.FillRect(ggui.Rct(ggui.Pt(x, y1-thick), ggui.Sz(on, thick)), d.col)
+		dst.FillRect(ggui.Rct(ggui.Pt(x, y0), ggui.Sz(on, thick)), col)
+		dst.FillRect(ggui.Rct(ggui.Pt(x, y1-thick), ggui.Sz(on, thick)), col)
 	}
 	for y := y0 + rad + off/2; y+on <= y1-rad; y += on + off {
-		dst.FillRect(ggui.Rct(ggui.Pt(x0, y), ggui.Sz(thick, on)), d.col)
-		dst.FillRect(ggui.Rct(ggui.Pt(x1-thick, y), ggui.Sz(thick, on)), d.col)
+		dst.FillRect(ggui.Rct(ggui.Pt(x0, y), ggui.Sz(thick, on)), col)
+		dst.FillRect(ggui.Rct(ggui.Pt(x1-thick, y), ggui.Sz(thick, on)), col)
 	}
-	dst.Paint(d.child, r)
+	pc.Child(d.child)
 }

@@ -162,44 +162,44 @@ func podForwardable(p kubeapi.Pod) bool {
 }
 
 // AskForwardPod opens the forward dialog on a pod.
-func (m *Model) AskForwardPod(p kubeapi.Pod) {
+func (m *Model) AskForwardPod(u ggui.UI, p kubeapi.Pod) {
 	var ports []ForwardPort
 	for _, cp := range p.Ports() {
 		if (cp.Protocol == "" || cp.Protocol == "TCP") && !slices.ContainsFunc(ports, func(f ForwardPort) bool { return f.Port == cp.Port }) {
 			ports = append(ports, ForwardPort{cp.Port, cp.Name})
 		}
 	}
-	m.openForward(ForwardDraft{Target: kubeapi.Target{Namespace: p.Namespace(), Pod: p.Name()}, UID: p.Metadata.UID, Ports: ports})
+	m.openForward(u, ForwardDraft{Target: kubeapi.Target{Namespace: p.Namespace(), Pod: p.Name()}, UID: p.Metadata.UID, Ports: ports})
 }
 
 // AskForwardService opens the forward dialog on a service.
-func (m *Model) AskForwardService(s kubeapi.Service) {
+func (m *Model) AskForwardService(u ggui.UI, s kubeapi.Service) {
 	var ports []ForwardPort
 	for _, sp := range s.Spec.Ports {
 		if sp.Protocol == "" || sp.Protocol == "TCP" {
 			ports = append(ports, ForwardPort{sp.Port, sp.Name})
 		}
 	}
-	m.openForward(ForwardDraft{Target: kubeapi.Target{Namespace: s.Namespace(), Service: s.Name()}, Ports: ports})
+	m.openForward(u, ForwardDraft{Target: kubeapi.Target{Namespace: s.Namespace(), Service: s.Name()}, Ports: ports})
 }
 
-func (m *Model) openForward(d ForwardDraft) {
-	m.ForwardDraft.Set(d)
-	m.ForwardErr.Set("")
-	m.ForwardRemote.Set("")
-	m.ForwardLocal.Set("")
+func (m *Model) openForward(u ggui.UI, d ForwardDraft) {
+	u.Set(m.ForwardDraft, d)
+	u.Set(m.ForwardErr, "")
+	u.Set(m.ForwardRemote, "")
+	u.Set(m.ForwardLocal, "")
 	if len(d.Ports) > 0 {
-		m.PickForwardPort(d.Ports[0].Port)
+		m.PickForwardPort(u, d.Ports[0].Port)
 	}
-	m.ForwardOpen.Set(true)
+	u.Set(m.ForwardOpen, true)
 }
 
 // PickForwardPort chooses the remote port of the dialog, and a local port
 // for it.
-func (m *Model) PickForwardPort(port int) {
-	m.ForwardRemote.Set(itoa(port))
-	m.ForwardLocal.Set(itoa(m.suggestLocal(port)))
-	m.ForwardErr.Set("")
+func (m *Model) PickForwardPort(u ggui.UI, port int) {
+	u.Set(m.ForwardRemote, itoa(port))
+	u.Set(m.ForwardLocal, itoa(m.suggestLocal(port)))
+	u.Set(m.ForwardErr, "")
 }
 
 // suggestLocal is the local port offered for a remote one: the same
@@ -226,7 +226,7 @@ func defaultLocal(remote int) int {
 // localTaken reports whether a port of 127.0.0.1 is taken: by a forward
 // of the app's, or by any program, which trying it finds out.
 func (m *Model) localTaken(port int) bool {
-	if slices.ContainsFunc(ggui.Peek(m.Forwards), func(f PortForward) bool { return f.Local == port }) {
+	if slices.ContainsFunc(snapshot(m.Forwards), func(f PortForward) bool { return f.Local == port }) {
 		return true
 	}
 	if m.Offline {
@@ -248,38 +248,38 @@ func parsePort(s string) (int, bool) {
 
 // SubmitForward starts the forward the dialog describes, or says in it
 // why it cannot.
-func (m *Model) SubmitForward() {
-	d := ggui.Peek(m.ForwardDraft)
-	remote, ok := parsePort(ggui.Peek(m.ForwardRemote))
+func (m *Model) SubmitForward(u ggui.UI) {
+	d := u.Peek(m.ForwardDraft)
+	remote, ok := parsePort(u.Peek(m.ForwardRemote))
 	if !ok {
-		m.ForwardErr.Set(tr("The port to forward to is a number from 1 to 65535."))
+		u.Set(m.ForwardErr, tr("The port to forward to is a number from 1 to 65535."))
 		return
 	}
-	local, ok := parsePort(ggui.Peek(m.ForwardLocal))
+	local, ok := parsePort(u.Peek(m.ForwardLocal))
 	if !ok {
-		m.ForwardErr.Set(tr("The local port is a number from 1 to 65535."))
+		u.Set(m.ForwardErr, tr("The local port is a number from 1 to 65535."))
 		return
 	}
 	t := d.Target
 	t.Port = remote
-	f, err := m.StartForward(t, d.UID, local)
+	f, err := m.StartForward(u, t, d.UID, local)
 	if err != nil {
-		m.ForwardErr.Set(err.Error())
+		u.Set(m.ForwardErr, err.Error())
 		return
 	}
-	m.ForwardOpen.Set(false)
+	u.Set(m.ForwardOpen, false)
 	if f.ID != 0 {
-		m.toastOK(tr("Forwarding %s", f.Address()), tr("Connections to it reach %s.", f.TargetText()))
+		m.toastOK(u, tr("Forwarding %s", f.Address()), tr("Connections to it reach %s.", f.TargetText()))
 	}
 }
 
 // StartForward listens on local and forwards it to t. Made up, as the
 // screens are, it starts nothing and answers a forward with no ID.
-func (m *Model) StartForward(t kubeapi.Target, uid string, local int) (PortForward, error) {
+func (m *Model) StartForward(u ggui.UI, t kubeapi.Target, uid string, local int) (PortForward, error) {
 	if m.Offline {
 		return PortForward{}, nil
 	}
-	for _, f := range ggui.Peek(m.Forwards) {
+	for _, f := range u.Peek(m.Forwards) {
 		if f.Local == local {
 			return PortForward{}, errors.New(tr("Port %d is forwarded already, to %s.", local, f.TargetText()))
 		}
@@ -294,19 +294,19 @@ func (m *Model) StartForward(t kubeapi.Target, uid string, local int) (PortForwa
 	ctx, cancel := context.WithCancel(context.Background())
 	id := m.forwards.add(cancel)
 	f := PortForward{ID: id, Target: t, UID: uid, Local: ln.Addr().(*net.TCPAddr).Port}
-	m.Forwards.Set(append(slices.Clone(ggui.Peek(m.Forwards)), f))
+	u.Set(m.Forwards, append(slices.Clone(u.Peek(m.Forwards)), f))
 	run := m.forwarder
 	go func() {
 		defer m.forwards.ended(id)
-		err := run(ctx, t, ln, func(err error) { m.post(func() { m.forwardReported(id, err) }) })
-		m.post(func() { m.forwardEnded(id, err) })
+		err := run(ctx, t, ln, func(err error) { m.post(func(u ggui.UI) { m.forwardReported(u, id, err) }) })
+		m.post(func(u ggui.UI) { m.forwardEnded(u, id, err) })
 	}()
 	return f, nil
 }
 
 // forwardReported notes how a connection the forward id carried went.
-func (m *Model) forwardReported(id int, err error) {
-	m.Forwards.Update(func(list []PortForward) []PortForward {
+func (m *Model) forwardReported(u ggui.UI, id int, err error) {
+	u.Update(m.Forwards, func(list []PortForward) []PortForward {
 		list = slices.Clone(list)
 		for i := range list {
 			if list[i].ID != id {
@@ -325,59 +325,59 @@ func (m *Model) forwardReported(id int, err error) {
 
 // forwardEnded drops a forward that ended on its own, as when its port
 // stopped taking connections, and says so.
-func (m *Model) forwardEnded(id int, err error) {
-	f, ok := m.dropForward(id)
+func (m *Model) forwardEnded(u ggui.UI, id int, err error) {
+	f, ok := m.dropForward(u, id)
 	if !ok {
 		return // stopped
 	}
 	if err == nil {
 		err = errors.New(tr("It stopped taking connections."))
 	}
-	m.toastError(tr("Port forward %s stopped", f.Address()), err)
+	m.toastError(u, tr("Port forward %s stopped", f.Address()), err)
 }
 
-func (m *Model) dropForward(id int) (PortForward, bool) {
-	list := ggui.Peek(m.Forwards)
+func (m *Model) dropForward(u ggui.UI, id int) (PortForward, bool) {
+	list := u.Peek(m.Forwards)
 	i := slices.IndexFunc(list, func(f PortForward) bool { return f.ID == id })
 	if i < 0 {
 		return PortForward{}, false
 	}
 	f := list[i]
-	m.Forwards.Set(slices.Delete(slices.Clone(list), i, i+1))
+	u.Set(m.Forwards, slices.Delete(slices.Clone(list), i, i+1))
 	return f, true
 }
 
 // StopForward stops a port forward; why, when given, is told in a toast.
-func (m *Model) StopForward(id int, why string) {
-	f, ok := m.dropForward(id)
+func (m *Model) StopForward(u ggui.UI, id int, why string) {
+	f, ok := m.dropForward(u, id)
 	m.forwards.stop(id)
 	if ok && why != "" {
-		m.Toasts.Push(ui.Toast(tr("Port forward %s stopped", f.Address()), why).Info())
+		m.Toasts.Push(u, ui.Toast(tr("Port forward %s stopped", f.Address()), why).Info())
 	}
 }
 
 // StopForwards stops them all, saying why.
-func (m *Model) StopForwards(why string) {
-	for _, f := range ggui.Peek(m.Forwards) {
-		m.StopForward(f.ID, why)
+func (m *Model) StopForwards(u ggui.UI, why string) {
+	for _, f := range u.Peek(m.Forwards) {
+		m.StopForward(u, f.ID, why)
 	}
 }
 
 // checkForwards stops the forwards whose pod or service is gone, by what
 // the cluster just listed: its pods, and its services when fresh says they
 // were listed too.
-func (m *Model) checkForwards(pods []kubeapi.Pod, services []kubeapi.Service, fresh bool) {
-	for _, f := range ggui.Peek(m.Forwards) {
+func (m *Model) checkForwards(u ggui.UI, pods []kubeapi.Pod, services []kubeapi.Service, fresh bool) {
+	for _, f := range u.Peek(m.Forwards) {
 		t := f.Target
 		switch {
 		case t.Pod != "":
 			i := slices.IndexFunc(pods, func(p kubeapi.Pod) bool { return p.Namespace() == t.Namespace && p.Name() == t.Pod })
 			if i < 0 || f.UID != "" && pods[i].Metadata.UID != f.UID {
-				m.StopForward(f.ID, tr("Pod %s is gone.", t.Pod))
+				m.StopForward(u, f.ID, tr("Pod %s is gone.", t.Pod))
 			}
 		case fresh:
 			if !slices.ContainsFunc(services, func(s kubeapi.Service) bool { return s.Namespace() == t.Namespace && s.Name() == t.Service }) {
-				m.StopForward(f.ID, tr("Service %s is gone.", t.Service))
+				m.StopForward(u, f.ID, tr("Service %s is gone.", t.Service))
 			}
 		}
 	}
@@ -386,9 +386,10 @@ func (m *Model) checkForwards(pods []kubeapi.Pod, services []kubeapi.Service, fr
 // followForwards stops the forwards as the cluster stops. Call it from
 // Start.
 func (m *Model) followForwards() {
-	ggui.Watch(m.PodsOpen, func(open bool) {
-		if !open && len(ggui.Peek(m.Forwards)) > 0 {
-			m.StopForwards(tr("The cluster stopped."))
+	m.watch(m.PodsOpen, func(u ggui.UI, open bool) ggui.Cleanup {
+		if !open && len(u.Peek(m.Forwards)) > 0 {
+			m.StopForwards(u, tr("The cluster stopped."))
 		}
+		return nil
 	})
 }

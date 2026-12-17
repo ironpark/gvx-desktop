@@ -163,15 +163,17 @@ func TestMicroVMGatingWithAndWithoutRosettaAndLabsUI(t *testing.T) {
 		return n.Disabled
 	}
 
-	m.Go(PageLabs)
-	m.Amd64Check.Set(Amd64CheckState{
-		Checked: true,
-		Result: vmhelper.CheckResult{
-			AppleSilicon:   true,
-			MacOS:          "15.4",
-			Virtualization: true,
-			Rosetta:        vmhelper.RosettaNotInstalled,
-		},
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageLabs) })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Amd64Check, Amd64CheckState{
+			Checked: true,
+			Result: vmhelper.CheckResult{
+				AppleSilicon:   true,
+				MacOS:          "15.4",
+				Virtualization: true,
+				Rosetta:        vmhelper.RosettaNotInstalled,
+			},
+		})
 	})
 	p.Frame()
 
@@ -195,9 +197,9 @@ func TestMicroVMGatingWithAndWithoutRosettaAndLabsUI(t *testing.T) {
 	}
 
 	// Turning Micro-VM ON succeeds without Rosetta and shows idle status + Rosetta hint.
-	m.SetMicroVMContainers(true)
+	ggui.RunAction(func(u ggui.UI) { m.SetMicroVMContainers(u, true) })
 	p.Frame()
-	if !ggui.Peek(m.Settings).MicroVMContainers {
+	if !snapshot(m.Settings).MicroVMContainers {
 		t.Fatal("SetMicroVMContainers(true) did not enable setting without Rosetta")
 	}
 	for _, want := range []string{
@@ -211,19 +213,23 @@ func TestMicroVMGatingWithAndWithoutRosettaAndLabsUI(t *testing.T) {
 	}
 
 	// Running micro-VMs + VM assets v2 + Rosetta installed hides Rosetta hint.
-	m.Amd64Check.Set(Amd64CheckState{
-		Checked: true,
-		Result: vmhelper.CheckResult{
-			AppleSilicon:   true,
-			MacOS:          "15.4",
-			Virtualization: true,
-			Rosetta:        vmhelper.RosettaInstalled,
-		},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Amd64Check, Amd64CheckState{
+			Checked: true,
+			Result: vmhelper.CheckResult{
+				AppleSilicon:   true,
+				MacOS:          "15.4",
+				Virtualization: true,
+				Rosetta:        vmhelper.RosettaInstalled,
+			},
+		})
 	})
-	m.MicroVMState.Set(engine.MicroVMState{
-		Enabled:    true,
-		RunningVMs: 2,
-		Assets:     "2",
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.MicroVMState, engine.MicroVMState{
+			Enabled:    true,
+			RunningVMs: 2,
+			Assets:     "2",
+		})
 	})
 	p.Frame()
 	for _, want := range []string{
@@ -239,12 +245,14 @@ func TestMicroVMGatingWithAndWithoutRosettaAndLabsUI(t *testing.T) {
 	}
 
 	// Download progress and error rendering.
-	m.MicroVMState.Set(engine.MicroVMState{
-		Enabled:     true,
-		Downloading: true,
-		Done:        24_000_000,
-		Total:       74_000_000,
-		Err:         "network unreachable",
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.MicroVMState, engine.MicroVMState{
+			Enabled:     true,
+			Downloading: true,
+			Done:        24_000_000,
+			Total:       74_000_000,
+			Err:         "network unreachable",
+		})
 	})
 	p.Frame()
 	for _, want := range []string{
@@ -257,31 +265,35 @@ func TestMicroVMGatingWithAndWithoutRosettaAndLabsUI(t *testing.T) {
 	}
 
 	// Turning OFF is always allowed even if host requirements later fail.
-	m.Amd64Check.Set(Amd64CheckState{
-		Checked: true,
-		Result:  vmhelper.CheckResult{AppleSilicon: false, Rosetta: vmhelper.RosettaNotSupported},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Amd64Check, Amd64CheckState{
+			Checked: true,
+			Result:  vmhelper.CheckResult{AppleSilicon: false, Rosetta: vmhelper.RosettaNotSupported},
+		})
 	})
 	p.Frame()
 	if switchDisabled("Micro-VM container runtime") {
 		t.Error("turning Micro-VM container runtime OFF must stay enabled")
 	}
-	m.SetMicroVMContainers(false)
+	ggui.RunAction(func(u ggui.UI) { m.SetMicroVMContainers(u, false) })
 	p.Frame()
-	if ggui.Peek(m.Settings).MicroVMContainers {
+	if snapshot(m.Settings).MicroVMContainers {
 		t.Fatal("SetMicroVMContainers(false) did not turn off setting")
 	}
 
 	// macOS < 13 disables turning Micro-VM back ON.
-	m.Amd64Check.Set(Amd64CheckState{
-		Checked: true,
-		Result:  vmhelper.CheckResult{AppleSilicon: true, MacOS: "12.6", Virtualization: true, Rosetta: vmhelper.RosettaNotSupported},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Amd64Check, Amd64CheckState{
+			Checked: true,
+			Result:  vmhelper.CheckResult{AppleSilicon: true, MacOS: "12.6", Virtualization: true, Rosetta: vmhelper.RosettaNotSupported},
+		})
 	})
 	p.Frame()
 	if !switchDisabled("Micro-VM container runtime") {
 		t.Error("Micro-VM switch should be disabled on macOS < 13")
 	}
-	m.SetMicroVMContainers(true)
-	if ggui.Peek(m.Settings).MicroVMContainers {
+	ggui.RunAction(func(u ggui.UI) { m.SetMicroVMContainers(u, true) })
+	if snapshot(m.Settings).MicroVMContainers {
 		t.Error("SetMicroVMContainers(true) should be ignored on macOS < 13")
 	}
 }
@@ -308,14 +320,16 @@ func TestMicroVMLifecycleAndResourceClamping(t *testing.T) {
 
 	fake := &fakeSandboxEngine{}
 	m.sandboxEngine = fake
-	m.Amd64Check.Set(Amd64CheckState{
-		Checked: true,
-		Result: vmhelper.CheckResult{
-			AppleSilicon:   true,
-			MacOS:          "15.4",
-			Virtualization: true,
-			Rosetta:        vmhelper.RosettaNotInstalled,
-		},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Amd64Check, Amd64CheckState{
+			Checked: true,
+			Result: vmhelper.CheckResult{
+				AppleSilicon:   true,
+				MacOS:          "15.4",
+				Virtualization: true,
+				Rosetta:        vmhelper.RosettaNotInstalled,
+			},
+		})
 	})
 
 	waitConfigs := func(wantLen int) {
@@ -339,7 +353,7 @@ func TestMicroVMLifecycleAndResourceClamping(t *testing.T) {
 	}
 
 	// 1. Toggle ON without Rosetta: calls SetMicroVM with defaults (4 CPUs, 1024 MiB).
-	m.SetMicroVMContainers(true)
+	ggui.RunAction(func(u ggui.UI) { m.SetMicroVMContainers(u, true) })
 	waitConfigs(1)
 
 	fake.mu.Lock()
@@ -371,14 +385,16 @@ func TestMicroVMLifecycleAndResourceClamping(t *testing.T) {
 	if rosettaFromGoroutine() {
 		t.Fatal("RosettaReady() = true while Rosetta is not installed")
 	}
-	m.Amd64Check.Set(Amd64CheckState{
-		Checked: true,
-		Result: vmhelper.CheckResult{
-			AppleSilicon:   true,
-			MacOS:          "15.4",
-			Virtualization: true,
-			Rosetta:        vmhelper.RosettaInstalled,
-		},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Amd64Check, Amd64CheckState{
+			Checked: true,
+			Result: vmhelper.CheckResult{
+				AppleSilicon:   true,
+				MacOS:          "15.4",
+				Virtualization: true,
+				Rosetta:        vmhelper.RosettaInstalled,
+			},
+		})
 	})
 	p.Frame()
 	if !rosettaFromGoroutine() {
@@ -386,7 +402,7 @@ func TestMicroVMLifecycleAndResourceClamping(t *testing.T) {
 	}
 
 	// 2. Resource validation & clamping + live SetMicroVM update.
-	m.SetMicroVMResources(2, 2048)
+	ggui.RunAction(func(u ggui.UI) { m.SetMicroVMResources(u, 2, 2048) })
 	waitConfigs(2)
 	fake.mu.Lock()
 	cfg2 := fake.microVMConfigs[1]
@@ -399,7 +415,7 @@ func TestMicroVMLifecycleAndResourceClamping(t *testing.T) {
 	}
 
 	// Clamp above host CPUs (99 -> 8) and below min memory (64 -> 128).
-	m.SetMicroVMResources(99, 64)
+	ggui.RunAction(func(u ggui.UI) { m.SetMicroVMResources(u, 99, 64) })
 	waitConfigs(3)
 	fake.mu.Lock()
 	cfg3 := fake.microVMConfigs[2]
@@ -409,7 +425,7 @@ func TestMicroVMLifecycleAndResourceClamping(t *testing.T) {
 	}
 
 	// Negative / huge values fall back to default CPUs (4) and cap memory (65536).
-	m.SetMicroVMResources(-3, 999999)
+	ggui.RunAction(func(u ggui.UI) { m.SetMicroVMResources(u, -3, 999999) })
 	waitConfigs(4)
 	fake.mu.Lock()
 	cfg4 := fake.microVMConfigs[3]
@@ -419,7 +435,7 @@ func TestMicroVMLifecycleAndResourceClamping(t *testing.T) {
 	}
 
 	// 3. Turning MicroVMContainers OFF calls SetMicroVM(nil) and persists false.
-	m.SetMicroVMContainers(false)
+	ggui.RunAction(func(u ggui.UI) { m.SetMicroVMContainers(u, false) })
 	waitConfigs(5)
 	fake.mu.Lock()
 	cfg5 := fake.microVMConfigs[4]
@@ -467,7 +483,7 @@ func TestMicroVMRosettaReadyFallbackWhenUnchecked(t *testing.T) {
 		}, nil
 	}
 
-	cfg, err := m.microVMConfig(ggui.Peek(m.Settings))
+	cfg, err := m.microVMConfig(snapshot(m.Settings))
 	if err != nil {
 		t.Fatalf("microVMConfig: %v", err)
 	}
@@ -521,26 +537,28 @@ func TestImagesPageMicroVMActions(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	m.DockerImages.Set(Listing[dockerapi.Image]{
-		Loaded: true,
-		Items: []dockerapi.Image{
-			{
-				ID: "sha256:aaaa111122223333", RepoTags: []string{"arm-app:1"}, Size: 10 << 20, Created: time.Now().Unix(),
-				Manifests: []dockerapi.ImageManifest{{
-					ID: "sha256:aaaa", Available: true, Kind: "image",
-					ImageData: &dockerapi.ImageManifestData{Platform: dockerapi.ImagePlatform{Architecture: "arm64", OS: "linux"}},
-				}},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.DockerImages, Listing[dockerapi.Image]{
+			Loaded: true,
+			Items: []dockerapi.Image{
+				{
+					ID: "sha256:aaaa111122223333", RepoTags: []string{"arm-app:1"}, Size: 10 << 20, Created: time.Now().Unix(),
+					Manifests: []dockerapi.ImageManifest{{
+						ID: "sha256:aaaa", Available: true, Kind: "image",
+						ImageData: &dockerapi.ImageManifestData{Platform: dockerapi.ImagePlatform{Architecture: "arm64", OS: "linux"}},
+					}},
+				},
+				{
+					ID: "sha256:bbbb111122223333", RepoTags: []string{"x86-app:1"}, Size: 20 << 20, Created: time.Now().Unix(),
+					Manifests: []dockerapi.ImageManifest{{
+						ID: "sha256:bbbb", Available: true, Kind: "image",
+						ImageData: &dockerapi.ImageManifestData{Platform: dockerapi.ImagePlatform{Architecture: "amd64", OS: "linux"}},
+					}},
+				},
 			},
-			{
-				ID: "sha256:bbbb111122223333", RepoTags: []string{"x86-app:1"}, Size: 20 << 20, Created: time.Now().Unix(),
-				Manifests: []dockerapi.ImageManifest{{
-					ID: "sha256:bbbb", Available: true, Kind: "image",
-					ImageData: &dockerapi.ImageManifestData{Platform: dockerapi.ImagePlatform{Architecture: "amd64", OS: "linux"}},
-				}},
-			},
-		},
+		})
 	})
-	m.GoImages(ImagesDocker)
+	ggui.RunAction(func(u ggui.UI) { m.GoImages(u, ImagesDocker) })
 	p.Frame()
 
 	if runtime.GOARCH == "arm64" {
@@ -576,7 +594,7 @@ func TestImagesPageMicroVMActions(t *testing.T) {
 		}
 
 		// 3. With MicroVMContainers OFF, neither micro-VM copy item is offered.
-		m.SetMicroVMContainers(false)
+		ggui.RunAction(func(u ggui.UI) { m.SetMicroVMContainers(u, false) })
 		p.Frame()
 		p.Tap("More actions for arm-app:1")
 		p.Frame()
@@ -624,16 +642,18 @@ func TestContainersPageMicroVMAndAmd64Badges(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	m.EngineContainerRuntimes.Set(runtimes)
-	m.DockerContainers.Set(Listing[dockerapi.Container]{
-		Loaded: true,
-		Items: []dockerapi.Container{
-			{ID: "ctr-gvx", Names: []string{"/web-gvx"}, Image: "nginx:alpine", State: "running", Status: "Up 2m"},
-			{ID: "ctr-arm", Names: []string{"/db-arm"}, Image: "alpine:latest", State: "running", Status: "Up 1m"},
-			{ID: "ctr-x86", Names: []string{"/legacy-x86"}, Image: "amd64/alpine:latest", State: "running", Status: "Up 30s"},
-		},
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.EngineContainerRuntimes, runtimes) })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.DockerContainers, Listing[dockerapi.Container]{
+			Loaded: true,
+			Items: []dockerapi.Container{
+				{ID: "ctr-gvx", Names: []string{"/web-gvx"}, Image: "nginx:alpine", State: "running", Status: "Up 2m"},
+				{ID: "ctr-arm", Names: []string{"/db-arm"}, Image: "alpine:latest", State: "running", Status: "Up 1m"},
+				{ID: "ctr-x86", Names: []string{"/legacy-x86"}, Image: "amd64/alpine:latest", State: "running", Status: "Up 30s"},
+			},
+		})
 	})
-	m.Go(PageContainers)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageContainers) })
 	p.Frame()
 
 	microVMCount := 0
@@ -683,11 +703,11 @@ func TestRefreshAllOnLabsRefreshesMicroVMState(t *testing.T) {
 		microVMState: engine.MicroVMState{Enabled: true, RunningVMs: 3, Assets: "2"},
 	}
 	m.sandboxEngine = fake
-	m.Page.Set(PageLabs)
-	m.RefreshAll()
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Page, PageLabs) })
+	ggui.RunAction(func(u ggui.UI) { m.RefreshAll(u) })
 	p.Frame()
 
-	got := ggui.Peek(m.MicroVMState)
+	got := snapshot(m.MicroVMState)
 	if !got.Enabled || got.RunningVMs != 3 || got.Assets != "2" {
 		t.Fatalf("after RefreshAll on PageLabs: MicroVMState = %+v, want Enabled=true RunningVMs=3 Assets=2", got)
 	}
@@ -725,16 +745,16 @@ func TestMicroVMImagesRegistrationPersistenceLiveSyncAndUI(t *testing.T) {
 	m.sandboxEngine = fake
 
 	// 1. Register image rules -> normalized, deduplicated, persisted, and synced live to engine.
-	m.AddMicroVMImage("  Postgres:16 ")
+	ggui.RunAction(func(u ggui.UI) { m.AddMicroVMImage(u, "  Postgres:16 ") })
 	extUISettle(t, p, func() bool {
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
 		return len(fake.microVMConfigs) >= 1
 	}, "SetMicroVM synced after first AddMicroVMImage")
 
-	m.AddMicroVMImage("postgres:16")          // duplicate ignored
-	m.AddMicroVMImage("bad image with space") // invalid ignored
-	m.AddMicroVMImage("ghcr.io/ironpark/*")
+	ggui.RunAction(func(u ggui.UI) { m.AddMicroVMImage(u, "postgres:16") })          // duplicate ignored
+	ggui.RunAction(func(u ggui.UI) { m.AddMicroVMImage(u, "bad image with space") }) // invalid ignored
+	ggui.RunAction(func(u ggui.UI) { m.AddMicroVMImage(u, "ghcr.io/ironpark/*") })
 	extUISettle(t, p, func() bool {
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
@@ -757,7 +777,7 @@ func TestMicroVMImagesRegistrationPersistenceLiveSyncAndUI(t *testing.T) {
 	}
 
 	// 2. Labs page displays the registered patterns and remove controls.
-	m.Page.Set(PageLabs)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Page, PageLabs) })
 	p.Frame()
 	sem := p.Semantics().String()
 	if !strings.Contains(sem, "Images that always run in a micro-VM") ||
@@ -768,26 +788,28 @@ func TestMicroVMImagesRegistrationPersistenceLiveSyncAndUI(t *testing.T) {
 
 	// 3. Images page shows micro-VM badge for matching host-arch images and menu toggle.
 	m.Offline = true
-	m.DockerImages.Set(Listing[dockerapi.Image]{
-		Loaded: true,
-		Items: []dockerapi.Image{
-			{
-				ID: "sha256:aaa111122223333", RepoTags: []string{"postgres:16"}, Size: 10 << 20, Created: time.Now().Unix(),
-				Manifests: []dockerapi.ImageManifest{{
-					ID: "sha256:aaa", Available: true, Kind: "image",
-					ImageData: &dockerapi.ImageManifestData{Platform: dockerapi.ImagePlatform{Architecture: runtime.GOARCH, OS: "linux"}},
-				}},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.DockerImages, Listing[dockerapi.Image]{
+			Loaded: true,
+			Items: []dockerapi.Image{
+				{
+					ID: "sha256:aaa111122223333", RepoTags: []string{"postgres:16"}, Size: 10 << 20, Created: time.Now().Unix(),
+					Manifests: []dockerapi.ImageManifest{{
+						ID: "sha256:aaa", Available: true, Kind: "image",
+						ImageData: &dockerapi.ImageManifestData{Platform: dockerapi.ImagePlatform{Architecture: runtime.GOARCH, OS: "linux"}},
+					}},
+				},
+				{
+					ID: "sha256:bbb111122223333", RepoTags: []string{"redis:7"}, Size: 10 << 20, Created: time.Now().Unix(),
+					Manifests: []dockerapi.ImageManifest{{
+						ID: "sha256:bbb", Available: true, Kind: "image",
+						ImageData: &dockerapi.ImageManifestData{Platform: dockerapi.ImagePlatform{Architecture: runtime.GOARCH, OS: "linux"}},
+					}},
+				},
 			},
-			{
-				ID: "sha256:bbb111122223333", RepoTags: []string{"redis:7"}, Size: 10 << 20, Created: time.Now().Unix(),
-				Manifests: []dockerapi.ImageManifest{{
-					ID: "sha256:bbb", Available: true, Kind: "image",
-					ImageData: &dockerapi.ImageManifestData{Platform: dockerapi.ImagePlatform{Architecture: runtime.GOARCH, OS: "linux"}},
-				}},
-			},
-		},
+		})
 	})
-	m.GoImages(ImagesDocker)
+	ggui.RunAction(func(u ggui.UI) { m.GoImages(u, ImagesDocker) })
 	p.Frame()
 	if !strings.Contains(p.Semantics().String(), "micro-VM") {
 		t.Fatalf("Images page missing micro-VM badge for registered postgres:16:\n%s", p.Semantics())
@@ -814,7 +836,7 @@ func TestMicroVMImagesRegistrationPersistenceLiveSyncAndUI(t *testing.T) {
 	fake.mu.Lock()
 	prevCalls := len(fake.microVMConfigs)
 	fake.mu.Unlock()
-	m.RemoveMicroVMImage("postgres:16")
+	ggui.RunAction(func(u ggui.UI) { m.RemoveMicroVMImage(u, "postgres:16") })
 	extUISettle(t, p, func() bool {
 		fake.mu.Lock()
 		defer fake.mu.Unlock()

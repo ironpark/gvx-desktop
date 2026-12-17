@@ -93,11 +93,13 @@ func TestSelectAndInstallSpecificRungvRelease(t *testing.T) {
 	p.Setup(func() {
 		m = NewModel(stStore, dir)
 		m.Attach(p)
-		m.Engine.Set(Engine{
-			Path:    filepath.Join(dir, "rungv"),
-			Checked: true,
-			Version: rungv.Version{Program: "rungvx", Version: rel23.Tag},
-			Info:    rungv.Info{OS: "linux", AvailableBackends: []string{"kvm"}, DefaultBackend: "kvm"},
+		ggui.RunAction(func(u ggui.UI) {
+			u.Set(m.Engine, Engine{
+				Path:    filepath.Join(dir, "rungv"),
+				Checked: true,
+				Version: rungv.Version{Program: "rungvx", Version: rel23.Tag},
+				Info:    rungv.Info{OS: "linux", AvailableBackends: []string{"kvm"}, DefaultBackend: "kvm"},
+			})
 		})
 	})
 	defer p.Close()
@@ -110,47 +112,47 @@ func TestSelectAndInstallSpecificRungvRelease(t *testing.T) {
 		}
 	}
 
-	m.CheckUpdate(true)
+	ggui.RunAction(func(u ggui.UI) { m.CheckUpdate(u, true) })
 	waitFor("releases list loaded", func() bool {
-		return len(ggui.Peek(m.Releases)) == 3 && !ggui.Peek(m.Update).Checking
+		return len(snapshot(m.Releases)) == 3 && !snapshot(m.Update).Checking
 	})
 
 	// Newest stable release (not prerelease) should be chosen as latest.
-	if got := ggui.Peek(m.Update).Tag; got != rel23.Tag {
+	if got := snapshot(m.Update).Tag; got != rel23.Tag {
 		t.Fatalf("Update.Tag = %q, want %q", got, rel23.Tag)
 	}
 
 	// Open Settings and confirm Release version selector appears.
-	m.GoSettings(SettingsRuntime)
+	ggui.RunAction(func(u ggui.UI) { m.GoSettings(u, SettingsRuntime) })
 	p.Frame()
 	if sem := p.Semantics().String(); !strings.Contains(sem, "Release version") {
 		t.Fatalf("Settings missing Release version selector:\n%s", sem)
 	}
 
 	// Select an older release (downgrade path).
-	m.SetSelectedRelease(rel22.Tag)
+	ggui.RunAction(func(u ggui.UI) { m.SetSelectedRelease(u, rel22.Tag) })
 	p.Frame()
 	if sem := p.Semantics().String(); !strings.Contains(sem, "older than v0.23.1002") || !strings.Contains(sem, "Install v0.22.1000") {
 		t.Fatalf("Settings downgrade state unexpected:\n%s", sem)
 	}
 
 	// Select the currently installed release -> Reinstall state.
-	m.SetSelectedRelease(rel23.Tag)
+	ggui.RunAction(func(u ggui.UI) { m.SetSelectedRelease(u, rel23.Tag) })
 	p.Frame()
 	if sem := p.Semantics().String(); !strings.Contains(sem, "is currently installed") || !strings.Contains(sem, "Reinstall") {
 		t.Fatalf("Settings installed state unexpected:\n%s", sem)
 	}
 
 	// Install the older release explicitly and confirm Update.Tag stays at latest.
-	m.SetSelectedRelease(rel22.Tag)
-	m.InstallRungvRelease(rel22.Tag)
+	ggui.RunAction(func(u ggui.UI) { m.SetSelectedRelease(u, rel22.Tag) })
+	ggui.RunAction(func(u ggui.UI) { m.InstallRungvRelease(u, rel22.Tag) })
 	waitFor("install finished", func() bool {
 		tagMu.Lock()
 		got := installedTag
 		tagMu.Unlock()
-		return got == rel22.Tag && !ggui.Peek(m.Update).Installing
+		return got == rel22.Tag && !snapshot(m.Update).Installing
 	})
-	if got := ggui.Peek(m.Update).Tag; got != rel23.Tag {
+	if got := snapshot(m.Update).Tag; got != rel23.Tag {
 		t.Fatalf("Update.Tag changed after installing older release: got %q, want %q", got, rel23.Tag)
 	}
 
@@ -158,19 +160,19 @@ func TestSelectAndInstallSpecificRungvRelease(t *testing.T) {
 	fetchRungvReleases = func(context.Context) ([]rungv.Release, error) {
 		return nil, errors.New("list unavailable")
 	}
-	m.CheckUpdate(true)
+	ggui.RunAction(func(u ggui.UI) { m.CheckUpdate(u, true) })
 	waitFor("fallback latest loaded", func() bool {
-		return len(ggui.Peek(m.Releases)) == 1 && !ggui.Peek(m.Update).Checking
+		return len(snapshot(m.Releases)) == 1 && !snapshot(m.Update).Checking
 	})
-	if got := ggui.Peek(m.SelectedRelease); got != "" {
+	if got := snapshot(m.SelectedRelease); got != "" {
 		t.Fatalf("SelectedRelease = %q after disappearing from release list, want empty", got)
 	}
 
 	// Switching to source channel clears selected release.
-	m.SelectedRelease.Set(rel23.Tag)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.SelectedRelease, rel23.Tag) })
 	m.Offline = true
-	m.SetChannel(ChannelSource)
-	if got := ggui.Peek(m.SelectedRelease); got != "" {
+	ggui.RunAction(func(u ggui.UI) { m.SetChannel(u, ChannelSource) })
+	if got := snapshot(m.SelectedRelease); got != "" {
 		t.Fatalf("SelectedRelease = %q after switching to source channel, want empty", got)
 	}
 }
@@ -290,11 +292,13 @@ func TestInstallRungvWithGPUHandlesMissingRendererInRelease(t *testing.T) {
 	p.Setup(func() {
 		m = NewModel(stStore, dir)
 		m.Attach(p)
-		m.Engine.Set(Engine{
-			Path:    filepath.Join(home, ".gvx", "bin", rungv.BinaryName()),
-			Checked: true,
-			Version: rungv.Version{Program: "rungvx", Version: rel27NoExt.Tag},
-			Info:    rungv.Info{OS: "darwin", AvailableBackends: []string{"hvf"}, DefaultBackend: "hvf"},
+		ggui.RunAction(func(u ggui.UI) {
+			u.Set(m.Engine, Engine{
+				Path:    filepath.Join(home, ".gvx", "bin", rungv.BinaryName()),
+				Checked: true,
+				Version: rungv.Version{Program: "rungvx", Version: rel27NoExt.Tag},
+				Info:    rungv.Info{OS: "darwin", AvailableBackends: []string{"hvf"}, DefaultBackend: "hvf"},
+			})
 		})
 	})
 	defer p.Close()
@@ -307,16 +311,16 @@ func TestInstallRungvWithGPUHandlesMissingRendererInRelease(t *testing.T) {
 		}
 	}
 
-	m.CheckUpdate(true)
+	ggui.RunAction(func(u ggui.UI) { m.CheckUpdate(u, true) })
 	waitFor("releases loaded", func() bool {
-		return len(ggui.Peek(m.Releases)) == 3 && !ggui.Peek(m.Update).Checking
+		return len(snapshot(m.Releases)) == 3 && !snapshot(m.Update).Checking
 	})
 
 	// 1. Install v0.29.0 (has -ext, NO renderer) with no renderer installed yet
 	//    -> installs v0.29.0 -ext and falls back to v0.28.0 for gvx-gpu-renderer.
-	m.InstallRungvRelease(rel29NoRen.Tag)
+	ggui.RunAction(func(u ggui.UI) { m.InstallRungvRelease(u, rel29NoRen.Tag) })
 	waitFor("v0.29.0 installed", func() bool {
-		return !ggui.Peek(m.Update).Installing && getBinTag() == rel29NoRen.Tag
+		return !snapshot(m.Update).Installing && getBinTag() == rel29NoRen.Tag
 	})
 	if tags := getRendererTags(); len(tags) != 1 || tags[0] != rel28Full.Tag {
 		t.Fatalf("rendererTags = %v, want [%s]", tags, rel28Full.Tag)
@@ -325,9 +329,9 @@ func TestInstallRungvWithGPUHandlesMissingRendererInRelease(t *testing.T) {
 	// 2. Reinstall v0.29.0 now that v0.28.0 renderer is already installed
 	//    -> keeps existing renderer without re-downloading.
 	setBinTag("")
-	m.InstallRungvRelease(rel29NoRen.Tag)
+	ggui.RunAction(func(u ggui.UI) { m.InstallRungvRelease(u, rel29NoRen.Tag) })
 	waitFor("v0.29.0 reinstalled", func() bool {
-		return !ggui.Peek(m.Update).Installing && getBinTag() == rel29NoRen.Tag
+		return !snapshot(m.Update).Installing && getBinTag() == rel29NoRen.Tag
 	})
 	if tags := getRendererTags(); len(tags) != 1 {
 		t.Fatalf("expected existing renderer to be reused without download, got calls %v", tags)
@@ -335,9 +339,9 @@ func TestInstallRungvWithGPUHandlesMissingRendererInRelease(t *testing.T) {
 
 	// 3. Install v0.27.0 (no -ext) -> installs standard rungvx without touching renderer.
 	setBinTag("")
-	m.InstallRungvRelease(rel27NoExt.Tag)
+	ggui.RunAction(func(u ggui.UI) { m.InstallRungvRelease(u, rel27NoExt.Tag) })
 	waitFor("v0.27.0 installed", func() bool {
-		return !ggui.Peek(m.Update).Installing && getBinTag() == rel27NoExt.Tag
+		return !snapshot(m.Update).Installing && getBinTag() == rel27NoExt.Tag
 	})
 	if tags := getRendererTags(); len(tags) != 1 {
 		t.Fatalf("expected no renderer install for non-ext release, got calls %v", tags)

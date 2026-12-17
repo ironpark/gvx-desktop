@@ -87,18 +87,22 @@ func TestImagesPageListsTheEnginesImages(t *testing.T) {
 		return false
 	}
 
-	m.GoImages(ImagesDocker)
+	ggui.RunAction(func(u ggui.UI) { m.GoImages(u, ImagesDocker) })
 	p.Frame()
 	if shows("The Docker Engine is not running") {
 		t.Fatalf("a gate for an engine that is the app's own:\n%s", p.Semantics())
 	}
 
-	m.DockerContainers.Set(Listing[dockerapi.Container]{Loaded: true, Items: []dockerapi.Container{
-		{ID: "c1", Names: []string{"/web"}, Image: "myapp:dev", ImageID: "sha256:1a2b3c4d5e6f7081"},
-	}})
-	m.DockerImages.Set(Listing[dockerapi.Image]{Loaded: true, Items: []dockerapi.Image{
-		{ID: "sha256:1a2b3c4d5e6f7081", RepoTags: []string{"myapp:dev"}, Size: 64 << 20, Created: time.Now().Add(-time.Hour).Unix()},
-	}})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.DockerContainers, Listing[dockerapi.Container]{Loaded: true, Items: []dockerapi.Container{
+			{ID: "c1", Names: []string{"/web"}, Image: "myapp:dev", ImageID: "sha256:1a2b3c4d5e6f7081"},
+		}})
+	})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.DockerImages, Listing[dockerapi.Image]{Loaded: true, Items: []dockerapi.Image{
+			{ID: "sha256:1a2b3c4d5e6f7081", RepoTags: []string{"myapp:dev"}, Size: 64 << 20, Created: time.Now().Add(-time.Hour).Unix()},
+		}})
+	})
 	p.Frame()
 	if !shows("myapp") || !shows("In use") {
 		t.Errorf("expected Docker image row and In use badge:\n%s", p.Semantics())
@@ -122,13 +126,13 @@ func TestSetSourceAndSettingsUI(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	m.GoSettings(SettingsRuntime)
+	ggui.RunAction(func(u ggui.UI) { m.GoSettings(u, SettingsRuntime) })
 	p.Frame()
 	if _, ok := p.Find("Source repository"); ok {
 		t.Fatalf("source fields shown while on release channel")
 	}
 
-	m.SetChannel(ChannelSource)
+	ggui.RunAction(func(u ggui.UI) { m.SetChannel(u, ChannelSource) })
 	p.Frame()
 	if _, ok := p.Find("Source repository"); !ok {
 		t.Fatalf("source repository field not shown on source channel:\n%s", p.Semantics())
@@ -137,7 +141,7 @@ func TestSetSourceAndSettingsUI(t *testing.T) {
 		t.Fatalf("source branch field not shown on source channel:\n%s", p.Semantics())
 	}
 
-	m.SetSource("ironpark/gvx", "feat/test")
+	ggui.RunAction(func(u ggui.UI) { m.SetSource(u, "ironpark/gvx", "feat/test") })
 	p.Frame()
 	saved, err := st.Settings()
 	if err != nil {
@@ -146,7 +150,7 @@ func TestSetSourceAndSettingsUI(t *testing.T) {
 	if saved.SourceRepo != "ironpark/gvx" || saved.SourceBranch != "feat/test" {
 		t.Errorf("saved settings: repo=%q branch=%q", saved.SourceRepo, saved.SourceBranch)
 	}
-	if u := ggui.Peek(m.Update); u.Branch != "feat/test" || u.Repo != "ironpark/gvx" {
+	if u := snapshot(m.Update); u.Branch != "feat/test" || u.Repo != "ironpark/gvx" {
 		t.Errorf("update state: %+v", u)
 	}
 	if _, ok := p.Find("Reset"); !ok {
@@ -154,7 +158,7 @@ func TestSetSourceAndSettingsUI(t *testing.T) {
 	}
 
 	// Resetting to defaults stores empty strings.
-	m.SetSource("https://github.com/gfire-sigs/gvx", "main")
+	ggui.RunAction(func(u ggui.UI) { m.SetSource(u, "https://github.com/gfire-sigs/gvx", "main") })
 	p.Frame()
 	saved, _ = st.Settings()
 	if saved.SourceRepo != "" || saved.SourceBranch != "" {
@@ -188,32 +192,38 @@ func TestImageExplorerDialog(t *testing.T) {
 		return false
 	}
 
-	m.ExploreTitle.Set("nginx:alpine")
-	m.ExploreSource.Set("GVX")
-	m.ExploreTab.Set(ExploreFiles)
-	m.ExplorePath.Set("/etc/nginx")
-	m.ExploreLayers.Set([]imagefs.Layer{
-		{Index: 1, Digest: "sha256:111122223333", Size: 8 << 20, Command: "ADD alpine.tar.gz /", HasFiles: true},
-		{Index: 2, Digest: "sha256:444455556666", Size: 14 << 20, Command: "RUN apk add nginx", HasFiles: true},
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ExploreTitle, "nginx:alpine") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ExploreSource, "GVX") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ExploreTab, ExploreFiles) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ExplorePath, "/etc/nginx") })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.ExploreLayers, []imagefs.Layer{
+			{Index: 1, Digest: "sha256:111122223333", Size: 8 << 20, Command: "ADD alpine.tar.gz /", HasFiles: true},
+			{Index: 2, Digest: "sha256:444455556666", Size: 14 << 20, Command: "RUN apk add nginx", HasFiles: true},
+		})
 	})
-	m.ExploreEntries.Set([]imagefs.Entry{
-		{Name: "conf.d", Path: "/etc/nginx/conf.d", Kind: imagefs.KindDir, Mode: 0o040755, Layer: 2},
-		{Name: "nginx.conf", Path: "/etc/nginx/nginx.conf", Kind: imagefs.KindFile, Mode: 0o100644, Size: 642, Layer: 2},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.ExploreEntries, []imagefs.Entry{
+			{Name: "conf.d", Path: "/etc/nginx/conf.d", Kind: imagefs.KindDir, Mode: 0o040755, Layer: 2},
+			{Name: "nginx.conf", Path: "/etc/nginx/nginx.conf", Kind: imagefs.KindFile, Mode: 0o100644, Size: 642, Layer: 2},
+		})
 	})
-	m.ExplorePreview.Set(FilePreview{
-		HasEntry: true,
-		Entry:    imagefs.Entry{Name: "nginx.conf", Path: "/etc/nginx/nginx.conf", Kind: imagefs.KindFile, Mode: 0o100644, Size: 642, Layer: 2},
-		Body:     "worker_processes auto;\n",
-		Language: "conf",
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.ExplorePreview, FilePreview{
+			HasEntry: true,
+			Entry:    imagefs.Entry{Name: "nginx.conf", Path: "/etc/nginx/nginx.conf", Kind: imagefs.KindFile, Mode: 0o100644, Size: 642, Layer: 2},
+			Body:     "worker_processes auto;\n",
+			Language: "conf",
+		})
 	})
-	m.ExploreOpen.Set(true)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ExploreOpen, true) })
 	p.Frame()
 
 	if !shows("nginx:alpine") || !shows("nginx.conf") || !shows("conf.d") {
 		t.Fatalf("explorer files tab did not render expected entries:\n%s", p.Semantics())
 	}
 
-	m.ExploreTab.Set(ExploreLayers)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ExploreTab, ExploreLayers) })
 	p.Frame()
 	if !shows("RUN apk add nginx") || !shows("Browse") {
 		t.Fatalf("explorer layers tab did not render expected layer:\n%s", p.Semantics())
@@ -237,10 +247,12 @@ func TestRowActionMenuOpensInwardWithoutSquishing(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	m.Images.Set(Listing[rungv.Image]{Loaded: true, Items: []rungv.Image{
-		{Repository: "nginx", Tag: "alpine", ID: "4a3c0f9e2b11", Size: "21.4MB"},
-	}})
-	m.GoImages(ImagesGVX)
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Images, Listing[rungv.Image]{Loaded: true, Items: []rungv.Image{
+			{Repository: "nginx", Tag: "alpine", ID: "4a3c0f9e2b11", Size: "21.4MB"},
+		}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.GoImages(u, ImagesGVX) })
 	p.Frame()
 
 	if _, ok := p.Semantics().Find(ggui.RoleMenu, "More actions for nginx:alpine"); !ok {
@@ -341,16 +353,18 @@ func TestImagesPageUnified(t *testing.T) {
 	}
 
 	// 1. One list of images beside the registry: Cached Images + Local Registry.
-	m.GoImages(ImagesGVX)
+	ggui.RunAction(func(u ggui.UI) { m.GoImages(u, ImagesGVX) })
 	p.Frame()
 	if got := tabNames(); !slices.Contains(got, "Cached Images") || !slices.Contains(got, "Local Registry") || slices.Contains(got, "GVX Sandboxes") {
 		t.Fatalf("tabs = %v, want Cached Images + Local Registry (no GVX Sandboxes)", got)
 	}
 
 	// 2. Fallback to m.Images works when m.DockerImages is not loaded yet.
-	m.Images.Set(Listing[rungv.Image]{Loaded: true, Items: []rungv.Image{
-		{Repository: "alpine", Tag: "3.20", ID: "abcdef123456", Size: "8MB"},
-	}})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Images, Listing[rungv.Image]{Loaded: true, Items: []rungv.Image{
+			{Repository: "alpine", Tag: "3.20", ID: "abcdef123456", Size: "8MB"},
+		}})
+	})
 	p.Frame()
 	if !shows("alpine") {
 		t.Fatalf("expected fallback m.Images row on unified Cached Images tab:\n%s", p.Semantics())
@@ -358,10 +372,12 @@ func TestImagesPageUnified(t *testing.T) {
 
 	// 3. Once m.DockerImages loads, unified tab uses rich rows with both sandbox and Docker/k3s actions.
 	pgID := "sha256:aaaa111122223333"
-	m.DockerImages.Set(Listing[dockerapi.Image]{Loaded: true, Items: []dockerapi.Image{
-		{ID: pgID, RepoTags: []string{"postgres:17-alpine"}, Size: 100 << 20, Created: time.Now().Add(-time.Hour).Unix()},
-	}})
-	m.GoImages(ImagesDocker)
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.DockerImages, Listing[dockerapi.Image]{Loaded: true, Items: []dockerapi.Image{
+			{ID: pgID, RepoTags: []string{"postgres:17-alpine"}, Size: 100 << 20, Created: time.Now().Add(-time.Hour).Unix()},
+		}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.GoImages(u, ImagesDocker) })
 	p.Frame()
 	if !shows("postgres") || !shows("In use") {
 		t.Fatalf("expected unified row with In use badge:\n%s", p.Semantics())
@@ -376,34 +392,36 @@ func TestImagesPageUnified(t *testing.T) {
 
 	// 4. AskRemoveCachedImage confirms sandbox-used image, but refuses when a running container uses it.
 	pgRow := DockerImageRow{ID: pgID, ShortID: "aaaa11112222", Repository: "postgres", Tag: "17-alpine", Size: 100 << 20}
-	m.AskRemoveCachedImage(pgRow)
+	ggui.RunAction(func(u ggui.UI) { m.AskRemoveCachedImage(u, pgRow) })
 	p.Frame()
-	if !ggui.Peek(m.ConfirmOpen) || !strings.Contains(ggui.Peek(m.ConfirmText), "my-pg") {
-		t.Fatalf("AskRemoveCachedImage confirm = open:%v text:%q", ggui.Peek(m.ConfirmOpen), ggui.Peek(m.ConfirmText))
+	if !snapshot(m.ConfirmOpen) || !strings.Contains(snapshot(m.ConfirmText), "my-pg") {
+		t.Fatalf("AskRemoveCachedImage confirm = open:%v text:%q", snapshot(m.ConfirmOpen), snapshot(m.ConfirmText))
 	}
-	m.ConfirmOpen.Set(false)
-	m.DockerContainers.Set(Listing[dockerapi.Container]{Loaded: true, Items: []dockerapi.Container{
-		{ID: "c1", Names: []string{"/db"}, Image: "postgres:17-alpine", ImageID: pgID, State: "running"},
-	}})
-	m.AskRemoveCachedImage(pgRow)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ConfirmOpen, false) })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.DockerContainers, Listing[dockerapi.Container]{Loaded: true, Items: []dockerapi.Container{
+			{ID: "c1", Names: []string{"/db"}, Image: "postgres:17-alpine", ImageID: pgID, State: "running"},
+		}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.AskRemoveCachedImage(u, pgRow) })
 	p.Frame()
-	if ggui.Peek(m.ConfirmOpen) {
+	if snapshot(m.ConfirmOpen) {
 		t.Fatal("AskRemoveCachedImage opened confirm dialog while a running container uses the image")
 	}
 
 	// 5. OpenRegistry still selects Local Registry tab cleanly.
-	m.OpenRegistry()
+	ggui.RunAction(func(u ggui.UI) { m.OpenRegistry(u) })
 	p.Frame()
-	if ggui.Peek(m.ImageView) != ImagesRegistry || !shows("No images in the local registry") {
-		t.Fatalf("OpenRegistry failed (view=%d):\n%s", ggui.Peek(m.ImageView), p.Semantics())
+	if snapshot(m.ImageView) != ImagesRegistry || !shows("No images in the local registry") {
+		t.Fatalf("OpenRegistry failed (view=%d):\n%s", snapshot(m.ImageView), p.Semantics())
 	}
 
 	// 6. The command palette has one Images entry, not a "Docker images" beside it.
-	m.PaletteOpen.Set(true)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleMenuItem, "Docker images"); ok {
 		t.Errorf("command palette unexpectedly offered duplicate Docker images")
 	}
-	m.PaletteOpen.Set(false)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, false) })
 	p.Frame()
 }

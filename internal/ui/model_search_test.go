@@ -64,18 +64,18 @@ func TestSearchAsksOnceTheTypingPauses(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 		t.Fatalf("did not settle; asked %v, results %v, busy %v, err %q",
-			questions(), ggui.Peek(m.SearchResults), ggui.Peek(m.SearchBusy), ggui.Peek(m.SearchErr))
+			questions(), snapshot(m.SearchResults), snapshot(m.SearchBusy), snapshot(m.SearchErr))
 	}
 
 	p.Advance(0) // from here the clock moves only when the test moves it
-	m.OpenPull("")
+	ggui.RunAction(func(u ggui.UI) { m.OpenPull(u, "") })
 	p.Frame()
 	for _, typed := range []string{"n", "ng", "ngi", "ngin", "nginx"} {
-		m.PullRef.Set(typed)
+		ggui.RunAction(func(u ggui.UI) { u.Set(m.PullRef, typed) })
 		p.Frame()
 		p.Advance(searchDelay / 3)
 	}
-	if !ggui.Peek(m.SearchBusy) {
+	if !snapshot(m.SearchBusy) {
 		t.Error("not busy while the search waits")
 	}
 	p.Advance(searchDelay - searchDelay/3 - time.Millisecond)
@@ -83,32 +83,32 @@ func TestSearchAsksOnceTheTypingPauses(t *testing.T) {
 		t.Errorf("asked %v before the typing paused", got)
 	}
 	p.Advance(time.Millisecond)
-	settle(func() bool { return ggui.Peek(m.SearchFor) == "nginx" })
+	settle(func() bool { return snapshot(m.SearchFor) == "nginx" })
 	if got := questions(); len(got) != 1 || got[0] != "nginx" {
 		t.Errorf("asked %v, want nginx once", got)
 	}
-	if rs := ggui.Peek(m.SearchResults); len(rs) != 1 || rs[0].Name != "nginx" || ggui.Peek(m.SearchBusy) {
-		t.Errorf("results %v, busy %v", rs, ggui.Peek(m.SearchBusy))
+	if rs := snapshot(m.SearchResults); len(rs) != 1 || rs[0].Name != "nginx" || snapshot(m.SearchBusy) {
+		t.Errorf("results %v, busy %v", rs, snapshot(m.SearchBusy))
 	}
 
 	// A reference is pulled as it stands, not searched for.
-	m.PullRef.Set("ghcr.io/org/app:1.0")
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PullRef, "ghcr.io/org/app:1.0") })
 	p.Frame()
-	if rs := ggui.Peek(m.SearchResults); rs != nil || ggui.Peek(m.SearchFor) != "" {
+	if rs := snapshot(m.SearchResults); rs != nil || snapshot(m.SearchFor) != "" {
 		t.Errorf("a reference left results %v", rs)
 	}
 
 	// A search still waiting for its answer is called off by a newer one, and
 	// asked again when the field comes back to its words, though the words
 	// the pause ended on are the same as before.
-	m.PullRef.Set("slow")
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PullRef, "slow") })
 	p.Frame()
 	p.Advance(searchDelay)
 	settle(func() bool { return len(questions()) == 2 })
-	m.PullRef.Set("slowe")
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PullRef, "slowe") })
 	p.Frame()
-	if m.search.cancel != nil || !ggui.Peek(m.SearchBusy) {
-		t.Errorf("a newer search left the old one asking (busy %v)", ggui.Peek(m.SearchBusy))
+	if m.search.cancel != nil || !snapshot(m.SearchBusy) {
+		t.Errorf("a newer search left the old one asking (busy %v)", snapshot(m.SearchBusy))
 	}
 	select {
 	case <-calledOff:
@@ -117,47 +117,47 @@ func TestSearchAsksOnceTheTypingPauses(t *testing.T) {
 	}
 	for until := time.Now().Add(100 * time.Millisecond); time.Now().Before(until); time.Sleep(5 * time.Millisecond) {
 		p.Frame() // the answer it failed with comes, and must change nothing
-		if !ggui.Peek(m.SearchBusy) || ggui.Peek(m.SearchErr) != "" {
-			t.Fatalf("the search called off answered: busy %v, err %q", ggui.Peek(m.SearchBusy), ggui.Peek(m.SearchErr))
+		if !snapshot(m.SearchBusy) || snapshot(m.SearchErr) != "" {
+			t.Fatalf("the search called off answered: busy %v, err %q", snapshot(m.SearchBusy), snapshot(m.SearchErr))
 		}
 	}
-	m.PullRef.Set("slow")
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PullRef, "slow") })
 	p.Frame()
 	p.Advance(searchDelay)
-	settle(func() bool { return ggui.Peek(m.SearchFor) == "slow" && !ggui.Peek(m.SearchBusy) })
+	settle(func() bool { return snapshot(m.SearchFor) == "slow" && !snapshot(m.SearchBusy) })
 	if got := questions(); len(got) != 3 || got[1] != "slow" || got[2] != "slow" {
 		t.Errorf("asked %v, want nginx, then slow twice", got)
 	}
-	if e := ggui.Peek(m.SearchErr); e != "" {
+	if e := snapshot(m.SearchErr); e != "" {
 		t.Errorf("the answer of the search called off was shown: %q", e)
 	}
 
 	// A search replaced before it was asked is never asked.
-	m.PullRef.Set("redis")
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PullRef, "redis") })
 	p.Frame()
-	m.PullRef.Set("nginx") // answered from memory, at once
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PullRef, "nginx") }) // answered from memory, at once
 	p.Frame()
-	if ggui.Peek(m.SearchFor) != "nginx" || ggui.Peek(m.SearchBusy) {
-		t.Errorf("remembered answer: for %q, busy %v", ggui.Peek(m.SearchFor), ggui.Peek(m.SearchBusy))
+	if snapshot(m.SearchFor) != "nginx" || snapshot(m.SearchBusy) {
+		t.Errorf("remembered answer: for %q, busy %v", snapshot(m.SearchFor), snapshot(m.SearchBusy))
 	}
 	p.Advance(2 * searchDelay)
-	if got := questions(); len(got) != 3 || m.search.cancel != nil || ggui.Peek(m.SearchBusy) {
+	if got := questions(); len(got) != 3 || m.search.cancel != nil || snapshot(m.SearchBusy) {
 		t.Errorf("asked %v after going back, want nothing more", got)
 	}
 
 	// Choosing a result keeps the list while a tag is added to it.
-	m.PickResult(ggui.Peek(m.SearchResults)[0])
+	ggui.RunAction(func(u ggui.UI) { m.PickResult(u, snapshot(m.SearchResults)[0]) })
 	p.Frame()
-	m.PullRef.Set("nginx:alpine")
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PullRef, "nginx:alpine") })
 	p.Frame()
-	if rs := ggui.Peek(m.SearchResults); len(rs) != 1 {
+	if rs := snapshot(m.SearchResults); len(rs) != 1 {
 		t.Errorf("a tag after the picked repository cleared the results: %v", rs)
 	}
 
 	// Closing the dialog forgets what it showed.
-	m.PullOpen.Set(false)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PullOpen, false) })
 	p.Frame()
-	if rs := ggui.Peek(m.SearchResults); rs != nil || m.search.cancel != nil || ggui.Peek(m.search.waiting) != nil {
+	if rs := snapshot(m.SearchResults); rs != nil || m.search.cancel != nil || snapshot(m.search.waiting) != nil {
 		t.Errorf("results after closing: %v", rs)
 	}
 }

@@ -32,7 +32,8 @@ import (
 // composed, until the next key shows it is done; see overHeldSyllable.
 type terminalView struct {
 	s         *term.Session
-	autoFocus bool // take the keyboard on first paint, as a tab just opened does
+	autoFocus bool     // take the keyboard on first paint, as a tab just opened does
+	env       ggui.Env // of the last layout: where its actions run
 
 	focused  bool
 	wheelAcc float64   // lines turned, not yet scrolled; see turnLines
@@ -90,26 +91,37 @@ const (
 	wheelLines = 3
 )
 
-func newTerminalView(s *term.Session, autoFocus bool) *terminalView {
+func newTerminalView(s *term.Session, autoFocus bool) ggui.Widget {
 	text := ggui.State("")
-	return &terminalView{
+	t := &terminalView{
 		s: s, autoFocus: autoFocus,
 		ime: widget.TextInput(text), imeText: text,
 		pal: darkTerminal, lastCell: [2]int{-1, -1},
 	}
+	// One view however often it is mounted: what it holds, its selection
+	// and what is being composed among it, is there when it is shown again.
+	return ggui.Custom(func(*ggui.Mount) *terminalView { return t })
 }
 
-func (t *terminalView) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	th := uitheme.Of(env)
-	t.pal = terminalPalette(th)
+// Layout implements ggui.CustomNode.
+func (t *terminalView) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+	lc.Present()
+	t.env = lc.Env()
+	th := uitheme.Of(t.env)
+	t.pal = terminalPalette(&th)
 	t.focusRing = th.Ring
 	// The editor is never painted as itself, but PaintCustom wants it laid
-	// out first.
-	t.ime.Layout(ggui.Loose(c.Max()), env)
+	// out first. It is no child of the view's: its size and its baseline
+	// are not the view's to take.
+	ggui.MeasureWidget(t.ime, ggui.Loose(c.Max()), t.env)
 	return c.Max()
 }
 
-func (t *terminalView) Paint(dst *ggui.Canvas, r ggui.Rect) {
+// Paint implements ggui.CustomNode. The view is its own key and pointer
+// handler: what a terminal hears, every tick, key release and chord among
+// it, is more than ggui.Handlers passes on.
+func (t *terminalView) Paint(pc *ggui.Paint) {
+	dst, r := pc.Canvas(), pc.Rect()
 	t.s.SetColors(t.pal.colors())
 	t.rect = r
 	dst.FillRect(r, t.pal.Bg)
@@ -221,32 +233,39 @@ func (t *terminalView) paintCursor(dst *ggui.Canvas, g grid, f term.Frame) {
 
 // Keyboard --------------------------------------------------------------------
 
-// HandleKey implements ggui.KeyHandler.
+// HandleKey implements ggui.KeyHandler. A key comes with no ggui.UI, and
+// what the view does with one reads and writes the editor's text: it is an
+// action of the view's own.
 func (t *terminalView) HandleKey(ev ggui.KeyEvent) {
+	ggui.InvokeAction(t.env, func(u ggui.UI) { t.key(u, ev) })
+}
+
+// key is HandleKey, as an action.
+func (t *terminalView) key(u ggui.UI, ev ggui.KeyEvent) {
 	switch ev.Kind {
 	case ggui.KeyFocus, ggui.KeyBlur:
 		t.focused = ev.Kind == ggui.KeyFocus
 		t.s.Focus(t.focused)
 		t.blink = time.Time{}
 		t.ime.HandleKey(ev)
-		t.flushText(true)
+		t.flushText(u, true)
 		t.releaseAll()
 	case ggui.KeyText:
 		// The editor commits typed text itself where there is no platform
 		// IME, and leaves it to the IME where there is, so text is sent from
 		// one place either way.
 		t.ime.HandleKey(ev)
-		t.pairTyped()
-		t.flushText(false)
+		t.pairTyped(u)
+		t.flushText(u, false)
 	case ggui.KeyPress:
 		t.blink = time.Time{}
-		if t.chord(ev) {
+		if t.chord(u, ev) {
 			return
 		}
 		// A word or line edit goes as the shell reads it, after the text
 		// typed before it.
 		if e := editKeyOf(ev, runtime.GOOS); e != term.EditNone && !t.ime.EditingState().Composing {
-			t.flushText(true)
+			t.flushText(u, true)
 			if t.s.Edit(e) {
 				t.s.ClearSelection()
 				return
@@ -273,7 +292,7 @@ func (t *terminalView) HandleKey(ev ggui.KeyEvent) {
 		if code.Printable() && code != input.KeyTab && !ev.Mods.Ctrl && (!ev.Mods.Alt || altMakesText) {
 			if t.pairing && !t.ime.EditingState().Composing {
 				t.typed = append(t.typed, typedKey{ev.Key, key})
-				t.pairTyped()
+				t.pairTyped(u)
 			}
 			return
 		}
@@ -281,7 +300,7 @@ func (t *terminalView) HandleKey(ev ggui.KeyEvent) {
 			t.held = append(t.held, key)
 			return
 		}
-		if t.overHeldSyllable(key) {
+		if t.overHeldSyllable(u, key) {
 			return
 		}
 		t.s.ClearSelection()
@@ -337,13 +356,13 @@ type typedKey struct {
 // last keys typed the last characters, so they are matched from the end;
 // the text before them, the IME's own, goes as text. A syllable the IME
 // may still rewrite is no key's, and nor is Hangul: it is the IME's.
-func (t *terminalView) pairTyped() {
+func (t *terminalView) pairTyped(u ggui.UI) {
 	if len(t.typed) == 0 || t.ime.EditingState().Composing {
 		return
 	}
-	text := ggui.Peek(t.imeText)
+	text := u.Peek(t.imeText)
 	t.sent = min(t.sent, len(text))
-	end := len(text) - len(t.rewritable())
+	end := len(text) - len(t.rewritable(u))
 	if end <= t.sent {
 		return
 	}
@@ -385,13 +404,13 @@ func isHangul(r rune) bool {
 // syllable is not typed after the Enter that ended it. One the IME kept
 // composing through, or that took the composition back to nothing, as
 // Backspace does, was the IME's own and goes nowhere.
-func (t *terminalView) settleHeld() {
+func (t *terminalView) settleHeld(u ggui.UI) {
 	defer func() { t.held = t.held[:0] }()
 	if len(t.held) == 0 || t.ime.EditingState().Composing {
 		return
 	}
-	committed := ggui.Peek(t.imeText) != ""
-	t.flushText(true)
+	committed := u.Peek(t.imeText) != ""
+	t.flushText(u, true)
 	if committed {
 		t.sendKeys(t.held)
 	}
@@ -402,18 +421,18 @@ func (t *terminalView) settleHeld() {
 // IME passed it on. Backspace takes the syllable back, unless the IME
 // rewrote it in the same keystroke; any other key sends the syllable
 // first, so Enter runs the line it ends.
-func (t *terminalView) overHeldSyllable(key input.KeyEvent) bool {
-	rw := t.rewritable()
+func (t *terminalView) overHeldSyllable(u ggui.UI, key input.KeyEvent) bool {
+	rw := t.rewritable(u)
 	if rw == "" {
 		return false
 	}
 	if key.Key == input.KeyBackspace {
-		if text := ggui.Peek(t.imeText); text == t.tickText {
-			t.imeText.Set(text[:len(text)-len(rw)])
+		if text := u.Peek(t.imeText); text == t.tickText {
+			u.Set(t.imeText, text[:len(text)-len(rw)])
 		}
 		return true
 	}
-	t.flushText(true)
+	t.flushText(u, true)
 	t.sendKeys([]input.KeyEvent{key})
 	return true
 }
@@ -431,19 +450,25 @@ func (t *terminalView) sendKeys(keys []input.KeyEvent) {
 // While the program wants keys that type text as keys, the text is kept a
 // frame for the presses that typed it, which come after the tick; what no
 // press took goes at the next tick, as text.
-func (t *terminalView) HandleTick() bool {
+func (t *terminalView) HandleTick() (handled bool) {
+	ggui.InvokeAction(t.env, func(u ggui.UI) { handled = t.tick(u) })
+	return handled
+}
+
+// tick is HandleTick, as an action.
+func (t *terminalView) tick(u ggui.UI) bool {
 	t.typed = t.typed[:0] // presses whose text never came, as a dead key's
 	if t.pairing {
-		t.flushText(false)
+		t.flushText(u, false)
 	}
-	t.tickText = ggui.Peek(t.imeText)
+	t.tickText = u.Peek(t.imeText)
 	handled := t.ime.HandleTick()
-	t.settleHeld()
+	t.settleHeld(u)
 	t.pairing = !handled && t.s.NeedsKeys()
-	if t.pairing && ggui.Peek(t.imeText) != "" {
+	if t.pairing && u.Peek(t.imeText) != "" {
 		ggui.WakeAt(ggui.Now()) // the next tick sends what no press takes
 	} else {
-		t.flushText(false)
+		t.flushText(u, false)
 	}
 	t.autoscroll()
 	return handled
@@ -471,15 +496,15 @@ func (t *terminalView) autoscroll() {
 // flushText sends text the editor holds once nothing is being composed,
 // but for a syllable the IME may still rewrite unless all is set, and
 // clears the editor once all of it is sent.
-func (t *terminalView) flushText(all bool) {
-	text := ggui.Peek(t.imeText)
+func (t *terminalView) flushText(u ggui.UI, all bool) {
+	text := u.Peek(t.imeText)
 	if t.ime.EditingState().Composing {
 		return
 	}
 	t.sent = min(t.sent, len(text))
 	end := len(text)
 	if !all {
-		end -= len(t.rewritable())
+		end -= len(t.rewritable(u))
 	}
 	if end > t.sent {
 		t.s.ClearSelection()
@@ -487,7 +512,7 @@ func (t *terminalView) flushText(all bool) {
 		t.sent = end
 	}
 	if t.sent == len(text) && text != "" {
-		t.imeText.Set("")
+		u.Set(t.imeText, "")
 		t.sent = 0
 	}
 }
@@ -498,11 +523,11 @@ var holdsSyllables = runtime.GOOS == "darwin"
 
 // rewritable is the Hangul syllable or jamo the editor's text ends in,
 // which the Korean IME may still rewrite as the next jamo joins it, or "".
-func (t *terminalView) rewritable() string {
+func (t *terminalView) rewritable(u ggui.UI) string {
 	if !holdsSyllables {
 		return ""
 	}
-	text := ggui.Peek(t.imeText)
+	text := u.Peek(t.imeText)
 	r, n := utf8.DecodeLastRuneInString(text)
 	if isHangul(r) {
 		return text[len(text)-n:]
@@ -512,10 +537,10 @@ func (t *terminalView) rewritable() string {
 
 // chord runs the terminal's own chords -- paste, copy, select all -- and
 // reports whether ev was one.
-func (t *terminalView) chord(ev ggui.KeyEvent) bool {
+func (t *terminalView) chord(u ggui.UI, ev ggui.KeyEvent) bool {
 	switch {
 	case isPaste(ev):
-		t.flushText(true)
+		t.flushText(u, true)
 		t.s.ClearSelection()
 		t.s.Paste(ggui.CurrentClipboard().Read())
 	case isCopy(ev):

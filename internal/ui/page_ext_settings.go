@@ -24,7 +24,7 @@ const (
 )
 
 // OpenExtInstall shows the dialog that installs an extension.
-func (m *Model) OpenExtInstall() { m.ExtInstallOpen.Set(true) }
+func (m *Model) OpenExtInstall(u ggui.UI) { u.Set(m.ExtInstallOpen, true) }
 
 // extensionsPage lists the installed extensions, each with what it may do
 // and what it is set to. One is installed from the dialog its button opens.
@@ -36,7 +36,7 @@ func extensionsPage(m *Model) ggui.Widget {
 		}
 		return widget.Padding(ui.Alert(tr("Extensions are disabled"), tr("Turn on Extensions in Labs to install and run extensions.")).
 			Icon(icons.Alert).
-			Action(ui.Button(tr("Open Labs"), func() { m.Go(PageLabs) }).Outline().Size(ui.ButtonSmall)), 16, 0, 0, 0)
+			Action(ui.Button(tr("Open Labs"), func(u ggui.UI) { m.Go(u, PageLabs) }).Outline().Size(ui.ButtonSmall)), 16, 0, 0, 0)
 	})
 	keychainNotice := ggui.View(m.ExtensionSecrets, func(sec ext.SecretStoreStatus) ggui.Widget {
 		if sec.Store != "file" && sec.Detail == "" {
@@ -49,12 +49,12 @@ func extensionsPage(m *Model) ggui.Widget {
 		return ui.Alert(tr("Keychain fallback"), detail).Icon(icons.Alert)
 	})
 	install := func() *ui.ButtonWidget {
-		return ui.Button(tr("Install extension…"), m.OpenExtInstall).Icon(glyph(lucide.Plus, 14)).BindDisabled(off)
+		return ui.Button(tr("Install extension…"), m.OpenExtInstall).Leading(glyph(lucide.Plus, 14)).BindDisabled(off)
 	}
 
 	devMode := ggui.Bind(
-		func() bool { return m.Settings.Get().DeveloperMode },
-		func(on bool) { m.UpdateSettings(func(s *storeSettings) { s.DeveloperMode = on }) },
+		func(r ggui.Read) bool { return r.Get(m.Settings).DeveloperMode },
+		func(u ggui.UI, on bool) { m.UpdateSettings(u, func(s *storeSettings) { s.DeveloperMode = on }) },
 	)
 	devRow := widget.Column(
 		settingRow(tr("Developer Mode"),
@@ -125,49 +125,49 @@ func extFromName(kind string) string {
 func extInstallDialog(m *Model) ggui.Widget {
 	repo, ref, dir, image := ggui.State(""), ggui.State(""), ggui.State(""), ggui.State("")
 	busy := ggui.State(false)
-	done := func(err error) {
-		busy.Set(false)
+	done := func(u ggui.UI, err error) {
+		u.Set(busy, false)
 		if err != nil {
 			return
 		}
 		for _, f := range []*ggui.StateValue[string]{repo, ref, dir, image} {
-			f.Set("")
+			u.Set(f, "")
 		}
-		m.ExtInstallOpen.Set(false)
+		u.Set(m.ExtInstallOpen, false)
 	}
-	submit := func() {
-		if ggui.Peek(busy) {
+	submit := func(u ggui.UI) {
+		if u.Peek(busy) {
 			return
 		}
-		switch ggui.Peek(m.ExtInstallFrom) {
+		switch u.Peek(m.ExtInstallFrom) {
 		case ExtFromFolder:
-			if v := strings.TrimSpace(ggui.Peek(dir)); v != "" {
-				busy.Set(true)
-				m.InstallLocalExtension(v, done)
+			if v := strings.TrimSpace(u.Peek(dir)); v != "" {
+				u.Set(busy, true)
+				m.InstallLocalExtension(u, v, done)
 			}
 		case ExtFromImage:
-			if v := strings.TrimSpace(ggui.Peek(image)); v != "" {
-				busy.Set(true)
-				m.InstallImageExtension(v, done)
+			if v := strings.TrimSpace(u.Peek(image)); v != "" {
+				u.Set(busy, true)
+				m.InstallImageExtension(u, v, done)
 			}
 		default:
-			if v := strings.TrimSpace(ggui.Peek(repo)); v != "" {
-				busy.Set(true)
-				m.InstallGitExtension(v, ggui.Peek(ref), done)
+			if v := strings.TrimSpace(u.Peek(repo)); v != "" {
+				u.Set(busy, true)
+				m.InstallGitExtension(u, v, u.Peek(ref), done)
 			}
 		}
 	}
-	empty := ggui.Derived(func() bool {
-		if busy.Get() {
+	empty := ggui.Derived(func(r ggui.Read) bool {
+		if r.Get(busy) {
 			return true
 		}
-		switch m.ExtInstallFrom.Get() {
+		switch r.Get(m.ExtInstallFrom) {
 		case ExtFromFolder:
-			return strings.TrimSpace(dir.Get()) == ""
+			return strings.TrimSpace(r.Get(dir)) == ""
 		case ExtFromImage:
-			return strings.TrimSpace(image.Get()) == ""
+			return strings.TrimSpace(r.Get(image)) == ""
 		}
-		return strings.TrimSpace(repo.Get()) == ""
+		return strings.TrimSpace(r.Get(repo)) == ""
 	})
 	kinds := ui.ToggleGroup[string](m.ExtInstallFrom).Options([]string{ExtFromGit, ExtFromFolder, ExtFromImage}).
 		Format(extFromName).Outline().Spacing(0).BindDisabled(busy).Name(tr("Install from"))
@@ -176,32 +176,32 @@ func extInstallDialog(m *Model) ggui.Widget {
 		case ExtFromFolder:
 			return settingField(tr("Install from local folder"), tr("Load an extension checkout directory on this computer."),
 				widget.Row(
-					widget.Expanded(ui.TextField(dir).Placeholder("/path/to/extension").Name(tr("Local extension folder")).BindDisabled(busy).OnSubmit(func(string) { submit() })),
-					ui.Button(tr("Browse…"), func() { browseFolder(m, dir, nil) }).Outline().BindDisabled(busy),
+					widget.Expanded(ui.TextField(dir).Placeholder("/path/to/extension").Name(tr("Local extension folder")).BindDisabled(busy).OnSubmit(func(string) { ggui.RunAction(func(u ggui.UI) { submit(u) }) })),
+					ui.Button(tr("Browse…"), func(u ggui.UI) { browseFolder(u, m, dir, nil) }).Outline().BindDisabled(busy),
 				).Gap(8))
 		case ExtFromImage:
 			return settingField(tr("Install prebuilt OCI image"), tr("Pull a prebuilt extension container image reference."),
-				ui.TextField(image).Placeholder("ghcr.io/org/ext:0.1.0").Name(tr("OCI image reference")).BindDisabled(busy).OnSubmit(func(string) { submit() }))
+				ui.TextField(image).Placeholder("ghcr.io/org/ext:0.1.0").Name(tr("OCI image reference")).BindDisabled(busy).OnSubmit(func(string) { ggui.RunAction(func(u ggui.UI) { submit(u) }) }))
 		}
 		return settingField(tr("Install from Git repository"), tr("Clone a Git repository containing extension.toml and a Dockerfile, and review permissions before building."),
 			widget.Row(
-				widget.Expanded(ui.TextField(repo).Placeholder("https://github.com/org/gvx-ext").Name(tr("Git repository URL")).BindDisabled(busy).OnSubmit(func(string) { submit() })),
-				widget.Box(ui.TextField(ref).Placeholder(tr("Ref / branch")).Name(tr("Git ref")).BindDisabled(busy).OnSubmit(func(string) { submit() })).Width(130),
+				widget.Expanded(ui.TextField(repo).Placeholder("https://github.com/org/gvx-ext").Name(tr("Git repository URL")).BindDisabled(busy).OnSubmit(func(string) { ggui.RunAction(func(u ggui.UI) { submit(u) }) })),
+				widget.Box(ui.TextField(ref).Placeholder(tr("Ref / branch")).Name(tr("Git ref")).BindDisabled(busy).OnSubmit(func(string) { ggui.RunAction(func(u ggui.UI) { submit(u) }) })).Width(130),
 			).Gap(8))
 	})
-	return ui.Dialog(m.ExtInstallOpen, widget.Column(
+	return presented(m.ExtInstallOpen, ui.Dialog("", widget.Column(
 		ui.Heading(tr("Install extension")).Size(16),
 		kinds,
 		fields,
 	).Gap(14).Stretch()).Width(560).Name(tr("Install extension")).Footer(
-		ui.Button(tr("Cancel"), func() { m.ExtInstallOpen.Set(false) }).Ghost(),
+		ui.Button(tr("Cancel"), func(u ggui.UI) { u.Set(m.ExtInstallOpen, false) }).Ghost(),
 		ggui.View(busy, func(busy bool) ggui.Widget {
 			if busy {
-				return ui.Button(tr("Installing…"), func() {}).Disabled(true)
+				return ui.Button(tr("Installing…"), func(ggui.UI) {}).Disabled(true)
 			}
 			return ui.Button(tr("Install"), submit).BindDisabled(empty)
 		}),
-	)
+	))
 }
 
 type extTextDraft struct {
@@ -223,7 +223,7 @@ func extensionSettingsCard(m *Model, info ext.ExtensionInfo, st *extSettingsCard
 	id := info.ID
 	showLogs := st.showLogs
 
-	lang := ggui.Peek(m.Lang)
+	lang := snapshot(m.Lang)
 	title := info.LocalizedName(lang)
 	iconName := info.Icon
 	if iconName == "" {
@@ -244,23 +244,23 @@ func extensionSettingsCard(m *Model, info ext.ExtensionInfo, st *extSettingsCard
 	var actions []ggui.Widget
 	if len(info.Views) > 0 && canStreamExtension(info) {
 		viewID := info.Views[0].ID
-		actions = append(actions, ui.Button(tr("Open"), func() { m.Go(ExtensionPage(id, viewID)) }).Size(ui.ButtonSmall))
+		actions = append(actions, ui.Button(tr("Open"), func(u ggui.UI) { m.Go(u, ExtensionPage(id, viewID)) }).Size(ui.ButtonSmall))
 	}
 	rebuild := false
 	switch info.State {
 	case ext.StateWaiting:
 		actions = append(actions,
-			ui.Button(tr("Deny"), func() { m.DenyExtension(id) }).Outline().Size(ui.ButtonSmall),
-			ui.Button(tr("Allow & Build"), func() { m.AllowExtension(id) }).Size(ui.ButtonSmall),
+			ui.Button(tr("Deny"), func(ggui.UI) { m.DenyExtension(id) }).Outline().Size(ui.ButtonSmall),
+			ui.Button(tr("Allow & Build"), func(ggui.UI) { m.AllowExtension(id) }).Size(ui.ButtonSmall),
 		)
 	case ext.StateDisabled:
-		actions = append(actions, ui.Button(tr("Enable"), func() { m.EnableExtension(id) }).Size(ui.ButtonSmall))
+		actions = append(actions, ui.Button(tr("Enable"), func(ggui.UI) { m.EnableExtension(id) }).Size(ui.ButtonSmall))
 	case ext.StateRunning, ext.StateStarting, ext.StateDegraded:
 		rebuild = true
-		actions = append(actions, ui.Button(tr("Disable"), func() { m.DisableExtension(id) }).Outline().Size(ui.ButtonSmall))
+		actions = append(actions, ui.Button(tr("Disable"), func(ggui.UI) { m.DisableExtension(id) }).Outline().Size(ui.ButtonSmall))
 	case ext.StateFailed, ext.StateCrashed, ext.StateDiscovered:
 		rebuild = true
-		actions = append(actions, ui.Button(tr("Enable"), func() { m.EnableExtension(id) }).Size(ui.ButtonSmall))
+		actions = append(actions, ui.Button(tr("Enable"), func(ggui.UI) { m.EnableExtension(id) }).Size(ui.ButtonSmall))
 	case ext.StateInvalid:
 		rebuild = true
 	}
@@ -272,25 +272,25 @@ func extensionSettingsCard(m *Model, info ext.ExtensionInfo, st *extSettingsCard
 		return glyph(lucide.ScrollText, 14).Color(c)
 	}))
 
-	var more []ggui.Widget
+	var more []ui.MenuEntry
 	if info.Source.Kind == ext.SourceGit && !busy {
-		more = append(more, ui.MenuItem(tr("Update"), func() { m.UpdateExtension(id) }))
+		more = append(more, ui.MenuItem(tr("Update"), func(ggui.UI) { m.UpdateExtension(id) }))
 	}
 	if rebuild {
-		more = append(more, ui.MenuItem(tr("Rebuild"), func() { m.RebuildExtension(id) }))
+		more = append(more, ui.MenuItem(tr("Rebuild"), func(ggui.UI) { m.RebuildExtension(id) }))
 	}
 	if len(info.Granted) > 0 {
-		more = append(more, ui.MenuItem(tr("Revoke permissions"), func() { m.RevokeExtensionPermissions(id) }))
+		more = append(more, ui.MenuItem(tr("Revoke permissions"), func(ggui.UI) { m.RevokeExtensionPermissions(id) }))
 	}
 	if len(more) > 0 {
 		more = append(more, ui.MenuSeparator())
 	}
 	more = append(more,
-		ui.MenuItem(tr("Uninstall…"), func() {
-			m.Confirm(tr("Uninstall %s?", title), tr("The extension is stopped and removed. What it stored is kept, for when it is installed again."), tr("Uninstall"), func() { m.UninstallExtension(id, false) })
+		ui.MenuItem(tr("Uninstall…"), func(u ggui.UI) {
+			m.Confirm(u, tr("Uninstall %s?", title), tr("The extension is stopped and removed. What it stored is kept, for when it is installed again."), tr("Uninstall"), func(u ggui.UI) { m.UninstallExtension(u, id, false) })
 		}).Destructive(),
-		ui.MenuItem(tr("Uninstall and delete its data…"), func() {
-			m.Confirm(tr("Uninstall %s and delete its data?", title), tr("The extension is stopped and removed, with what it stored and its secrets. This is not undone."), tr("Uninstall and delete"), func() { m.UninstallExtension(id, true) })
+		ui.MenuItem(tr("Uninstall and delete its data…"), func(u ggui.UI) {
+			m.Confirm(u, tr("Uninstall %s and delete its data?", title), tr("The extension is stopped and removed, with what it stored and its secrets. This is not undone."), tr("Uninstall and delete"), func(u ggui.UI) { m.UninstallExtension(u, id, true) })
 		}).Destructive(),
 	)
 	actions = append(actions, moreMenu(tr("More for %s", title), more...))
@@ -365,7 +365,7 @@ func extensionSettingsCard(m *Model, info ext.ExtensionInfo, st *extSettingsCard
 			folderRows = append(folderRows, widget.Row(
 				extIcon("folder").Size(14).Color(colorGray),
 				widget.Expanded(ui.OverflowTooltip(ui.Mono(tildePath(d)).Size(12).NoWrap().Ellipsis())),
-				tip(iconButton(lucide.X, tr("Remove %s", d), func() { m.RemoveExtensionFolder(id, d) }), tr("Remove")),
+				tip(iconButton(lucide.X, tr("Remove %s", d), func(ggui.UI) { m.RemoveExtensionFolder(id, d) }), tr("Remove")),
 			).Gap(8).Align(widget.AlignCenter))
 		}
 		rows = append(rows, ui.Divider(), widget.Column(folderRows...).Gap(4).Stretch())
@@ -451,28 +451,28 @@ func extSettingRow(m *Model, extID string, s ext.SettingSummary, st *extSettings
 			placeholder = tr("Set; type to replace it")
 		}
 		justSubmitted := false
-		save := func(v string) {
+		save := func(u ggui.UI, v string) {
 			if v != "" {
 				m.SetExtensionSetting(extID, s.Key, v)
-				draft.Set("")
+				u.Set(draft, "")
 			}
 		}
 		field := ui.TextField(draft).Key("ext-secret:" + extID + ":" + s.Key).Password().Placeholder(placeholder).Name(label).
 			OnSubmit(func(v string) {
 				justSubmitted = true
-				save(v)
+				ggui.RunAction(func(u ggui.UI) { save(u, v) })
 			}).
 			OnCommit(func(v string) {
 				if justSubmitted {
 					justSubmitted = false
 					return
 				}
-				save(v)
+				ggui.RunAction(func(u ggui.UI) { save(u, v) })
 			})
 		parts := []ggui.Widget{widget.Box(field).Width(220)}
 		if s.Set {
-			parts = append(parts, ui.Button(tr("Clear"), func() {
-				draft.Set("")
+			parts = append(parts, ui.Button(tr("Clear"), func(u ggui.UI) {
+				u.Set(draft, "")
 				m.SetExtensionSetting(extID, s.Key, "")
 			}).Outline().Size(ui.ButtonSmall))
 		}
@@ -487,7 +487,7 @@ func extSettingRow(m *Model, extID string, s ext.SettingSummary, st *extSettings
 			st.textDrafts[s.Key] = d
 		} else if d.given != effectiveVal {
 			d.given = effectiveVal
-			d.val.Set(effectiveVal)
+			ggui.RunAction(func(u ggui.UI) { u.Set(d.val, effectiveVal) })
 		}
 		draft := d.val
 		justSubmitted := false

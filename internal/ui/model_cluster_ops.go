@@ -63,18 +63,18 @@ func partsOf(specs []sandbox.Spec, name string) (clusterParts, bool) {
 }
 
 // activeParts are the parts of the cluster the Kubernetes page shows.
-func (m *Model) activeParts() (clusterParts, bool) {
-	row, ok := m.activeClusterRow(ggui.Peek(m.Rows))
+func (m *Model) activeParts(r ggui.Read) (clusterParts, bool) {
+	row, ok := m.activeClusterRow(r, r.Get(m.Rows))
 	if !ok {
 		return clusterParts{}, false
 	}
-	return partsOf(ggui.Peek(m.Specs), recipes.ClusterNameOf(row.Spec))
+	return partsOf(r.Get(m.Specs), recipes.ClusterNameOf(row.Spec))
 }
 
 // activeClusterRows keeps of rows the nodes of the cluster the Kubernetes
 // page shows: its server and the agents that joined it.
-func (m *Model) activeClusterRows(rows []Row) []Row {
-	server, ok := m.activeClusterRow(rows)
+func (m *Model) activeClusterRows(rd ggui.Read, rows []Row) []Row {
+	server, ok := m.activeClusterRow(rd, rows)
 	if !ok {
 		return nil
 	}
@@ -90,9 +90,9 @@ func (m *Model) activeClusterRows(rows []Row) []Row {
 
 // activeClusterRowOf follows the server of the cluster the page shows.
 func activeClusterRowOf(m *Model) ggui.Readable[Row] {
-	return ggui.Derived(func() Row {
-		m.ActiveCluster.Get()
-		r, _ := m.activeClusterRow(m.Rows.Get())
+	return ggui.Derived(func(rd ggui.Read) Row {
+		rd.Get(m.ActiveCluster)
+		r, _ := m.activeClusterRow(rd, rd.Get(m.Rows))
 		return r
 	}).WithEqual(Row.Equal)
 }
@@ -132,14 +132,14 @@ func clusterUpgradeOf(from, to string, versions []recipes.K3sVersion, oldRungvx 
 
 // UpgradeCluster opens the version dialog of the cluster the page shows
 // on the release img, for the user to see what the step does and take it.
-func (m *Model) UpgradeCluster(img string) {
-	m.OpenClusterVersion()
-	m.PickClusterVersion(img)
+func (m *Model) UpgradeCluster(u ggui.UI, img string) {
+	m.OpenClusterVersion(u)
+	m.PickClusterVersion(u, img)
 }
 
 // clusterRunning reports whether any node of the cluster is up.
-func (m *Model) clusterRunning(c clusterParts) bool {
-	states := ggui.Peek(m.States)
+func (m *Model) clusterRunning(r ggui.Read, c clusterParts) bool {
+	states := r.Get(m.States)
 	for _, n := range c.Nodes {
 		if states[n.ID].Status.Active() {
 			return true
@@ -177,72 +177,72 @@ type ClusterVersionPlan struct {
 
 // OpenClusterVersion opens the dialog that changes the Kubernetes version
 // of the cluster the page shows, on the version it runs.
-func (m *Model) OpenClusterVersion() {
-	c, ok := m.activeParts()
+func (m *Model) OpenClusterVersion(u ggui.UI) {
+	c, ok := compute2(func(r ggui.Read) (clusterParts, bool) { return m.activeParts(r) })
 	if !ok {
 		return
 	}
 	img := recipes.NormalizeK3sImage(c.Server.Image)
 	if img == "" {
-		img = m.DefaultK3sImage()
+		img = compute(func(r ggui.Read) string { return m.DefaultK3sImage(r) })
 	}
-	m.ClusterVersionImage.Set(img)
-	m.ClusterVersionReset.Set(false)
-	m.ClusterVersionOpen.Set(true)
-	m.LoadK3sVersions(false)
+	u.Set(m.ClusterVersionImage, img)
+	u.Set(m.ClusterVersionReset, false)
+	u.Set(m.ClusterVersionOpen, true)
+	m.LoadK3sVersions(u, false)
 }
 
 // PickClusterVersion picks the version the dialog would change to. A
 // downgrade starts clean unless the user says otherwise: Kubernetes does
 // not read the data of a newer version.
-func (m *Model) PickClusterVersion(img string) {
+func (m *Model) PickClusterVersion(u ggui.UI, img string) {
 	img = recipes.NormalizeK3sImage(img)
-	if img == "" || img == ggui.Peek(m.ClusterVersionImage) {
+	if img == "" || img == u.Peek(m.ClusterVersionImage) {
 		return
 	}
-	m.ClusterVersionImage.Set(img)
-	if c, ok := m.activeParts(); ok {
-		m.ClusterVersionReset.Set(recipes.K3sChangeOf(c.Server.Image, img) == recipes.K3sDowngrade)
+	u.Set(m.ClusterVersionImage, img)
+	if c, ok := compute2(func(r ggui.Read) (clusterParts, bool) { return m.activeParts(r) }); ok {
+		u.Set(m.ClusterVersionReset, recipes.K3sChangeOf(c.Server.Image, img) == recipes.K3sDowngrade)
 	}
 }
 
 // clusterVersionPlan is the plan for the version that is picked.
-func (m *Model) clusterVersionPlan() ClusterVersionPlan {
-	m.Rows.Get()
-	m.ActiveCluster.Get()
-	to := m.ClusterVersionImage.Get()
-	c, ok := m.activeParts()
+func (m *Model) clusterVersionPlan(r ggui.Read) ClusterVersionPlan {
+	r.Get(m.Rows)
+	r.Get(m.ActiveCluster)
+	to := r.Get(m.ClusterVersionImage)
+	c, ok := m.activeParts(r)
 	if !ok {
 		return ClusterVersionPlan{To: to, Change: recipes.K3sUnknown}
 	}
 	from := recipes.NormalizeK3sImage(c.Server.Image)
 	return ClusterVersionPlan{Cluster: c.Name, From: from, To: to, Change: recipes.K3sChangeOf(from, to),
-		Running: m.clusterRunning(c), Nodes: len(c.Nodes)}
+		Running: m.clusterRunning(r, c), Nodes: len(c.Nodes)}
 }
 
 // SubmitClusterVersion changes the cluster to the version that is picked:
 // its nodes get the image, and a cluster that runs restarts on it, with
 // what is kept in it, or clean when the dialog's switch says so.
-func (m *Model) SubmitClusterVersion() {
-	c, ok := m.activeParts()
+func (m *Model) SubmitClusterVersion(u ggui.UI) {
+	c, ok := compute2(func(r ggui.Read) (clusterParts, bool) { return m.activeParts(r) })
 	if !ok {
-		m.ClusterVersionOpen.Set(false)
+		u.Set(m.ClusterVersionOpen, false)
 		return
 	}
-	img := recipes.NormalizeK3sImage(ggui.Peek(m.ClusterVersionImage))
-	reset := ggui.Peek(m.ClusterVersionReset)
-	m.ClusterVersionOpen.Set(false)
+	img := recipes.NormalizeK3sImage(u.Peek(m.ClusterVersionImage))
+	reset := u.Peek(m.ClusterVersionReset)
+	u.Set(m.ClusterVersionOpen, false)
 	if img == "" || (img == recipes.NormalizeK3sImage(c.Server.Image) && !reset) {
 		return
 	}
-	m.ChangeClusterVersion(c.Name, img, reset)
+	m.ChangeClusterVersion(u, c.Name, img, reset)
 }
 
 // ChangeClusterVersion gives the nodes of the cluster named name the k3s
 // image img. A cluster that runs is restarted on it; reset starts it with
 // its data cleared, which a stopped one is started for too.
-func (m *Model) ChangeClusterVersion(name, img string, reset bool) {
-	specs := slices.Clone(ggui.Peek(m.Specs))
+func (m *Model) ChangeClusterVersion(u ggui.UI, name, img string, reset bool) {
+	specs := slices.Clone(u.Peek(m.Specs))
 	c, ok := partsOf(specs, name)
 	if !ok {
 		return
@@ -252,35 +252,35 @@ func (m *Model) ChangeClusterVersion(name, img string, reset bool) {
 			specs[i] = recipes.WithK3sImage(s, img)
 		}
 	}
-	m.saveSpecs(specs)
+	m.saveSpecs(u, specs)
 	if c.Name == recipes.DefaultClusterName {
 		// The next cluster is made with what this one was moved to.
-		m.SetDefaultK3sImage(img)
+		m.SetDefaultK3sImage(u, img)
 	}
 	tag := recipes.K3sTagOf(img)
 	switch {
 	case reset:
-		m.resetCluster(c.Server.ID)
-	case m.clusterRunning(c):
+		m.resetCluster(u, c.Server.ID)
+	case compute(func(r ggui.Read) bool { return m.clusterRunning(r, c) }):
 		if m.Offline {
-			m.toastOK(tr("Kubernetes %s", tag), "")
+			m.toastOK(u, tr("Kubernetes %s", tag), "")
 			return
 		}
-		toast := m.Toasts.Push(ui.Toast(tr("Changing to Kubernetes %s…", tag), tr("The cluster's nodes restart on it.")).Loading())
-		timeout := time.Duration(ggui.Peek(m.Settings).StopTimeout) * time.Second
-		m.async(func(context.Context) error { return m.stopCluster(c, timeout) }, func(err error) {
+		toast := m.Toasts.Push(u, ui.Toast(tr("Changing to Kubernetes %s…", tag), tr("The cluster's nodes restart on it.")).Loading())
+		timeout := time.Duration(u.Peek(m.Settings).StopTimeout) * time.Second
+		m.async(func(context.Context) error { return m.stopCluster(c, timeout) }, func(u ggui.UI, err error) {
 			if err != nil {
-				m.Toasts.Update(toast, ui.Toast(tr("Could not restart the cluster"), err.Error()).Error())
+				m.Toasts.Update(u, toast, ui.Toast(tr("Could not restart the cluster"), err.Error()).Error())
 				return
 			}
-			m.clearCluster()
+			m.clearCluster(u)
 			m.podsAnswered = false
-			m.StartSandbox(c.Server.ID)
-			m.Toasts.Update(toast, ui.Toast(tr("The cluster starts on Kubernetes %s", tag),
+			m.StartSandbox(u, c.Server.ID)
+			m.Toasts.Update(u, toast, ui.Toast(tr("The cluster starts on Kubernetes %s", tag),
 				tr("Its image is pulled first when it is not here yet. Its pods come back in a minute or two.")).Success())
 		})
 	default:
-		m.toastOK(tr("Kubernetes %s", tag), tr("The cluster starts on it the next time."))
+		m.toastOK(u, tr("Kubernetes %s", tag), tr("The cluster starts on it the next time."))
 	}
 }
 
@@ -288,32 +288,32 @@ func (m *Model) ChangeClusterVersion(name, img string, reset bool) {
 
 // AskResetCluster confirms and resets the cluster the page shows to a
 // clean state: its nodes stop, their data is deleted, and it starts anew.
-func (m *Model) AskResetCluster() {
-	c, ok := m.activeParts()
+func (m *Model) AskResetCluster(u ggui.UI) {
+	c, ok := compute2(func(r ggui.Read) (clusterParts, bool) { return m.activeParts(r) })
 	if !ok {
 		return
 	}
-	m.Confirm(
+	m.Confirm(u,
 		tr("Reset cluster %s?", c.Name),
 		tr("Stops the cluster and removes all cluster data, workloads, and volumes (k3s), then starts a clean cluster."),
 		tr("Reset cluster"),
-		func() { m.resetCluster(c.Server.ID) },
+		func(u ggui.UI) { m.resetCluster(u, c.Server.ID) },
 	)
 }
 
 // resetCluster clears the data of the cluster whose server is serverID
 // and starts it clean. Its agents keep who they are, and join again with
 // the server's new token.
-func (m *Model) resetCluster(serverID string) {
+func (m *Model) resetCluster(u ggui.UI, serverID string) {
 	if m.Offline {
-		m.toastOK(tr("Cluster reset"), "")
+		m.toastOK(u, tr("Cluster reset"), "")
 		return
 	}
 	server, ok := m.spec(serverID)
 	if !ok {
 		return
 	}
-	c, ok := partsOf(ggui.Peek(m.Specs), recipes.ClusterNameOf(server))
+	c, ok := partsOf(snapshot(m.Specs), recipes.ClusterNameOf(server))
 	if !ok {
 		return
 	}
@@ -326,27 +326,27 @@ func (m *Model) resetCluster(serverID string) {
 			}
 		}
 	}
-	timeout := time.Duration(ggui.Peek(m.Settings).StopTimeout) * time.Second
+	timeout := time.Duration(snapshot(m.Settings).StopTimeout) * time.Second
 	client := m.Client()
-	toast := m.Toasts.Push(ui.Toast(tr("Resetting cluster…"), tr("Stopping nodes and clearing cluster state…")).Loading())
+	toast := m.Toasts.Push(u, ui.Toast(tr("Resetting cluster…"), tr("Stopping nodes and clearing cluster state…")).Loading())
 	m.async(func(ctx context.Context) error {
 		_ = m.stopCluster(c, timeout)
 		for _, vol := range vols {
 			_ = client.RemoveVolume(ctx, vol)
 		}
 		return nil
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.Toasts.Update(toast, ui.Toast(tr("Could not reset cluster"), err.Error()).Error())
+			m.Toasts.Update(u, toast, ui.Toast(tr("Could not reset cluster"), err.Error()).Error())
 			return
 		}
-		m.clearCluster()
+		m.clearCluster(u)
 		m.podsAnswered = false
-		m.Toasts.Update(toast, ui.Toast(tr("Cluster reset"), tr("Starting a clean Kubernetes cluster…")).Success())
+		m.Toasts.Update(u, toast, ui.Toast(tr("Cluster reset"), tr("Starting a clean Kubernetes cluster…")).Success())
 		// The server alone: its agents join once it has its new token.
-		m.startSandbox(serverID, false)
-		m.rejoinAgents(serverID)
-		m.LoadVolumes()
+		m.startSandbox(u, serverID, false)
+		m.rejoinAgents(u, serverID)
+		m.LoadVolumes(u)
 	})
 }
 
@@ -354,23 +354,23 @@ func (m *Model) resetCluster(serverID string) {
 
 // AskDeleteCluster confirms and deletes the cluster the page shows: its
 // nodes, what they keep, and its kubeconfig.
-func (m *Model) AskDeleteCluster() {
-	c, ok := m.activeParts()
+func (m *Model) AskDeleteCluster(u ggui.UI) {
+	c, ok := compute2(func(r ggui.Read) (clusterParts, bool) { return m.activeParts(r) })
 	if !ok {
 		return
 	}
 	text := trn(len(c.Nodes),
 		"Its %d node stops and is deleted, with everything in the cluster: its workloads, its volumes and its kubeconfig. Images stay.",
 		"Its %d nodes stop and are deleted, with everything in the cluster: its workloads, its volumes and its kubeconfig. Images stay.")
-	m.Confirm(tr("Delete cluster %s?", c.Name), text, tr("Delete cluster"), func() { m.DeleteCluster(c.Name) })
+	m.Confirm(u, tr("Delete cluster %s?", c.Name), text, tr("Delete cluster"), func(u ggui.UI) { m.DeleteCluster(u, c.Name) })
 }
 
 // DeleteCluster deletes the cluster named name: its nodes stop and their
 // sandboxes go, with their volumes, so that a cluster made under the name
 // again starts clean, and with the kubeconfig k3s wrote for it. The
 // Kubernetes page then shows another cluster, when there is one.
-func (m *Model) DeleteCluster(name string) {
-	c, ok := partsOf(ggui.Peek(m.Specs), name)
+func (m *Model) DeleteCluster(u ggui.UI, name string) {
+	c, ok := partsOf(snapshot(m.Specs), name)
 	if !ok {
 		return
 	}
@@ -379,10 +379,10 @@ func (m *Model) DeleteCluster(name string) {
 		gone = append(gone, n.ID)
 	}
 	vols := c.volumes()
-	timeout := time.Duration(ggui.Peek(m.Settings).StopTimeout) * time.Second
+	timeout := time.Duration(snapshot(m.Settings).StopTimeout) * time.Second
 	client := m.Client()
 	offline := m.Offline
-	toast := m.Toasts.Push(ui.Toast(tr("Deleting cluster %s…", c.Name), tr("Stopping its nodes…")).Loading())
+	toast := m.Toasts.Push(u, ui.Toast(tr("Deleting cluster %s…", c.Name), tr("Stopping its nodes…")).Loading())
 	var kept []string // the volumes that could not be deleted
 	m.async(func(ctx context.Context) error {
 		if offline {
@@ -408,36 +408,36 @@ func (m *Model) DeleteCluster(name string) {
 			}
 		}
 		return nil
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.Toasts.Update(toast, ui.Toast(tr("Could not delete cluster %s", c.Name), err.Error()).Error())
+			m.Toasts.Update(u, toast, ui.Toast(tr("Could not delete cluster %s", c.Name), err.Error()).Error())
 			return
 		}
 		for _, g := range gone {
 			m.sup.Forget(g)
-			m.setResume(g, false)
+			m.setResume(u, g, false)
 		}
-		specs := slices.DeleteFunc(slices.Clone(ggui.Peek(m.Specs)), func(s sandbox.Spec) bool { return slices.Contains(gone, s.ID) })
-		if slices.Contains(gone, ggui.Peek(m.Selected)) {
-			m.Select("")
+		specs := slices.DeleteFunc(slices.Clone(u.Peek(m.Specs)), func(s sandbox.Spec) bool { return slices.Contains(gone, s.ID) })
+		if slices.Contains(gone, u.Peek(m.Selected)) {
+			m.Select(u, "")
 		}
-		m.saveSpecs(specs)
+		m.saveSpecs(u, specs)
 		// The page shows a cluster that is left, the first one.
 		next := ""
 		if left := recipes.Clusters(specs); len(left) > 0 {
 			next = left[0]
 		}
-		m.ActiveCluster.Set(next)
-		m.clearCluster()
+		u.Set(m.ActiveCluster, next)
+		m.clearCluster(u)
 		m.podsAnswered = false
-		m.CheckKubeconfig()
-		m.LoadPods()
-		m.LoadVolumes()
+		m.CheckKubeconfig(u)
+		m.LoadPods(u)
+		m.LoadVolumes(u)
 		text := tr("Its nodes, its volumes and its kubeconfig are gone.")
 		if len(kept) > 0 {
 			text = tr("Its nodes are gone. These volumes could not be deleted, and are under Volumes: %s", strings.Join(kept, ", "))
 		}
-		m.Toasts.Update(toast, ui.Toast(tr("Deleted cluster %s", c.Name), text).Success())
+		m.Toasts.Update(u, toast, ui.Toast(tr("Deleted cluster %s", c.Name), text).Success())
 	})
 }
 

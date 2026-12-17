@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/ggui"
 	"github.com/ironpark/gvx-desktop/internal/sandbox"
 )
 
@@ -51,7 +52,7 @@ func TestRestartByPolicy(t *testing.T) {
 		{always, sandbox.Stopped, false},
 		{always, sandbox.Exited, true},
 	} {
-		if again, gaveUp := m.restartByPolicy(c.spec, ended(c.status, time.Second)); again != c.want || gaveUp {
+		if again, gaveUp := call2(func(u ggui.UI) (bool, bool) { return m.restartByPolicy(u, c.spec, ended(c.status, time.Second)) }); again != c.want || gaveUp {
 			t.Errorf("%s after status %d: again %v, gave up %v", c.spec.Restart, c.status, again, gaveUp)
 		}
 	}
@@ -60,31 +61,35 @@ func TestRestartByPolicy(t *testing.T) {
 	// and the help say, after waits of 1, 2, 4 and 8 seconds.
 	waits = nil
 	for i := range restartMaxTries - 1 {
-		if again, _ := m.restartByPolicy(onFailure, ended(sandbox.Failed, time.Second)); !again {
+		if again, _ := call2(func(u ggui.UI) (bool, bool) {
+			return m.restartByPolicy(u, onFailure, ended(sandbox.Failed, time.Second))
+		}); !again {
 			t.Fatalf("early end %d was not started again", i+1)
 		}
 	}
 	if want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}; !slices.Equal(waits, want) {
 		t.Errorf("waits = %v, want %v", waits, want)
 	}
-	if again, gaveUp := m.restartByPolicy(onFailure, ended(sandbox.Failed, time.Second)); again || !gaveUp {
+	if again, gaveUp := call2(func(u ggui.UI) (bool, bool) {
+		return m.restartByPolicy(u, onFailure, ended(sandbox.Failed, time.Second))
+	}); again || !gaveUp {
 		t.Errorf("at early end %d: again %v, gave up %v", restartMaxTries, again, gaveUp)
 	}
 
 	// A run that lasted starts the count again, and so does the user.
 	waits = nil
-	m.restartByPolicy(onFailure, ended(sandbox.Failed, time.Second))
-	m.restartByPolicy(onFailure, ended(sandbox.Failed, time.Minute))
-	m.restartByPolicy(onFailure, ended(sandbox.Failed, time.Second))
+	ggui.RunAction(func(u ggui.UI) { m.restartByPolicy(u, onFailure, ended(sandbox.Failed, time.Second)) })
+	ggui.RunAction(func(u ggui.UI) { m.restartByPolicy(u, onFailure, ended(sandbox.Failed, time.Minute)) })
+	ggui.RunAction(func(u ggui.UI) { m.restartByPolicy(u, onFailure, ended(sandbox.Failed, time.Second)) })
 	m.forgetRestart(onFailure.ID)
-	m.restartByPolicy(onFailure, ended(sandbox.Failed, time.Second))
+	ggui.RunAction(func(u ggui.UI) { m.restartByPolicy(u, onFailure, ended(sandbox.Failed, time.Second)) })
 	if want := []time.Duration{time.Second, time.Second, time.Second, time.Second}; !slices.Equal(waits, want) {
 		t.Errorf("waits = %v, want %v", waits, want)
 	}
 
 	// Stopping every sandbox calls off the restarts that wait, which are
 	// of sandboxes that do not run and so are none it stops.
-	m.restartByPolicy(always, ended(sandbox.Exited, time.Second))
+	ggui.RunAction(func(u ggui.UI) { m.restartByPolicy(u, always, ended(sandbox.Exited, time.Second)) })
 	gen := m.restarts[always.ID].gen
 	m.forgetRestarts()
 	if m.restarts[always.ID].gen == gen {

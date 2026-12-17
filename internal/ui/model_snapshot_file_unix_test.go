@@ -82,7 +82,7 @@ exit 0
 	}
 	file := filepath.Join(root, "out", "db")
 	_ = os.MkdirAll(filepath.Dir(file), 0o700)
-	a.ExportSnapshot(snaps[0], file)
+	ggui.RunAction(func(u ggui.UI) { a.ExportSnapshot(u, snaps[0], file) })
 	file += sandbox.SnapshotFileExt
 	until(t, pa, "the snapshot file to be written", func() bool { _, err := os.Stat(file); return err == nil })
 	head, _, err := sandbox.ReadSnapshotHead(file)
@@ -104,7 +104,7 @@ exit 0
 	stale := filepath.Join(root, "out", "stale"+sandbox.SnapshotFileExt)
 	SetLanguage(LangEnglish) // the words the test looks for, whatever this computer speaks
 	t.Cleanup(func() { SetLanguage(LangEnglish) })
-	a.ExportSnapshot(snaps[0], stale)
+	ggui.RunAction(func(u ggui.UI) { a.ExportSnapshot(u, snaps[0], stale) })
 	until(t, pa, "the export of a changed volume to be refused", func() bool {
 		return extUISemHasText(pa.Semantics(), "written after this snapshot")
 	})
@@ -119,7 +119,7 @@ exit 0
 		t.Fatal(err)
 	}
 	b, pb := launch(t, stB, path)
-	b.Engine.Update(func(e Engine) Engine { e.Info.VolumeDir = volTo; return e })
+	ggui.RunAction(func(u ggui.UI) { u.Update(b.Engine, func(e Engine) Engine { e.Info.VolumeDir = volTo; return e }) })
 	imp, err := b.ReadSnapshotFile(file)
 	if err != nil {
 		t.Fatal(err)
@@ -138,10 +138,10 @@ exit 0
 	if strings.Contains(reach, "A=1") {
 		t.Errorf("a value of its own counted as a reach:\n%s", reach)
 	}
-	b.ImportSnapshot(imp)
+	ggui.RunAction(func(u ggui.UI) { b.ImportSnapshot(u, imp) })
 	var made sandbox.Spec
 	until(t, pb, "the sandbox of the snapshot to be made", func() bool {
-		for _, s := range ggui.Peek(b.Specs) {
+		for _, s := range snapshot(b.Specs) {
 			if s.Name == "db-2" {
 				made = s
 				return true

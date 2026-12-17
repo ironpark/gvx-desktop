@@ -120,7 +120,7 @@ func TestWizardFreshAndLegacyUpgrade(t *testing.T) {
 		if !ok || st.ID != "license" {
 			t.Fatalf("first step = %q, want license", st.ID)
 		}
-		ic.LicenseAccepted.Set(true)
+		p.Set(ic.LicenseAccepted, true)
 		ic.Next()
 		p.Frame()
 		if st, _ := ic.CurrentStep(); st.ID != "location" {
@@ -192,8 +192,8 @@ func TestWizardFreshAndLegacyUpgrade(t *testing.T) {
 			if st, _ := ic.CurrentStep(); st.ID == "finish" {
 				break
 			}
-			if ggui.Peek(ic.Failed) {
-				t.Fatalf("install failed: %s", ggui.Peek(ic.ErrText))
+			if p.Read(ic.Failed) {
+				t.Fatalf("install failed: %s", p.Read(ic.ErrText))
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
@@ -262,8 +262,8 @@ func TestWizardFreshAndLegacyUpgrade(t *testing.T) {
 			if st, _ := ic.CurrentStep(); st.ID == "finish" {
 				break
 			}
-			if ggui.Peek(ic.Failed) {
-				t.Fatalf("uninstall failed: %s", ggui.Peek(ic.ErrText))
+			if p.Read(ic.Failed) {
+				t.Fatalf("uninstall failed: %s", p.Read(ic.ErrText))
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
@@ -319,7 +319,7 @@ func TestWizardFreshAndLegacyUpgrade(t *testing.T) {
 		defer p.Close()
 		p.Frame()
 
-		ic.Bool(optAddDockerPath, false).Set(true)
+		p.Set(ic.Bool(optAddDockerPath, false), true)
 		ic.StartInstall()
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
@@ -327,8 +327,8 @@ func TestWizardFreshAndLegacyUpgrade(t *testing.T) {
 			if st, _ := ic.CurrentStep(); st.ID == "finish" {
 				break
 			}
-			if ggui.Peek(ic.Failed) {
-				t.Fatalf("install failed: %s", ggui.Peek(ic.ErrText))
+			if p.Read(ic.Failed) {
+				t.Fatalf("install failed: %s", p.Read(ic.ErrText))
 			}
 			time.Sleep(10 * time.Millisecond)
 		}

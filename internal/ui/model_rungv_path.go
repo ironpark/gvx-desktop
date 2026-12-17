@@ -78,18 +78,18 @@ func probeRungvPathState(enginePath string) RungvPathState {
 }
 
 // refreshRungvPathState re-reads rungv's ~/.gvx/bin and terminal PATH status.
-func (m *Model) refreshRungvPathState() {
+func (m *Model) refreshRungvPathState(u ggui.UI) {
 	if m.Offline {
 		return
 	}
-	enginePath := ggui.Peek(m.Engine).Path
+	enginePath := u.Peek(m.Engine).Path
 	var st RungvPathState
 	m.async(func(ctx context.Context) error {
 		st = probeRungvPathState(enginePath)
 		return nil
-	}, func(error) {
-		st.Busy = ggui.Peek(m.RungvPath).Busy
-		m.RungvPath.Set(st)
+	}, func(u ggui.UI, _ error) {
+		st.Busy = u.Peek(m.RungvPath).Busy
+		u.Set(m.RungvPath, st)
 	})
 }
 
@@ -118,14 +118,14 @@ func linkRungvx(ctx context.Context) error {
 // AddRungvToPATH ensures the active rungv binary is exposed inside ~/.gvx/bin,
 // as rungvx too when it is one, and appends ~/.gvx/bin to the user's terminal
 // PATH (shell profile on Unix, HKCU\Environment\Path on Windows).
-func (m *Model) AddRungvToPATH() {
-	if m.Offline || ggui.Peek(m.RungvPath).Busy {
+func (m *Model) AddRungvToPATH(u ggui.UI) {
+	if m.Offline || u.Peek(m.RungvPath).Busy {
 		return
 	}
-	prev := ggui.Peek(m.RungvPath)
-	enginePath := ggui.Peek(m.Engine).Path
-	dockerSetting := ggui.Peek(m.Settings).DockerPath
-	m.RungvPath.Update(func(s RungvPathState) RungvPathState { s.Busy = true; return s })
+	prev := u.Peek(m.RungvPath)
+	enginePath := u.Peek(m.Engine).Path
+	dockerSetting := u.Peek(m.Settings).DockerPath
+	u.Update(m.RungvPath, func(s RungvPathState) RungvPathState { s.Busy = true; return s })
 	var (
 		st       RungvPathState
 		dockerSt BundledDockerState
@@ -145,33 +145,33 @@ func (m *Model) AddRungvToPATH() {
 		st = probeRungvPathState(enginePath)
 		dockerSt = probeBundledDockerState(dockerSetting)
 		return nil
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.RungvPath.Update(func(s RungvPathState) RungvPathState { s.Busy = false; return s })
-			m.toastError(tr("Could not add ~/.gvx/bin to PATH"), err)
+			u.Update(m.RungvPath, func(s RungvPathState) RungvPathState { s.Busy = false; return s })
+			m.toastError(u, tr("Could not add ~/.gvx/bin to PATH"), err)
 			return
 		}
-		m.RungvPath.Set(st)
-		if dockerSt.Available || ggui.Peek(m.BundledDocker).Available {
-			m.BundledDocker.Set(dockerSt)
+		u.Set(m.RungvPath, st)
+		if dockerSt.Available || u.Peek(m.BundledDocker).Available {
+			u.Set(m.BundledDocker, dockerSt)
 		}
 		if prev.BinInPATH {
-			m.toastOK(tr("Linked rungvx in ~/.gvx/bin"), tr("Available in terminals via %s.", tildePath(st.BinDir)))
+			m.toastOK(u, tr("Linked rungvx in ~/.gvx/bin"), tr("Available in terminals via %s.", tildePath(st.BinDir)))
 		} else {
-			m.toastOK(tr("Added ~/.gvx/bin to PATH"), tr("Updated %s. Open a new terminal to use rungvx.", tildePath(st.Profile)))
+			m.toastOK(u, tr("Added ~/.gvx/bin to PATH"), tr("Updated %s. Open a new terminal to use rungvx.", tildePath(st.Profile)))
 		}
 	})
 }
 
 // RemoveRungvFromPATH removes the GVX Desktop-managed ~/.gvx/bin PATH entry
 // from the user's shell profile or Windows User PATH.
-func (m *Model) RemoveRungvFromPATH() {
-	if m.Offline || ggui.Peek(m.RungvPath).Busy {
+func (m *Model) RemoveRungvFromPATH(u ggui.UI) {
+	if m.Offline || u.Peek(m.RungvPath).Busy {
 		return
 	}
-	enginePath := ggui.Peek(m.Engine).Path
-	dockerSetting := ggui.Peek(m.Settings).DockerPath
-	m.RungvPath.Update(func(s RungvPathState) RungvPathState { s.Busy = true; return s })
+	enginePath := u.Peek(m.Engine).Path
+	dockerSetting := u.Peek(m.Settings).DockerPath
+	u.Update(m.RungvPath, func(s RungvPathState) RungvPathState { s.Busy = true; return s })
 	var (
 		st       RungvPathState
 		dockerSt BundledDockerState
@@ -183,16 +183,16 @@ func (m *Model) RemoveRungvFromPATH() {
 		st = probeRungvPathState(enginePath)
 		dockerSt = probeBundledDockerState(dockerSetting)
 		return nil
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.RungvPath.Update(func(s RungvPathState) RungvPathState { s.Busy = false; return s })
-			m.toastError(tr("Could not remove ~/.gvx/bin from PATH"), err)
+			u.Update(m.RungvPath, func(s RungvPathState) RungvPathState { s.Busy = false; return s })
+			m.toastError(u, tr("Could not remove ~/.gvx/bin from PATH"), err)
 			return
 		}
-		m.RungvPath.Set(st)
-		if dockerSt.Available || ggui.Peek(m.BundledDocker).Available {
-			m.BundledDocker.Set(dockerSt)
+		u.Set(m.RungvPath, st)
+		if dockerSt.Available || u.Peek(m.BundledDocker).Available {
+			u.Set(m.BundledDocker, dockerSt)
 		}
-		m.toastOK(tr("Removed ~/.gvx/bin from PATH"), tr("Updated %s.", tildePath(st.Profile)))
+		m.toastOK(u, tr("Removed ~/.gvx/bin from PATH"), tr("Updated %s.", tildePath(st.Profile)))
 	})
 }

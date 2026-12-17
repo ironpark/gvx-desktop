@@ -143,13 +143,13 @@ func problemsEqual(a, b []ClusterProblem) bool { return slices.EqualFunc(a, b, C
 // RestartCluster stops the cluster's nodes, the agents and then the
 // server, and starts it whole again: what a node takes as it starts, it
 // takes then.
-func (m *Model) RestartCluster() {
-	server, ok := m.activeClusterRow(ggui.Peek(m.Rows))
+func (m *Model) RestartCluster(u ggui.UI) {
+	server, ok := compute2(func(r ggui.Read) (Row, bool) { return m.activeClusterRow(r, u.Peek(m.Rows)) })
 	if !ok {
 		return
 	}
-	ids := agentsOfServer(ggui.Peek(m.Specs), server.Spec)
-	timeout := time.Duration(ggui.Peek(m.Settings).StopTimeout) * time.Second
+	ids := agentsOfServer(u.Peek(m.Specs), server.Spec)
+	timeout := time.Duration(u.Peek(m.Settings).StopTimeout) * time.Second
 	m.async(func(context.Context) error {
 		var wg sync.WaitGroup
 		for _, id := range ids {
@@ -157,34 +157,34 @@ func (m *Model) RestartCluster() {
 		}
 		wg.Wait()
 		return m.sup.Stop(server.Spec.ID, timeout)
-	}, func(error) { m.StartSandbox(server.Spec.ID) })
+	}, func(u ggui.UI, _ error) { m.StartSandbox(u, server.Spec.ID) })
 }
 
 // AskRestartCluster restarts the cluster once the user says so: its pods
 // stop with their nodes and come back as the cluster does.
-func (m *Model) AskRestartCluster() {
-	m.Offer(tr("Restart the cluster?"),
+func (m *Model) AskRestartCluster(u ggui.UI) {
+	m.Offer(u, tr("Restart the cluster?"),
 		tr("Its nodes stop and start again, and its pods with them. What is kept in the cluster stays."),
 		tr("Restart"), m.RestartCluster)
 }
 
 // ShowProblemPods opens the Pods view on the pods a problem is about: the
 // one, or with several the view filtered to their state.
-func (m *Model) ShowProblemPods(p ClusterProblem) {
+func (m *Model) ShowProblemPods(u ggui.UI, p ClusterProblem) {
 	if len(p.Pods) == 0 {
 		return
 	}
 	if len(p.Pods) == 1 {
-		m.OpenPod(p.Pods[0])
+		m.OpenPod(u, p.Pods[0])
 		return
 	}
-	m.SystemPods.Set(true)
-	m.showPods(WorkloadRef{}, "")
+	u.Set(m.SystemPods, true)
+	m.showPods(u, WorkloadRef{}, "")
 	// What the pods have in common in the view's own words: its Status
 	// column, which the filter reads.
-	for _, pod := range ggui.Peek(m.Pods).Items {
+	for _, pod := range u.Peek(m.Pods).Items {
 		if pod.Key() == p.Pods[0] {
-			m.PodQuery.Set(pod.Summarize().Status)
+			u.Set(m.PodQuery, pod.Summarize().Status)
 			break
 		}
 	}

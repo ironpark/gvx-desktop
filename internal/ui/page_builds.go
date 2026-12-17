@@ -137,27 +137,27 @@ const (
 )
 
 func buildsPage(m *Model) ggui.Widget {
-	rows := ggui.Derived(func() []buildhist.Record {
-		active, query := m.BuildsActive.Get(), m.BuildQuery.Get()
+	rows := ggui.Derived(func(rd ggui.Read) []buildhist.Record {
+		active, query := rd.Get(m.BuildsActive), rd.Get(m.BuildQuery)
 		var out []buildhist.Record
-		for _, r := range m.Builds.Get() {
+		for _, r := range rd.Get(m.Builds) {
 			if (!active || r.State() == buildhist.Running) && buildMatches(r, query) {
 				out = append(out, r)
 			}
 		}
 		return out
 	}).WithEqual(buildsEqual)
-	state := ggui.Derived(func() buildsList {
-		m.SandboxEngineStatus.Get() // the builder comes with the engine
-		all := m.Builds.Get()
+	state := ggui.Derived(func(r ggui.Read) buildsList {
+		r.Get(m.SandboxEngineStatus) // the builder comes with the engine
+		all := r.Get(m.Builds)
 		switch {
-		case len(rows.Get()) > 0:
+		case len(r.Get(rows)) > 0:
 			return buildsRows
 		case len(all) == 0 && !m.HasBuilder():
 			return buildsNoEngine
 		case len(all) == 0:
 			return buildsNone
-		case strings.TrimSpace(m.BuildQuery.Get()) != "":
+		case strings.TrimSpace(r.Get(m.BuildQuery)) != "":
 			return buildsFiltered
 		}
 		return buildsNoneActive
@@ -172,7 +172,7 @@ func buildsPage(m *Model) ggui.Widget {
 		status string
 		live   bool
 	}
-	st := ggui.Derived(func() chip { return chip{m.BuilderState.Get().Status, m.BuildsLive.Get()} })
+	st := ggui.Derived(func(r ggui.Read) chip { return chip{r.Get(m.BuilderState).Status, r.Get(m.BuildsLive)} })
 	builder := ggui.View(st, func(c chip) ggui.Widget {
 		col, text, hint := colorGray, tr("Builder idle"), tr("The builder runs while something builds and stops when it has been idle a while. The list is what was last read of it.")
 		switch c.status {
@@ -183,7 +183,7 @@ func buildsPage(m *Model) ggui.Widget {
 		}
 		return tip(widget.Row(stateDot(col), widget.Text(text).Size(12).Color(colorGray).NoWrap()).Gap(7).Align(widget.AlignCenter), hint)
 	})
-	hasBuilder := ggui.Derived(func() bool { m.SandboxEngineStatus.Get(); return m.HasBuilder() && !m.Offline })
+	hasBuilder := ggui.Derived(func(r ggui.Read) bool { r.Get(m.SandboxEngineStatus); return m.HasBuilder() && !m.Offline })
 	list := widget.Column(
 		pageTitleBar(tr("Builds"), summary,
 			ggui.If(hasBuilder, func() ggui.Widget {
@@ -202,7 +202,7 @@ func buildsPage(m *Model) ggui.Widget {
 			case buildsNoEngine:
 				return widget.Center(ui.EmptyState(tr("No builder"), tr("Builds show here when the app's own Docker engine runs them. It is turned on in Settings.")).
 					Media(glyph(lucide.Hammer, 32).Color(colorGray)).
-					Action(ui.Button(tr("Open Settings"), func() { m.GoSettings(SettingsDocker) }).Outline()))
+					Action(ui.Button(tr("Open Settings"), func(u ggui.UI) { m.GoSettings(u, SettingsDocker) }).Outline()))
 			case buildsNone:
 				return widget.Center(ui.EmptyState(tr("No builds yet"), tr("Run docker build against this engine. Each build shows here with its steps, its logs and its trace.")).
 					Media(glyph(lucide.Hammer, 32).Color(colorGray)).
@@ -210,7 +210,7 @@ func buildsPage(m *Model) ggui.Widget {
 			case buildsFiltered:
 				return widget.Center(widget.Column(
 					ui.Caption(tr("No builds match the filter.")),
-					ui.Button(tr("Clear filter"), func() { m.BuildQuery.Set("") }).Outline().Size(ui.ButtonExtraSmall),
+					ui.Button(tr("Clear filter"), func(u ggui.UI) { u.Set(m.BuildQuery, "") }).Outline().Size(ui.ButtonExtraSmall),
 				).Gap(10).Align(widget.AlignCenter))
 			case buildsNoneActive:
 				return widget.Center(ui.Caption(tr("No build is running.")))
@@ -226,8 +226,8 @@ func buildsPage(m *Model) ggui.Widget {
 // and is not all that was read already.
 func builderWake(m *Model) ggui.Widget {
 	type wake struct{ idle, waking, live bool }
-	st := ggui.Derived(func() wake {
-		return wake{m.BuilderState.Get().Status == engine.BuilderIdle, m.BuilderWaking.Get(), m.BuildsLive.Get()}
+	st := ggui.Derived(func(r ggui.Read) wake {
+		return wake{r.Get(m.BuilderState).Status == engine.BuilderIdle, r.Get(m.BuilderWaking), r.Get(m.BuildsLive)}
 	})
 	return ggui.View(st, func(w wake) ggui.Widget {
 		switch {
@@ -249,12 +249,12 @@ func buildsBar(m *Model) ggui.Widget {
 		}
 		return ggui.Map(m.Builds, func(recs []buildhist.Record) string { return itoa(len(recs)) })
 	}
-	tab := ggui.Bind(func() int {
-		if m.BuildsActive.Get() {
+	tab := ggui.Bind(func(r ggui.Read) int {
+		if r.Get(m.BuildsActive) {
 			return 1
 		}
 		return 0
-	}, func(i int) { m.BuildsActive.Set(i == 1) })
+	}, func(u ggui.UI, i int) { u.Set(m.BuildsActive, i == 1) })
 	tabs := ui.Tabs(tab,
 		ui.Tab(tr("History"), nil).Header(tabHead(tr("History"), count(false))),
 		ui.Tab(tr("Active"), nil).Header(tabHead(tr("Active"), count(true))),
@@ -418,12 +418,12 @@ func runRecord(recs []buildhist.Record) buildhist.Record {
 }
 
 func buildsTable(m *Model, rows ggui.Readable[[]buildhist.Record]) ggui.Widget {
-	lines := ggui.Derived(func() []buildLine {
-		return groupBuilds(rows.Get(), m.BuildsGrouped.Get(), m.BuildFolded.Get())
+	lines := ggui.Derived(func(r ggui.Read) []buildLine {
+		return groupBuilds(r.Get(rows), r.Get(m.BuildsGrouped), r.Get(m.BuildFolded))
 	}).WithEqual(buildLinesEqual)
-	list := widget.EachKeyed(lines, func(l buildLine) string { return l.Key }, func(it widget.EachItem[buildLine]) ggui.Widget {
+	list := widget.EachKeyed(lines, func(l buildLine) string { return l.Key }, func(_ ggui.Build, _ string, it ggui.Source[buildLine]) ggui.Widget {
 		one := func(a, b buildLine) bool { return buildLinesEqual([]buildLine{a}, []buildLine{b}) }
-		return ggui.View(ggui.Map(it.Value, func(l buildLine) buildLine { return l }).WithEqual(one), func(l buildLine) ggui.Widget {
+		return ggui.View(ggui.Map(it, func(l buildLine) buildLine { return l }).WithEqual(one), func(l buildLine) ggui.Widget {
 			if l.head() {
 				return buildRunRow(m, l)
 			}
@@ -462,7 +462,7 @@ func buildRow(m *Model, l buildLine) ggui.Widget {
 	}
 	var nameCell []ggui.Widget
 	if l.Child {
-		nameCell = append(nameCell, widget.Box().Width(14))
+		nameCell = append(nameCell, widget.EmptyBox().Width(14))
 	}
 	nameCell = append(nameCell, buildStateMark(r.State(), 14), widget.Shrinkable(widget.Text(name).Size(13).Weight(ggui.WeightMedium).NoWrap().Ellipsis()))
 	if sub != "" {
@@ -481,11 +481,11 @@ func buildRow(m *Model, l buildLine) ggui.Widget {
 		quietText(ggui.Const(strings.Join(r.Platforms(), ", "))),
 		quietText(created),
 	)
-	row := listRow(name, cells, func() { m.OpenBuild(ref) }).Gutter(buildGutter).
+	row := listRow(name, cells, func(u ggui.UI) { m.OpenBuild(u, ref) }).Gutter(buildGutter).
 		Selected(ggui.Map(m.BuildOpen, func(open string) bool { return open == ref }))
 	// A build that runs is the builder's to end.
 	if r.State() != buildhist.Running {
-		row.Actions(tip(iconButton(lucide.Trash, tr("Delete %s", name), func() { m.DeleteBuild(ref) }), tr("Delete")))
+		row.Actions(tip(iconButton(lucide.Trash, tr("Delete %s", name), func(u ggui.UI) { m.DeleteBuild(u, ref) }), tr("Delete")))
 	}
 	return row
 }
@@ -522,7 +522,7 @@ func buildRunRow(m *Model, l buildLine) ggui.Widget {
 		quietText(ggui.Const(strings.Join(platforms, ", "))),
 		quietText(created),
 	)
-	toggle := func() { m.ToggleBuildGroup(l.Key) }
+	toggle := func(u ggui.UI) { m.ToggleBuildGroup(u, l.Key) }
 	arrow, arrowName := lucide.ChevronDown, tr("Fold %s", title)
 	if l.Folded {
 		arrow, arrowName = lucide.ChevronRight, tr("Unfold %s", title)
@@ -534,7 +534,7 @@ func buildRunRow(m *Model, l buildLine) ggui.Widget {
 		for i, r := range l.Run {
 			refs[i] = r.Ref
 		}
-		row.Actions(tip(iconButton(lucide.Trash, tr("Delete the builds of %s", project), func() { m.DeleteBuilds(project, refs) }), tr("Delete")))
+		row.Actions(tip(iconButton(lucide.Trash, tr("Delete the builds of %s", project), func(u ggui.UI) { m.DeleteBuilds(u, project, refs) }), tr("Delete")))
 	}
 	return row
 }
@@ -557,8 +557,8 @@ func cachedCell(r buildhist.Record) ggui.Widget {
 func buildSheet(m *Model) ggui.Widget {
 	// While the sheet goes down it keeps the build it showed.
 	last := ""
-	shown := ggui.Derived(func() string {
-		if ref := m.BuildOpen.Get(); ref != "" {
+	shown := ggui.Derived(func(r ggui.Read) string {
+		if ref := r.Get(m.BuildOpen); ref != "" {
 			last = ref
 		}
 		return last
@@ -567,8 +567,8 @@ func buildSheet(m *Model) ggui.Widget {
 		if ref == "" {
 			return ggui.Empty()
 		}
-		rec := ggui.Derived(func() buildhist.Record {
-			for _, r := range m.Builds.Get() {
+		rec := ggui.Derived(func(rd ggui.Read) buildhist.Record {
+			for _, r := range rd.Get(m.Builds) {
 				if r.Ref == ref {
 					return r
 				}
@@ -613,7 +613,7 @@ func buildHead(m *Model, r buildhist.Record) ggui.Widget {
 		widget.Expanded(ui.CaptionOf(meta).Size(12).NoWrap().Ellipsis()),
 	}
 	if r.State() != buildhist.Running {
-		cells = append(cells, ui.Button(tr("Delete"), func() { m.DeleteBuild(r.Ref) }).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.Trash, 13)))
+		cells = append(cells, ui.Button(tr("Delete"), func(u ggui.UI) { m.DeleteBuild(u, r.Ref) }).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.Trash, 13)))
 	}
 	return widget.Row(cells...).Gap(12).Align(widget.AlignCenter)
 }
@@ -642,7 +642,7 @@ func buildGate(m *Model, ready func() ggui.Widget) ggui.Widget {
 			return ready()
 		case 2:
 			return widget.Center(ui.EmptyState(tr("Could not read the build"), g.err).
-				Action(ui.Button(tr("Try again"), func() { m.loadBuild(ggui.Peek(m.BuildOpen)) }).Outline()))
+				Action(ui.Button(tr("Try again"), func(u ggui.UI) { m.loadBuild(u, u.Peek(m.BuildOpen)) }).Outline()))
 		case 3:
 			if !m.HasBuilder() {
 				return widget.Center(ui.EmptyState(tr("No details kept"), tr("This build's details were not read while its builder ran, and the builder is not part of the app now.")))
@@ -699,15 +699,15 @@ func buildFailure(m *Model, r buildhist.Record, d buildhist.Detail) ggui.Widget 
 	if r.State() == buildhist.Canceled {
 		title, col = tr("The build was canceled"), colorGray
 	}
-	links := []ggui.Widget{quietLink(tr("Show the logs"), func() { m.BuildTab.Set(BuildLogs) })}
+	links := []ggui.Widget{quietLink(tr("Show the logs"), func(u ggui.UI) { u.Set(m.BuildTab, BuildLogs) })}
 	if d.Failure != nil && d.Failure.Source != "" {
-		links = append(links, quietLink(tr("Show in the Dockerfile"), func() { m.BuildTab.Set(BuildSource) }))
+		links = append(links, quietLink(tr("Show in the Dockerfile"), func(u ggui.UI) { u.Set(m.BuildTab, BuildSource) }))
 	}
 	box := widget.Box(widget.Column(
 		widget.Row(glyph(lucide.CircleX, 14).Color(col), widget.Text(title).Size(13).Weight(ggui.WeightSemibold), widget.Spacer(), widget.Row(links...).Gap(8)).
 			Gap(8).Align(widget.AlignCenter),
 		ui.Mono(message).Size(12).Selectable(),
-	).Gap(8).Stretch()).Pad(12, 14).Radius(8).Border(1, colorBorder).Fill(colorSurfaceInset)
+	).Gap(8).Stretch()).Pad(12, 14).Radius(8).Outline(1, colorBorder).Fill(colorSurfaceInset)
 	return widget.Box(box).Pad(4, 0, 14, 0)
 }
 
@@ -728,7 +728,7 @@ func statCell(label, value, note string) ggui.Widget {
 func buildTiming(m *Model, r buildhist.Record, d buildhist.Detail) ggui.Widget {
 	var now time.Time
 	if r.State() == buildhist.Running {
-		now = ggui.Peek(m.Now)
+		now = snapshot(m.Now)
 	}
 	t := d.Progress.Timing(now)
 	cached := "—"
@@ -760,9 +760,9 @@ func buildTiming(m *Model, r buildhist.Record, d buildhist.Detail) ggui.Widget {
 			hint := fmt.Sprintf("%s · %s · %.0f%%", kindText(k), buildDuration(took), pct)
 			// A sliver stays wide enough to see and to point at.
 			weight := max(float64(took), float64(t.Accumulated)*0.006)
-			segs = append(segs, widget.Flex(tip(widget.Box().Height(10).Radius(3).Fill(kindColor(k)), hint), weight))
+			segs = append(segs, widget.Flex(tip(widget.EmptyBox().Height(10).Radius(3).Fill(kindColor(k)), hint), weight))
 			legend = append(legend, widget.Row(
-				widget.Box().Size(8, 8).Radius(2).Fill(kindColor(k)),
+				widget.EmptyBox().Size(8, 8).Radius(2).Fill(kindColor(k)),
 				widget.Text(kindText(k)).Size(12).NoWrap(),
 				ui.Mono(buildDuration(took)).Size(12).Color(colorGray).NoWrap(),
 				widget.Text(fmt.Sprintf("%.0f%%", pct)).Size(12).Color(colorDim).NoWrap(),
@@ -824,10 +824,12 @@ func buildResult(m *Model, r buildhist.Record) ggui.Widget {
 // copyLine is a value in a line, cut where the line ends, with a button
 // that copies all of it.
 func copyLine(m *Model, text, what string) ggui.Widget {
-	return widget.Row(
+	// To the end of the room it is given, where the button is kept: a fact's
+	// value is otherwise as wide as what it holds.
+	return widget.FillX(widget.Row(
 		widget.Expanded(ui.OverflowTooltip(ui.Mono(text).Size(12).NoWrap().Ellipsis())),
-		iconButton(lucide.Copy, tr("Copy %s", what), func() { m.Copy(text, what) }),
-	).Gap(8).Align(widget.AlignCenter)
+		iconButton(lucide.Copy, tr("Copy %s", what), func(u ggui.UI) { m.Copy(u, text, what) }),
+	).Gap(8).Align(widget.AlignCenter))
 }
 
 // buildInputs are what the build was given: its arguments, its labels,
@@ -893,12 +895,12 @@ type stepLine struct {
 }
 
 func buildLogs(m *Model, detail ggui.Readable[buildhist.Detail]) ggui.Widget {
-	plain := ggui.Bind(func() string {
-		if m.BuildPlain.Get() {
+	plain := ggui.Bind(func(r ggui.Read) string {
+		if r.Get(m.BuildPlain) {
 			return "plain"
 		}
 		return "steps"
-	}, func(v string) { m.BuildPlain.Set(v == "plain") })
+	}, func(u ggui.UI, v string) { u.Set(m.BuildPlain, v == "plain") })
 	view := ui.ToggleGroup(plain).Options([]string{"steps", "plain"}).Format(func(v string) string {
 		if v == "plain" {
 			return tr("Plain text")
@@ -928,8 +930,8 @@ func buildLogs(m *Model, detail ggui.Readable[buildhist.Detail]) ggui.Widget {
 }
 
 func buildSteps(m *Model, detail ggui.Readable[buildhist.Detail], view ggui.Widget) ggui.Widget {
-	rows := ggui.Derived(func() []stepLine {
-		d, open := detail.Get(), m.StepOpen.Get()
+	rows := ggui.Derived(func(r ggui.Read) []stepLine {
+		d, open := r.Get(detail), r.Get(m.StepOpen)
 		steps := d.Progress.Steps
 		var first, last time.Time
 		for _, s := range steps {
@@ -961,37 +963,37 @@ func buildSteps(m *Model, detail ggui.Readable[buildhist.Detail], view ggui.Widg
 		t := d.Progress.Timing(time.Time{})
 		return trn(t.Steps, "%d step", "%d steps") + "  ·  " + tr("%d cached", t.Cached)
 	})).Size(12).NoWrap()
-	setAll := func(open bool) {
+	setAll := func(u ggui.UI, open bool) {
 		next := map[string]bool{}
 		if open {
-			for _, s := range ggui.Peek(detail).Progress.Steps {
+			for _, s := range u.Peek(detail).Progress.Steps {
 				next[s.Digest] = true
 			}
 		}
-		m.StepOpen.Set(next)
+		u.Set(m.StepOpen, next)
 	}
 	toolbar := widget.Row(
 		summary,
 		widget.Spacer(),
-		tip(iconButton(lucide.ChevronsUpDown, tr("Show every step's output"), func() { setAll(true) }), tr("Expand all")),
-		tip(iconButton(lucide.ChevronsDownUp, tr("Hide every step's output"), func() { setAll(false) }), tr("Collapse all")),
-		tip(iconButton(lucide.Copy, tr("Copy the logs"), func() {
-			m.Copy(ggui.Peek(detail).Progress.Plain(), tr("The build's logs are on the clipboard."))
+		tip(iconButton(lucide.ChevronsUpDown, tr("Show every step's output"), func(u ggui.UI) { setAll(u, true) }), tr("Expand all")),
+		tip(iconButton(lucide.ChevronsDownUp, tr("Hide every step's output"), func(u ggui.UI) { setAll(u, false) }), tr("Collapse all")),
+		tip(iconButton(lucide.Copy, tr("Copy the logs"), func(u ggui.UI) {
+			m.Copy(u, u.Peek(detail).Progress.Plain(), tr("The build's logs are on the clipboard."))
 		}), tr("Copy")),
 		view,
 	).Gap(6).Align(widget.AlignCenter)
 
-	list := widget.EachKeyed(rows, func(l stepLine) string { return l.Step.Digest }, func(it widget.EachItem[stepLine]) ggui.Widget {
-		head := ggui.View(ggui.Map(it.Value, func(l stepLine) stepLine {
+	list := widget.EachKeyed(rows, func(l stepLine) string { return l.Step.Digest }, func(_ ggui.Build, _ string, it ggui.Source[stepLine]) ggui.Widget {
+		head := ggui.View(ggui.Map(it, func(l stepLine) stepLine {
 			l.Step.Log, l.Step.Items = nil, nil
 			return l
 		}).WithEqual(func(a, b stepLine) bool {
 			return a.N == b.N && a.Open == b.Open && a.From == b.From && a.To == b.To && a.Step.Name == b.Step.Name &&
 				a.Step.Cached == b.Step.Cached && a.Step.Error == b.Step.Error && a.Step.Elapsed == b.Step.Elapsed && a.Step.Completed.Equal(b.Step.Completed)
 		}), func(l stepLine) ggui.Widget { return stepRow(m, l) })
-		open := ggui.Map(it.Value, func(l stepLine) bool { return l.Open })
+		open := ggui.Map(it, func(l stepLine) bool { return l.Open })
 		out := ggui.If(open, func() ggui.Widget {
-			lines := ggui.Map(it.Value, stepOutput).WithEqual(slices.Equal[[]string])
+			lines := ggui.Map(it, stepOutput).WithEqual(slices.Equal[[]string])
 			// Every line the step wrote: only those in view are built,
 			// and a selection runs across them.
 			body := ggui.View(ggui.Map(lines, func(l []string) bool { return len(l) == 0 }), func(none bool) ggui.Widget {
@@ -1051,7 +1053,7 @@ func stepRow(m *Model, l stepLine) ggui.Widget {
 		tip(timeBar(l.From, l.To, kindColor(s.Kind)), kindText(s.Kind)+" · "+buildDuration(s.Elapsed)),
 		ui.Mono(took).Size(12).Color(colorGray).NoWrap(),
 	)
-	return listRow(s.Name, cells, func() { m.ToggleStep(s.Digest) }).Height(30).Gutter(stepGutter).
+	return listRow(s.Name, cells, func(u ggui.UI) { m.ToggleStep(u, s.Digest) }).Height(30).Gutter(stepGutter).
 		Lead(glyph(arrow, 13).Color(colorGray))
 }
 
@@ -1112,6 +1114,7 @@ func byteCount(n int64) string {
 // width to another, over faint marks at its quarters. Build one with
 // timeBar.
 type timeBarWidget struct {
+	ggui.CustomWidget
 	from, to float64
 	col      color.Color
 	height   float64
@@ -1120,11 +1123,14 @@ type timeBarWidget struct {
 // timeBar is a bar from the share from to the share to of the width it is
 // given.
 func timeBar(from, to float64, col color.Color) *timeBarWidget {
-	return &timeBarWidget{from: from, to: to, col: col, height: 18}
+	b := &timeBarWidget{from: from, to: to, col: col, height: 18}
+	b.CustomWidget = ggui.Leaf(b.layout, b.paint)
+	return b
 }
 
-// Layout implements ggui.Widget.
-func (b *timeBarWidget) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size {
+// layout is the bar's size: as wide as it may be, and as tall as it is set.
+func (b *timeBarWidget) layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+	lc.Present()
 	w := c.MaxW
 	if math.IsInf(w, 1) {
 		w = max(c.MinW, 120)
@@ -1132,17 +1138,18 @@ func (b *timeBarWidget) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size {
 	return c.Constrain(ggui.Sz(w, b.height))
 }
 
-// Paint implements ggui.Widget.
-func (b *timeBarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+// paint draws the marks and the bar over them.
+func (b *timeBarWidget) paint(pc *ggui.Paint) {
+	dst, r, env := pc.Canvas(), pc.Rect(), pc.Env()
 	const thick, least = 8.0, 3.0
 	x0, w := r.Origin.X, r.Size.W
 	for _, q := range []float64{0.25, 0.5, 0.75} {
-		dst.FillRect(ggui.Rct(ggui.Pt(math.Round(x0+q*w), r.Origin.Y), ggui.Sz(1, r.Size.H)), colorBorder)
+		dst.FillRect(ggui.Rct(ggui.Pt(math.Round(x0+q*w), r.Origin.Y), ggui.Sz(1, r.Size.H)), ggui.ResolveColor(colorBorder, env))
 	}
 	from, to := min(max(b.from, 0), 1), min(max(b.to, 0), 1)
 	bw := max((to-from)*w, least)
 	bx := min(x0+from*w, x0+w-bw)
-	dst.FillRoundRect(ggui.Rct(ggui.Pt(bx, r.Origin.Y+(r.Size.H-thick)/2), ggui.Sz(bw, thick)), 3, b.col)
+	dst.FillRoundRect(ggui.Rct(ggui.Pt(bx, r.Origin.Y+(r.Size.H-thick)/2), ggui.Sz(bw, thick)), 3, ggui.ResolveColor(b.col, env))
 }
 
 // ---- Trace --------------------------------------------------------------
@@ -1220,11 +1227,11 @@ const (
 // under the span it was part of, with a bar where it ran in the build's
 // time. The chosen span's attributes and events show beside the rows.
 func buildTrace(m *Model, rec ggui.Readable[buildhist.Record], detail ggui.Readable[buildhist.Detail]) ggui.Widget {
-	has := ggui.Derived(func() int {
+	has := ggui.Derived(func(r ggui.Read) int {
 		switch {
-		case len(detail.Get().Spans) > 0:
+		case len(r.Get(detail).Spans) > 0:
 			return 0
-		case rec.Get().State() == buildhist.Running:
+		case r.Get(rec).State() == buildhist.Running:
 			return 1
 		}
 		return 2
@@ -1241,8 +1248,8 @@ func buildTrace(m *Model, rec ggui.Readable[buildhist.Record], detail ggui.Reada
 }
 
 func traceView(m *Model, detail ggui.Readable[buildhist.Detail]) ggui.Widget {
-	trace := ggui.Derived(func() traceRows {
-		return traceOf(detail.Get().Spans, m.SpanFolded.Get(), m.SpanQuery.Get())
+	trace := ggui.Derived(func(r ggui.Read) traceRows {
+		return traceOf(r.Get(detail).Spans, r.Get(m.SpanFolded), r.Get(m.SpanQuery))
 	}).WithEqual(nil)
 	rows := ggui.Map(trace, func(t traceRows) []spanLine { return t.Rows }).WithEqual(nil)
 
@@ -1257,29 +1264,29 @@ func traceView(m *Model, detail ggui.Readable[buildhist.Detail]) ggui.Widget {
 		var cells []ggui.Widget
 		for s := range strings.SplitSeq(joined, "\n") {
 			if s != "" {
-				cells = append(cells, widget.Row(widget.Box().Size(8, 8).Radius(2).Fill(serviceColor(s)), widget.Text(s).Size(12).Color(colorGray).NoWrap()).Gap(6).Align(widget.AlignCenter))
+				cells = append(cells, widget.Row(widget.EmptyBox().Size(8, 8).Radius(2).Fill(serviceColor(s)), widget.Text(s).Size(12).Color(colorGray).NoWrap()).Gap(6).Align(widget.AlignCenter))
 			}
 		}
 		return widget.Row(cells...).Gap(14).Align(widget.AlignCenter)
 	})
-	foldAll := func(fold bool) {
+	foldAll := func(u ggui.UI, fold bool) {
 		next := map[string]bool{}
 		if fold {
-			for _, n := range buildhist.TraceTree(ggui.Peek(detail).Spans) {
+			for _, n := range buildhist.TraceTree(u.Peek(detail).Spans) {
 				if n.Children > 0 && n.Depth > 0 {
 					next[n.Span.ID] = true
 				}
 			}
 		}
-		m.SpanFolded.Set(next)
+		u.Set(m.SpanFolded, next)
 	}
 	toolbar := widget.Row(
 		quietFilterWidth(m.SpanQuery, 220, tr("Filter spans"), tr("Filter spans by name or attribute")),
 		summary,
 		widget.Spacer(),
 		legend,
-		tip(iconButton(lucide.ChevronsUpDown, tr("Unfold every span"), func() { foldAll(false) }), tr("Expand all")),
-		tip(iconButton(lucide.ChevronsDownUp, tr("Fold every span"), func() { foldAll(true) }), tr("Collapse all")),
+		tip(iconButton(lucide.ChevronsUpDown, tr("Unfold every span"), func(u ggui.UI) { foldAll(u, false) }), tr("Expand all")),
+		tip(iconButton(lucide.ChevronsDownUp, tr("Fold every span"), func(u ggui.UI) { foldAll(u, true) }), tr("Collapse all")),
 	).Gap(10).Align(widget.AlignCenter)
 
 	// The marks of the bars' line of time: its start and its quarters.
@@ -1295,18 +1302,18 @@ func traceView(m *Model, detail ggui.Readable[buildhist.Detail]) ggui.Widget {
 		widget.Flex(ruler, spanBarShare),
 	).Gap(colGap).Align(widget.AlignCenter)).Pad(0, scrollRoom, 0, spanGutter).Height(26)
 
-	list := widget.EachKeyed(rows, func(l spanLine) string { return l.Node.Span.ID }, func(it widget.EachItem[spanLine]) ggui.Widget {
-		return ggui.View(ggui.Map(it.Value, func(l spanLine) spanLine { return l }).WithEqual(func(a, b spanLine) bool {
+	list := widget.VirtualList(rows, func(l spanLine) string { return l.Node.Span.ID }, func(_ ggui.Build, _ string, it ggui.Source[spanLine]) ggui.Widget {
+		return ggui.View(ggui.Map(it, func(l spanLine) spanLine { return l }).WithEqual(func(a, b spanLine) bool {
 			return a.Folded == b.Folded && a.From == b.From && a.To == b.To && a.Node.Depth == b.Node.Depth && a.Node.Children == b.Node.Children
 		}), func(l spanLine) ggui.Widget { return spanRow(m, l) })
 	}).ItemExtent(spanRowH).Stretch()
 
-	chosen := ggui.Derived(func() *buildhist.Span {
-		id := m.BuildSpan.Get()
+	chosen := ggui.Derived(func(r ggui.Read) *buildhist.Span {
+		id := r.Get(m.BuildSpan)
 		if id == "" {
 			return nil
 		}
-		for _, s := range detail.Get().Spans {
+		for _, s := range r.Get(detail).Spans {
 			if s.ID == id {
 				return &s
 			}
@@ -1317,9 +1324,9 @@ func traceView(m *Model, detail ggui.Readable[buildhist.Detail]) ggui.Widget {
 		if s == nil {
 			return ggui.Empty()
 		}
-		start, _ := buildhist.TraceBounds(ggui.Peek(detail).Spans)
+		start, _ := buildhist.TraceBounds(snapshot(detail).Spans)
 		return widget.Row(
-			widget.Box().Width(1).Fill(colorBorder),
+			widget.EmptyBox().Width(1).Fill(colorBorder),
 			widget.Box(spanPane(m, *s, start)).Width(340),
 		)
 	})
@@ -1339,19 +1346,19 @@ func traceView(m *Model, detail ggui.Readable[buildhist.Detail]) ggui.Widget {
 
 func spanRow(m *Model, l spanLine) ggui.Widget {
 	s := l.Node.Span
-	var arrow ggui.Widget = widget.Box().Width(20)
+	var arrow ggui.Widget = widget.EmptyBox().Width(20)
 	if l.Node.Children > 0 {
 		g := lucide.ChevronDown
 		name := tr("Fold what is under %s", s.Name)
 		if l.Folded {
 			g, name = lucide.ChevronRight, tr("Unfold what is under %s", s.Name)
 		}
-		arrow = widget.Box(ui.ButtonWith(glyph(g, 12).Color(colorGray), func() { m.ToggleSpan(s.ID) }).Name(name).Size(ui.ButtonIconExtraSmall).Ghost()).Width(20)
+		arrow = widget.Box(ui.ButtonWith(glyph(g, 12).Color(colorGray), func(u ggui.UI) { m.ToggleSpan(u, s.ID) }).Name(name).Size(ui.ButtonIconExtraSmall).Ghost()).Width(20)
 	}
 	nameCells := []ggui.Widget{
-		widget.Box().Width(float64(l.Node.Depth) * spanIndent),
+		widget.EmptyBox().Width(float64(l.Node.Depth) * spanIndent),
 		arrow,
-		widget.Box().Size(7, 7).Radius(2).Fill(serviceColor(s.Service)),
+		widget.EmptyBox().Size(7, 7).Radius(2).Fill(serviceColor(s.Service)),
 		widget.Expanded(ui.OverflowTooltip(widget.Text(s.Name).Size(12).NoWrap().Ellipsis())),
 	}
 	if s.Failed {
@@ -1367,11 +1374,11 @@ func spanRow(m *Model, l spanLine) ggui.Widget {
 		widget.Flex(widget.Row(nameCells...).Gap(6).Align(widget.AlignCenter), spanNameShare),
 		widget.Flex(bar, spanBarShare),
 	).Gap(colGap).Align(widget.AlignCenter)
-	return listRow(s.Name, cells, func() {
-		if ggui.Peek(m.BuildSpan) == s.ID {
-			m.BuildSpan.Set("")
+	return listRow(s.Name, cells, func(u ggui.UI) {
+		if u.Peek(m.BuildSpan) == s.ID {
+			u.Set(m.BuildSpan, "")
 		} else {
-			m.BuildSpan.Set(s.ID)
+			u.Set(m.BuildSpan, s.ID)
 		}
 	}).Height(spanRowH).Gutter(spanGutter).Selected(ggui.Map(m.BuildSpan, func(id string) bool { return id == s.ID }))
 }
@@ -1388,9 +1395,9 @@ func spanPane(m *Model, s buildhist.Span, traceStart time.Time) ggui.Widget {
 	rows := []ggui.Widget{
 		widget.Row(
 			widget.Expanded(widget.Text(s.Name).Size(13).Weight(ggui.WeightSemibold)),
-			tip(iconButton(lucide.X, tr("Close the span"), func() { m.BuildSpan.Set("") }), tr("Close")),
+			tip(iconButton(lucide.X, tr("Close the span"), func(u ggui.UI) { u.Set(m.BuildSpan, "") }), tr("Close")),
 		).Gap(8).Align(widget.AlignStart),
-		widget.Box().Height(4),
+		widget.EmptyBox().Height(4),
 	}
 	fact := func(name, value string) {
 		if value != "" {
@@ -1456,7 +1463,7 @@ func buildSource(m *Model, rec ggui.Readable[buildhist.Record], detail ggui.Read
 			name, text, failed = f.File, f.Source, f.Lines
 		}
 		if text == "" {
-			if ggui.Peek(rec).State() == buildhist.Running {
+			if snapshot(rec).State() == buildhist.Running {
 				return widget.Center(ui.EmptyState(tr("The source comes with the end"), tr("The builder records the file a build was made from when the build ends.")))
 			}
 			return widget.Center(ui.EmptyState(tr("No source recorded"), tr("The builder keeps the Dockerfile with a build's provenance or its failure, and this build has neither.")))
@@ -1516,7 +1523,7 @@ func buildSource(m *Model, rec ggui.Readable[buildhist.Record], detail ggui.Read
 			ui.Mono(name).Size(12).NoWrap(),
 			dimText(trn(len(lines), "%d line", "%d lines")),
 			widget.Spacer(),
-			tip(iconButton(lucide.Copy, tr("Copy the file"), func() { m.Copy(text, tr("The Dockerfile is on the clipboard.")) }), tr("Copy")),
+			tip(iconButton(lucide.Copy, tr("Copy the file"), func(u ggui.UI) { m.Copy(u, text, tr("The Dockerfile is on the clipboard.")) }), tr("Copy")),
 		).Gap(10).Align(widget.AlignCenter)
 		return widget.Column(
 			widget.Box(head).Pad(8, 0, 6, 0),
@@ -1535,10 +1542,10 @@ func buildPast(m *Model, rec ggui.Readable[buildhist.Record]) ggui.Widget {
 		name string
 		recs []buildhist.Record
 	}
-	same := ggui.Derived(func() past {
-		name := rec.Get().Name()
+	same := ggui.Derived(func(rd ggui.Read) past {
+		name := rd.Get(rec).Name()
 		out := past{name: name}
-		for _, r := range m.Builds.Get() {
+		for _, r := range rd.Get(m.Builds) {
 			if r.Name() == name {
 				out.recs = append(out.recs, r)
 			}
@@ -1548,7 +1555,7 @@ func buildPast(m *Model, rec ggui.Readable[buildhist.Record]) ggui.Widget {
 	cols := []listCol{{width: 150}, {width: 110}, {flex: 1}, {width: 78, right: true}, {width: 120}}
 	return ggui.View(same, func(p past) ggui.Widget {
 		longest := time.Duration(1)
-		now := ggui.Peek(m.Now)
+		now := snapshot(m.Now)
 		for _, r := range p.recs {
 			longest = max(longest, r.Duration(now))
 		}
@@ -1567,7 +1574,7 @@ func buildPast(m *Model, rec ggui.Readable[buildhist.Record]) ggui.Widget {
 				cachedCell(r),
 			)
 			ref := r.Ref
-			rows = append(rows, listRow(r.Name()+" "+r.CreatedAt.Local().Format("15:04:05"), cells, func() { m.OpenBuild(ref) }).Height(32).Gutter(flatGutter).
+			rows = append(rows, listRow(r.Name()+" "+r.CreatedAt.Local().Format("15:04:05"), cells, func(u ggui.UI) { m.OpenBuild(u, ref) }).Height(32).Gutter(flatGutter).
 				Selected(ggui.Map(m.BuildOpen, func(open string) bool { return open == ref })))
 		}
 		return widget.Column(rows...).Stretch()

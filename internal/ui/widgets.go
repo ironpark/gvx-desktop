@@ -48,7 +48,7 @@ func statusColor(s sandbox.Status) color.Color {
 }
 
 func dot(c color.Color, size float64) *widget.BoxWidget {
-	return widget.Box().Size(size, size).Radius(size / 2).Fill(c)
+	return widget.EmptyBox().Size(size, size).Radius(size / 2).Fill(c)
 }
 
 // stateDotSize is the mark of a state beside its words.
@@ -58,7 +58,7 @@ const stateDotSize = 7
 // looking at, a ring for what is done or is not running.
 func stateDot(c color.Color) ggui.Widget {
 	if c == colorGray || c == colorBlue {
-		return widget.Box().Size(stateDotSize, stateDotSize).Radius(stateDotSize/2).Border(1.5, colorGray)
+		return widget.EmptyBox().Size(stateDotSize, stateDotSize).Radius(stateDotSize/2).Outline(1.5, colorGray)
 	}
 	return dot(c, stateDotSize)
 }
@@ -147,21 +147,46 @@ func itoa(n int) string {
 func glyph(g *icons.Glyph, size float64) *icons.Widget { return g.Icon().Size(size) }
 
 // iconButton is a ghost button holding only an icon.
-func iconButton(g *icons.Glyph, name string, onTap func()) *ui.ButtonWidget {
+func iconButton(g *icons.Glyph, name string, onTap func(ggui.UI)) *ui.ButtonWidget {
 	return ui.ButtonWith(glyph(g, 16), onTap).Name(name).Size(ui.ButtonIconSmall).Ghost()
 }
 
 // moreMenu is the ellipsis action menu at the trailing edge of a table row or
 // detail header. Its popup aligns its trailing edge with the trigger so it
 // opens inward instead of colliding with the right edge of the window.
-func moreMenu(name string, entries ...ggui.Widget) ggui.Widget {
+func moreMenu(name string, entries ...ui.MenuEntry) ggui.Widget {
 	m := ui.MenuWith(glyph(lucide.Ellipsis, 16), entries...).Name(name)
 	m.Popup().Align(widget.PopupEnd)
 	// A menu's button is an outline one of the usual size: here it is as
 	// quiet and as small as the icon buttons beside it.
-	return uitheme.Override(func(t *uitheme.Theme) {
-		*t = *ui.ButtonDefault.Restyle(ui.ButtonOutline.Restyle(t, ui.ButtonGhost.Base), ui.ButtonIconSmall.Base)
+	return restyled(func(t *uitheme.Theme) *uitheme.Theme {
+		return ui.ButtonDefault.Restyle(ui.ButtonOutline.Restyle(t, ui.ButtonGhost.Base), ui.ButtonIconSmall.Base)
 	}, m)
+}
+
+// presented shows an overlay, a dialog or a sheet, while open is true. The
+// window hosts the overlay above the page, so this takes no room where it is
+// put: it is put in the tree for the mount the overlay belongs to, and for
+// the language and the theme it inherits there.
+func presented(open ggui.Binding[bool], o ggui.Overlay) ggui.Widget {
+	return ggui.Component(func(b ggui.Build) ggui.Widget {
+		b.Present(open, o)
+		return widget.EmptyBox()
+	})
+}
+
+// restyled is child under the theme it inherits as fn changes it: for what
+// theme.Override, which changes tokens alone, cannot say, as the look of a
+// button's variant.
+func restyled(fn func(t *uitheme.Theme) *uitheme.Theme, child ggui.Widget) ggui.Widget {
+	var from, made *uitheme.Theme
+	return ggui.WithEnv(func(env ggui.Env) ggui.Env {
+		if cur := uitheme.Of(env); from == nil || !cur.Equal(from) {
+			from = uitheme.From(env)
+			made = fn(uitheme.From(env))
+		}
+		return made.Apply(env)
+	}, child)
 }
 
 // tip wraps a widget in a tooltip.
@@ -242,7 +267,7 @@ func kvText(label, value string) ggui.Widget {
 func copyable(m *Model, text, what string) ggui.Widget {
 	return widget.Row(
 		widget.Expanded(ui.Mono(text).Size(12).Selectable()),
-		iconButton(lucide.Copy, tr("Copy %s", what), func() { m.Copy(text, what) }),
+		iconButton(lucide.Copy, tr("Copy %s", what), func(u ggui.UI) { m.Copy(u, text, what) }),
 	).Gap(8).Align(widget.AlignCenter)
 }
 
@@ -256,7 +281,7 @@ func tableCard(table ggui.Widget) ggui.Widget {
 // is typed in query chooses the rows, and count says how many are showing.
 func filterBar(query ggui.Binding[string], placeholder string, count ggui.Readable[string]) ggui.Widget {
 	clear := ggui.If(ggui.Map(query, func(q string) bool { return q != "" }), func() ggui.Widget {
-		return iconButton(lucide.X, tr("Clear the filter"), func() { query.Set("") })
+		return iconButton(lucide.X, tr("Clear the filter"), func(u ggui.UI) { u.Set(query, "") })
 	})
 	// The toolbar already pads it by a cell's 8 and keeps the line under it
 	// clear: 4 more at the sides and 28 tall make the bar as wide-set and as
@@ -347,7 +372,7 @@ func tailPath(p string, most int) string {
 
 // hoverRow is a row of a list that goes somewhere when tapped: its
 // surface warms to the accent while the pointer is over it.
-func hoverRow(content ggui.Widget, onTap func()) ggui.Widget {
+func hoverRow(content ggui.Widget, onTap func(ggui.UI)) ggui.Widget {
 	hover := ggui.State(false)
 	fill := ggui.Map(hover, func(over bool) color.Color {
 		if over {
@@ -356,7 +381,7 @@ func hoverRow(content ggui.Widget, onTap func()) ggui.Widget {
 		return color.RGBA{}
 	})
 	return widget.Tap(widget.AnimatedBox(content).Pad(6, 10).Radius(8).BindFill(fill).Duration(hoverDuration), onTap).
-		OnHover(hover.Set).Cursor(ggui.CursorShapePointer)
+		OnHover(act1(set(hover))).Cursor(ggui.CursorShapePointer)
 }
 
 // usageCell is what a row of a table uses: its CPU by a thin bar that a

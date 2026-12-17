@@ -146,23 +146,29 @@ func TestAHelmReleaseOpensItsDetails(t *testing.T) {
 	failing := kubeapi.HelmRelease{Name: "platform", Namespace: "default", ChartNamespace: "kube-system", Chart: "platform-suite", Version: "1.0.0",
 		Status: "installing", JobName: "helm-install-platform", ManagedByK3s: true}
 	ok := kubeapi.HelmRelease{Name: "redis", Namespace: "shop", ChartNamespace: "kube-system", Chart: "redis", Version: "20.6.1", Status: "deployed", Revision: 2, ManagedByK3s: true}
-	m.HelmReleases.Set(Listing[kubeapi.HelmRelease]{Loaded: true, Items: []kubeapi.HelmRelease{ok, failing}})
-	m.Pods.Set(Listing[kubeapi.Pod]{Loaded: true, Items: []kubeapi.Pod{helmJobTestPod(failing.JobName, kubeapi.ContainerStatus{Restarts: 3,
-		State: kubeapi.ContainerState{Waiting: &kubeapi.Waiting{Reason: "CrashLoopBackOff"}},
-		Last:  kubeapi.ContainerState{Terminated: &kubeapi.Terminated{ExitCode: 1}}}, "Running")}})
-	m.Go(PageHelm)
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.HelmReleases, Listing[kubeapi.HelmRelease]{Loaded: true, Items: []kubeapi.HelmRelease{ok, failing}})
+	})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Pods, Listing[kubeapi.Pod]{Loaded: true, Items: []kubeapi.Pod{helmJobTestPod(failing.JobName, kubeapi.ContainerStatus{Restarts: 3,
+			State: kubeapi.ContainerState{Waiting: &kubeapi.Waiting{Reason: "CrashLoopBackOff"}},
+			Last:  kubeapi.ContainerState{Terminated: &kubeapi.Terminated{ExitCode: 1}}}, "Running")}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageHelm) })
 	frames(p)
 	if !shows(p, "failing · 3 tries") {
 		t.Fatal("the list does not say the install fails")
 	}
 
-	m.OpenHelmRelease(ok)
-	m.HelmDetail.Set(HelmDetailState{Key: ok.Key(), Loaded: true, Detail: kubeapi.HelmDetail{Found: true, Name: "redis", Namespace: "shop", Revision: 2,
-		Status: "deployed", Description: "Upgrade complete", Chart: "redis", ChartVersion: "20.6.1", AppVersion: "7.4.1",
-		Resources: []kubeapi.HelmResource{{Kind: "Service", Namespace: "shop", Name: "redis-master"}, {Kind: "StatefulSet", Namespace: "shop", Name: "redis-master"}}}})
+	ggui.RunAction(func(u ggui.UI) { m.OpenHelmRelease(u, ok) })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.HelmDetail, HelmDetailState{Key: ok.Key(), Loaded: true, Detail: kubeapi.HelmDetail{Found: true, Name: "redis", Namespace: "shop", Revision: 2,
+			Status: "deployed", Description: "Upgrade complete", Chart: "redis", ChartVersion: "20.6.1", AppVersion: "7.4.1",
+			Resources: []kubeapi.HelmResource{{Kind: "Service", Namespace: "shop", Name: "redis-master"}, {Kind: "StatefulSet", Namespace: "shop", Name: "redis-master"}}}})
+	})
 	frames(p)
-	if m.HelmTab.Get() != HelmTabOverview || !m.helmOpen() {
-		t.Fatalf("a deployed release opens on tab %d, open %v", m.HelmTab.Get(), m.helmOpen())
+	if snapshot(m.HelmTab) != HelmTabOverview || !compute(func(r ggui.Read) bool { return m.helmOpen(r) }) {
+		t.Fatalf("a deployed release opens on tab %d, open %v", snapshot(m.HelmTab), compute(func(r ggui.Read) bool { return m.helmOpen(r) }))
 	}
 	for _, want := range []string{"Upgrade complete", "7.4.1", "1 Service · 1 StatefulSet"} {
 		if !shows(p, want) {
@@ -170,14 +176,16 @@ func TestAHelmReleaseOpensItsDetails(t *testing.T) {
 		}
 	}
 
-	m.OpenHelmRelease(failing)
-	if m.HelmTab.Get() != HelmTabInstall || m.SheetHeight.Get() < helmInstallHeight {
-		t.Fatalf("a failing install opens on tab %d, %v tall", m.HelmTab.Get(), m.SheetHeight.Get())
+	ggui.RunAction(func(u ggui.UI) { m.OpenHelmRelease(u, failing) })
+	if snapshot(m.HelmTab) != HelmTabInstall || snapshot(m.SheetHeight) < helmInstallHeight {
+		t.Fatalf("a failing install opens on tab %d, %v tall", snapshot(m.HelmTab), snapshot(m.SheetHeight))
 	}
-	m.HelmLog.Set(ContainerLogs{ID: failing.Key(), Loaded: true, Lines: podLogLines([]kubeapi.LogLine{
-		{Text: "Error: INSTALLATION FAILED: failed to install CRD crds/gateway-crds.yaml: 1 error occurred:"},
-		{Text: `	* CustomResourceDefinition "x" is invalid: x-kubernetes-validations[0].rule: compilation failed: undeclared reference to 'format'`},
-	})})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.HelmLog, ContainerLogs{ID: failing.Key(), Loaded: true, Lines: podLogLines([]kubeapi.LogLine{
+			{Text: "Error: INSTALLATION FAILED: failed to install CRD crds/gateway-crds.yaml: 1 error occurred:"},
+			{Text: `	* CustomResourceDefinition "x" is invalid: x-kubernetes-validations[0].rule: compilation failed: undeclared reference to 'format'`},
+		})})
+	})
 	frames(p)
 	for _, want := range []string{"This chart needs a newer Kubernetes", "helm install runs"} {
 		if !shows(p, want) {
@@ -186,12 +194,14 @@ func TestAHelmReleaseOpensItsDetails(t *testing.T) {
 	}
 
 	// The release goes: so do its details.
-	m.HelmReleases.Set(Listing[kubeapi.HelmRelease]{Loaded: true, Items: []kubeapi.HelmRelease{ok}})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.HelmReleases, Listing[kubeapi.HelmRelease]{Loaded: true, Items: []kubeapi.HelmRelease{ok}})
+	})
 	frames(p)
-	if m.helmOpen() {
+	if compute(func(r ggui.Read) bool { return m.helmOpen(r) }) {
 		t.Error("the details of a release that is gone stay open")
 	}
-	m.CloseHelmRelease()
+	ggui.RunAction(func(u ggui.UI) { m.CloseHelmRelease(u) })
 }
 
 // An install whose chart asks for a value says which, and opens the
@@ -201,14 +211,20 @@ func TestAHelmInstallAsksForTheValueItsChartNeeds(t *testing.T) {
 	m.Offline = true
 	rel := kubeapi.HelmRelease{Name: "suite", Namespace: "default", ChartNamespace: "kube-system", Chart: "suite", Version: "1.0.0",
 		Status: "installing", JobName: "helm-install-suite", ManagedByK3s: true, ValuesContent: "global:\n  edition: ce\n"}
-	m.HelmReleases.Set(Listing[kubeapi.HelmRelease]{Loaded: true, Items: []kubeapi.HelmRelease{rel}})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.HelmReleases, Listing[kubeapi.HelmRelease]{Loaded: true, Items: []kubeapi.HelmRelease{rel}})
+	})
 	backoff := kubeapi.ContainerStatus{Restarts: 2, State: kubeapi.ContainerState{Waiting: &kubeapi.Waiting{Reason: "CrashLoopBackOff"}}}
-	m.Pods.Set(Listing[kubeapi.Pod]{Loaded: true, Items: []kubeapi.Pod{helmJobTestPod(rel.JobName, backoff, "Running")}})
-	m.OpenHelmRelease(rel)
-	m.HelmLog.Set(ContainerLogs{ID: rel.Key(), Loaded: true, Lines: []sandbox.LogLine{
-		{Seq: 1, Text: "+ helm_v3 install --namespace default suite suite/suite"},
-		{Seq: 2, Text: "Error: INSTALLATION FAILED: execution error at (suite/charts/issuer/templates/configmap.yaml:21:8): You must provide an email. Please set issuer.email"},
-	}})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Pods, Listing[kubeapi.Pod]{Loaded: true, Items: []kubeapi.Pod{helmJobTestPod(rel.JobName, backoff, "Running")}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.OpenHelmRelease(u, rel) })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.HelmLog, ContainerLogs{ID: rel.Key(), Loaded: true, Lines: []sandbox.LogLine{
+			{Seq: 1, Text: "+ helm_v3 install --namespace default suite suite/suite"},
+			{Seq: 2, Text: "Error: INSTALLATION FAILED: execution error at (suite/charts/issuer/templates/configmap.yaml:21:8): You must provide an email. Please set issuer.email"},
+		}})
+	})
 	p.Frame()
 	text := p.Semantics().String()
 	if !strings.Contains(text, "The chart needs a value: issuer.email") || !strings.Contains(text, "You must provide an email.") || !strings.Contains(text, "Nothing is installed yet.") {
@@ -216,18 +232,18 @@ func TestAHelmInstallAsksForTheValueItsChartNeeds(t *testing.T) {
 	}
 	p.Tap("Edit values…")
 	p.Frame()
-	if !ggui.Peek(m.HelmInstallOpen) || !ggui.Peek(m.HelmEditingExisting) {
+	if !snapshot(m.HelmInstallOpen) || !snapshot(m.HelmEditingExisting) {
 		t.Fatalf("Edit values should open the release's settings")
 	}
-	if got, want := ggui.Peek(m.HelmValues), "global:\n  edition: ce\nissuer:\n  email: \"\"\n"; got != want {
+	if got, want := snapshot(m.HelmValues), "global:\n  edition: ce\nissuer:\n  email: \"\"\n"; got != want {
 		t.Errorf("the values should have what the chart needs to fill in: %q, want %q", got, want)
 	}
 	if !strings.Contains(p.Semantics().String(), "Added to the values for you to fill in: issuer.email") {
 		t.Errorf("the settings should say what was added:\n%s", p.Semantics())
 	}
 	// Opening the settings another way says nothing was added.
-	m.OpenHelmUpgrade(rel)
-	if ggui.Peek(m.HelmValuesNote) != "" || ggui.Peek(m.HelmValues) != rel.ValuesContent {
+	ggui.RunAction(func(u ggui.UI) { m.OpenHelmUpgrade(u, rel) })
+	if snapshot(m.HelmValuesNote) != "" || snapshot(m.HelmValues) != rel.ValuesContent {
 		t.Errorf("the settings of a release open with its own values")
 	}
 }
@@ -237,27 +253,29 @@ func TestAHelmInstallAsksForTheValueItsChartNeeds(t *testing.T) {
 func TestANewHelmReleaseShowsItsInstall(t *testing.T) {
 	m, p, _ := kubeModel(t, true)
 	m.Offline = true
-	m.Go(PageHelm)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageHelm) })
 	rel := kubeapi.HelmRelease{Name: "suite", Namespace: "default", ChartNamespace: "kube-system", Chart: "suite", Status: "installing",
 		JobName: "helm-install-suite", ManagedByK3s: true}
 	m.helmOpenWhenListed = rel.Key()
 	// Not listed yet: nothing opens, and it is still waited for.
-	m.openListedHelm()
-	if ggui.Peek(m.HelmOpen) != "" || m.helmOpenWhenListed == "" {
+	ggui.RunAction(func(u ggui.UI) { m.openListedHelm(u) })
+	if snapshot(m.HelmOpen) != "" || m.helmOpenWhenListed == "" {
 		t.Fatalf("a release that is not listed yet should be waited for")
 	}
-	m.HelmReleases.Set(Listing[kubeapi.HelmRelease]{Loaded: true, Items: []kubeapi.HelmRelease{rel}})
-	m.openListedHelm()
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.HelmReleases, Listing[kubeapi.HelmRelease]{Loaded: true, Items: []kubeapi.HelmRelease{rel}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.openListedHelm(u) })
 	p.Frame()
-	if ggui.Peek(m.HelmOpen) != rel.Key() || ggui.Peek(m.HelmTab) != HelmTabInstall || m.helmOpenWhenListed != "" {
-		t.Errorf("the release's install should show: open %q, tab %d", ggui.Peek(m.HelmOpen), ggui.Peek(m.HelmTab))
+	if snapshot(m.HelmOpen) != rel.Key() || snapshot(m.HelmTab) != HelmTabInstall || m.helmOpenWhenListed != "" {
+		t.Errorf("the release's install should show: open %q, tab %d", snapshot(m.HelmOpen), snapshot(m.HelmTab))
 	}
 	// On another page it is left alone.
-	m.CloseHelmRelease()
-	m.Go(PageSettings)
+	ggui.RunAction(func(u ggui.UI) { m.CloseHelmRelease(u) })
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageSettings) })
 	m.helmOpenWhenListed = rel.Key()
-	m.openListedHelm()
-	if ggui.Peek(m.HelmOpen) != "" || ggui.Peek(m.Page) != PageSettings {
+	ggui.RunAction(func(u ggui.UI) { m.openListedHelm(u) })
+	if snapshot(m.HelmOpen) != "" || snapshot(m.Page) != PageSettings {
 		t.Errorf("a release should not take the user back to its page")
 	}
 }
@@ -268,7 +286,7 @@ func TestANewHelmReleaseShowsItsInstall(t *testing.T) {
 func TestInstallingAHelmChartChecksItFirst(t *testing.T) {
 	m, p, _ := kubeModel(t, true)
 	m.Offline = true
-	m.Go(PageHelm)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageHelm) })
 	var asked []helmchart.Release
 	var from helmchart.Source
 	refuse, fail := "", error(nil)
@@ -276,19 +294,19 @@ func TestInstallingAHelmChartChecksItFirst(t *testing.T) {
 		asked, from = append(asked, rel), src
 		return refuse, fail
 	}
-	m.OpenHelmInstall()
-	m.HelmSettingsStep()
-	m.HelmReleaseName.Set("suite")
-	m.HelmChartName.Set("suite")
-	m.HelmChartRepo.Set("https://charts.example.com")
-	m.HelmChartVersion.Set("1.2.3")
-	m.HelmValues.Set("global:\n  edition: ce\n")
+	ggui.RunAction(func(u ggui.UI) { m.OpenHelmInstall(u) })
+	ggui.RunAction(func(u ggui.UI) { m.HelmSettingsStep(u) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.HelmReleaseName, "suite") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.HelmChartName, "suite") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.HelmChartRepo, "https://charts.example.com") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.HelmChartVersion, "1.2.3") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.HelmValues, "global:\n  edition: ce\n") })
 	p.Frame()
 
 	refuse = "execution error at (suite/charts/issuer/templates/issuer.yaml:7:12): You must provide an email. Please set issuer.email"
-	m.SubmitHelmInstall()
-	settle(t, p, func() bool { return ggui.Peek(m.HelmCheckErr) != "" }, "the chart to be rendered")
-	if !ggui.Peek(m.HelmInstallOpen) || ggui.Peek(m.HelmInstallBusy) || m.helmOpenWhenListed != "" {
+	ggui.RunAction(func(u ggui.UI) { m.SubmitHelmInstall(u) })
+	settle(t, p, func() bool { return snapshot(m.HelmCheckErr) != "" }, "the chart to be rendered")
+	if !snapshot(m.HelmInstallOpen) || snapshot(m.HelmInstallBusy) || m.helmOpenWhenListed != "" {
 		t.Fatalf("a chart that would fail should not be installed")
 	}
 	if from != (helmchart.Source{Repo: "https://charts.example.com", Chart: "suite", Version: "1.2.3"}) ||
@@ -302,7 +320,7 @@ func TestInstallingAHelmChartChecksItFirst(t *testing.T) {
 	// The value is a step from the values, to fill in.
 	p.Tap("Add to values")
 	p.Frame()
-	if got, want := ggui.Peek(m.HelmValues), "global:\n  edition: ce\nissuer:\n  email: \"\"\n"; got != want || ggui.Peek(m.HelmCheckErr) != "" {
+	if got, want := snapshot(m.HelmValues), "global:\n  edition: ce\nissuer:\n  email: \"\"\n"; got != want || snapshot(m.HelmCheckErr) != "" {
 		t.Errorf("the values should have what the chart needs: %q, want %q", got, want)
 	}
 	if !strings.Contains(p.Semantics().String(), "Added to the values for you to fill in: issuer.email") {
@@ -311,44 +329,44 @@ func TestInstallingAHelmChartChecksItFirst(t *testing.T) {
 
 	// What is refused may be installed all the same: the cluster's helm
 	// has the last word, and the chart is not rendered again.
-	m.SubmitHelmInstall()
-	settle(t, p, func() bool { return ggui.Peek(m.HelmCheckErr) != "" }, "the chart to be rendered again")
+	ggui.RunAction(func(u ggui.UI) { m.SubmitHelmInstall(u) })
+	settle(t, p, func() bool { return snapshot(m.HelmCheckErr) != "" }, "the chart to be rendered again")
 	p.Tap("Continue anyway")
-	settle(t, p, func() bool { return !ggui.Peek(m.HelmInstallOpen) }, "the install to go on")
+	settle(t, p, func() bool { return !snapshot(m.HelmInstallOpen) }, "the install to go on")
 	if len(asked) != 2 {
 		t.Errorf("going on anyway should not render the chart again: %d times", len(asked))
 	}
 
 	// A chart that renders is installed, and its install shows once it
 	// is listed.
-	m.OpenHelmInstall()
-	m.HelmSettingsStep()
-	m.HelmReleaseName.Set("suite")
-	m.HelmChartName.Set("suite")
+	ggui.RunAction(func(u ggui.UI) { m.OpenHelmInstall(u) })
+	ggui.RunAction(func(u ggui.UI) { m.HelmSettingsStep(u) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.HelmReleaseName, "suite") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.HelmChartName, "suite") })
 	refuse = ""
-	m.SubmitHelmInstall()
-	settle(t, p, func() bool { return !ggui.Peek(m.HelmInstallOpen) }, "the chart to be installed")
-	if m.helmOpenWhenListed != "default/suite" || ggui.Peek(m.HelmCheckErr) != "" {
+	ggui.RunAction(func(u ggui.UI) { m.SubmitHelmInstall(u) })
+	settle(t, p, func() bool { return !snapshot(m.HelmInstallOpen) }, "the chart to be installed")
+	if m.helmOpenWhenListed != "default/suite" || snapshot(m.HelmCheckErr) != "" {
 		t.Errorf("a chart that renders should be installed: waits for %q", m.helmOpenWhenListed)
 	}
 
 	// One that cannot be fetched from here is left to the cluster's helm.
-	m.OpenHelmInstall()
-	m.HelmSettingsStep()
-	m.HelmReleaseName.Set("suite")
-	m.HelmChartName.Set("suite")
+	ggui.RunAction(func(u ggui.UI) { m.OpenHelmInstall(u) })
+	ggui.RunAction(func(u ggui.UI) { m.HelmSettingsStep(u) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.HelmReleaseName, "suite") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.HelmChartName, "suite") })
 	fail = errors.New("the repository asks who reads it")
-	m.SubmitHelmInstall()
-	settle(t, p, func() bool { return !ggui.Peek(m.HelmInstallOpen) }, "a chart that is not checked to be installed")
+	ggui.RunAction(func(u ggui.UI) { m.SubmitHelmInstall(u) })
+	settle(t, p, func() bool { return !snapshot(m.HelmInstallOpen) }, "a chart that is not checked to be installed")
 	fail = nil
 
 	// A release that is changed is rendered as an upgrade, and what it
 	// is not installable with is told as what helm tells.
 	rel := kubeapi.HelmRelease{Name: "suite", Namespace: "default", ChartNamespace: "kube-system", Chart: "suite", Repo: "https://charts.example.com", ManagedByK3s: true}
-	m.OpenHelmUpgrade(rel)
+	ggui.RunAction(func(u ggui.UI) { m.OpenHelmUpgrade(u, rel) })
 	refuse = "chart requires kubeVersion: >=1.34.0-0 which is incompatible with Kubernetes v1.33.1"
-	m.SubmitHelmInstall()
-	settle(t, p, func() bool { return ggui.Peek(m.HelmCheckErr) != "" }, "the upgrade to be rendered")
+	ggui.RunAction(func(u ggui.UI) { m.SubmitHelmInstall(u) })
+	settle(t, p, func() bool { return snapshot(m.HelmCheckErr) != "" }, "the upgrade to be rendered")
 	if last := asked[len(asked)-1]; !last.Upgrade {
 		t.Errorf("a release that is changed should be rendered as an upgrade: %+v", last)
 	}
@@ -356,8 +374,8 @@ func TestInstallingAHelmChartChecksItFirst(t *testing.T) {
 		t.Errorf("a cluster too old for the chart should be told as that:\n%s", p.Semantics())
 	}
 	// Opening the dialog again forgets what was refused.
-	m.OpenHelmInstall()
-	if ggui.Peek(m.HelmCheckErr) != "" {
+	ggui.RunAction(func(u ggui.UI) { m.OpenHelmInstall(u) })
+	if snapshot(m.HelmCheckErr) != "" {
 		t.Errorf("the dialog should open with nothing refused")
 	}
 }

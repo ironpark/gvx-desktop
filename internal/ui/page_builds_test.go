@@ -107,13 +107,16 @@ func pageBuilds(now time.Time) ([]buildhist.Record, map[string]buildhist.Detail)
 func TestTheBuildsPageShowsABuildAndItsTrace(t *testing.T) {
 	m, p := buildsModel(t, t.TempDir())
 	m.Offline = true
-	m.SetBuilds(pageBuilds(ggui.Peek(m.Now)))
-	m.Go(PageBuilds)
+	ggui.RunAction(func(u ggui.UI) {
+		recs, details := pageBuilds(u.Peek(m.Now))
+		m.SetBuilds(u, recs, details)
+	})
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageBuilds) })
 	frames(p)
 	if !hasRow(p, "shop/api:latest") || !hasRow(p, "shop/worker:dev") || !hasRow(p, "shop/web:dev") || !shows(p, "Completed") || !shows(p, "Failed") || !shows(p, "1 / 3") {
 		t.Fatalf("the list:\n%s", p.Semantics())
 	}
-	if got := ggui.Peek(m.ActiveBuilds); got != 1 {
+	if got := snapshot(m.ActiveBuilds); got != 1 {
 		t.Errorf("%d builds run, want 1", got)
 	}
 	// A build that runs has no Delete; one that ended has.
@@ -122,18 +125,18 @@ func TestTheBuildsPageShowsABuildAndItsTrace(t *testing.T) {
 	}
 
 	// The filter and the Active tab narrow the list.
-	m.BuildQuery.Set("worker")
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.BuildQuery, "worker") })
 	frames(p)
 	if hasRow(p, "shop/api:latest") || !hasRow(p, "shop/worker:dev") {
 		t.Errorf("filtered by name:\n%s", p.Semantics())
 	}
-	m.BuildQuery.Set("")
-	m.BuildsActive.Set(true)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.BuildQuery, "") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.BuildsActive, true) })
 	frames(p)
 	if hasRow(p, "shop/api:latest") || !hasRow(p, "shop/web:dev") {
 		t.Errorf("the running builds:\n%s", p.Semantics())
 	}
-	m.BuildsActive.Set(false)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.BuildsActive, false) })
 	frames(p)
 
 	// A row opens the build's details on its timing.
@@ -143,27 +146,27 @@ func TestTheBuildsPageShowsABuildAndItsTrace(t *testing.T) {
 	}
 	p.Click(f.Center())
 	frames(p)
-	if got := ggui.Peek(m.BuildOpen); got != "worker" {
+	if got := snapshot(m.BuildOpen); got != "worker" {
 		t.Fatalf("opened %q", got)
 	}
 	if !shows(p, "The build failed") || !shows(p, `process "npm ci" did not complete successfully: exit code: 1`) || !shows(p, "Timing") {
 		t.Fatalf("a failed build's info:\n%s", p.Semantics())
 	}
 	// Its failed step's output shows without asking.
-	m.BuildTab.Set(BuildLogs)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.BuildTab, BuildLogs) })
 	frames(p)
 	if !hasRow(p, "[1/1] RUN npm ci") || !shows(p, "npm error EUSAGE") || !shows(p, "ERROR: exit code: 1") {
 		t.Fatalf("a failed build's logs:\n%s", p.Semantics())
 	}
-	m.BuildTab.Set(BuildSource)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.BuildTab, BuildSource) })
 	frames(p)
 	if !shows(p, "RUN npm ci") || !shows(p, "2 lines") {
 		t.Fatalf("a failed build's file:\n%s", p.Semantics())
 	}
 
-	m.OpenBuild("api")
-	m.BuildTab.Set(BuildInfo)
-	m.SheetSize.Set(SheetFull)
+	ggui.RunAction(func(u ggui.UI) { m.OpenBuild(u, "api") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.BuildTab, BuildInfo) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.SheetSize, SheetFull) })
 	frames(p)
 	for _, text := range []string{"Real time", "19.0s", "Accumulated time", "1 / 3", "Commands", "alpine:3", "Dockerfile"} {
 		if !shows(p, text) {
@@ -176,7 +179,7 @@ func TestTheBuildsPageShowsABuildAndItsTrace(t *testing.T) {
 
 	// Logs: a step's output shows when its row is opened, and the plain
 	// view is all of it as a terminal prints it.
-	m.BuildTab.Set(BuildLogs)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.BuildTab, BuildLogs) })
 	frames(p)
 	if !hasRow(p, "[app 2/2] RUN make") || shows(p, "compiling") || !shows(p, "Cached") {
 		t.Fatalf("logs:\n%s", p.Semantics())
@@ -187,7 +190,7 @@ func TestTheBuildsPageShowsABuildAndItsTrace(t *testing.T) {
 	if !shows(p, "compiling") || !shows(p, "linking") {
 		t.Fatalf("a step's output:\n%s", p.Semantics())
 	}
-	m.BuildPlain.Set(true)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.BuildPlain, true) })
 	frames(p)
 	if !shows(p, "#3 [app 2/2] RUN make") || !shows(p, "#3 DONE 18.0s") || !shows(p, "#2 CACHED") {
 		t.Fatalf("the plain logs:\n%s", p.Semantics())
@@ -195,7 +198,7 @@ func TestTheBuildsPageShowsABuildAndItsTrace(t *testing.T) {
 
 	// Trace: a row a span, set under its parent; folding hides what is
 	// under one, the filter finds spans, and a row's span shows beside.
-	m.BuildTab.Set(BuildTrace)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.BuildTab, BuildTrace) })
 	frames(p)
 	if !hasRow(p, "build") || !hasRow(p, "Solve") || !hasRow(p, "ExecOp") || !shows(p, "3 spans  ·  20.0s") || !shows(p, "buildkitd") {
 		t.Fatalf("trace:\n%s", p.Semantics())
@@ -205,37 +208,37 @@ func TestTheBuildsPageShowsABuildAndItsTrace(t *testing.T) {
 	if hasRow(p, "ExecOp") || !hasRow(p, "Solve") || !shows(p, "Unfold what is under Solve") {
 		t.Fatalf("folded:\n%s", p.Semantics())
 	}
-	m.SpanQuery.Set("exec")
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.SpanQuery, "exec") })
 	frames(p)
 	if hasRow(p, "build") || !hasRow(p, "ExecOp") || !shows(p, "1 of 3  ·  20.0s") {
 		t.Fatalf("filtered spans:\n%s", p.Semantics())
 	}
-	m.SpanQuery.Set("")
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.SpanQuery, "") })
 	frames(p)
 	f, _ = p.FindRole(ggui.RoleRow, "Solve")
 	p.Click(f.Center())
 	frames(p)
-	if ggui.Peek(m.BuildSpan) != "s2" || !shows(p, "rpc.method") || !shows(p, "Attributes") || !shows(p, "+100ms") {
+	if snapshot(m.BuildSpan) != "s2" || !shows(p, "rpc.method") || !shows(p, "Attributes") || !shows(p, "+100ms") {
 		t.Fatalf("the chosen span:\n%s", p.Semantics())
 	}
 
 	// Source: the file, with what each line's step took.
-	m.BuildTab.Set(BuildSource)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.BuildTab, BuildSource) })
 	frames(p)
 	if !shows(p, "FROM alpine:3 AS app") || !shows(p, "RUN make") || !shows(p, "18.0s") {
 		t.Fatalf("source:\n%s", p.Semantics())
 	}
 
 	// History: the other builds of the same image, and a way to them.
-	m.BuildTab.Set(BuildPast)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.BuildTab, BuildPast) })
 	frames(p)
 	if !shows(p, "2 builds of shop/api:latest in the history") || !shows(p, "40.0s") {
 		t.Fatalf("past builds:\n%s", p.Semantics())
 	}
 
-	m.CloseBuild()
+	ggui.RunAction(func(u ggui.UI) { m.CloseBuild(u) })
 	frames(p)
-	if ggui.Peek(m.BuildOpen) != "" {
+	if snapshot(m.BuildOpen) != "" {
 		t.Error("the sheet stayed open")
 	}
 }
@@ -271,7 +274,7 @@ func (e *buildsEngine) DialBuilder(ctx context.Context) (net.Conn, error) {
 
 func buildRefs(m *Model) []string {
 	var out []string
-	for _, r := range ggui.Peek(m.Builds) {
+	for _, r := range snapshot(m.Builds) {
 		out = append(out, r.Ref)
 	}
 	return out
@@ -301,10 +304,10 @@ func TestBuildsFollowTheBuilderAndOutliveIt(t *testing.T) {
 	t.Cleanup(m.stopFollowingBuilds)
 
 	// Idle, the builder is left alone: nothing is listed.
-	m.Go(PageBuilds)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageBuilds) })
 	frames(p)
-	if len(ggui.Peek(m.Builds)) != 0 || ggui.Peek(m.BuildsLive) || eng.wakes.Load() != 0 {
-		t.Fatalf("an idle builder: %v, live %v, woken %d times", buildRefs(m), ggui.Peek(m.BuildsLive), eng.wakes.Load())
+	if len(snapshot(m.Builds)) != 0 || snapshot(m.BuildsLive) || eng.wakes.Load() != 0 {
+		t.Fatalf("an idle builder: %v, live %v, woken %d times", buildRefs(m), snapshot(m.BuildsLive), eng.wakes.Load())
 	}
 	if !shows(p, "No builds yet") || !shows(p, "Start builder") {
 		t.Fatalf("the empty page:\n%s", p.Semantics())
@@ -312,7 +315,7 @@ func TestBuildsFollowTheBuilderAndOutliveIt(t *testing.T) {
 
 	// Started, its history is listed, the newest first, and followed.
 	p.Tap("Start builder")
-	until(t, p, "the history", func() bool { return len(ggui.Peek(m.Builds)) == 2 && ggui.Peek(m.BuildsLive) })
+	until(t, p, "the history", func() bool { return len(snapshot(m.Builds)) == 2 && snapshot(m.BuildsLive) })
 	if got := buildRefs(m); !slices.Equal(got, []string{"bad", "old"}) || eng.wakes.Load() != 1 {
 		t.Fatalf("listed %v, woken %d times", got, eng.wakes.Load())
 	}
@@ -327,14 +330,14 @@ func TestBuildsFollowTheBuilderAndOutliveIt(t *testing.T) {
 
 	// A build starts: it is listed, and its progress shows as it comes.
 	d.Tell(buildhisttest.Event(buildhisttest.Started, buildhisttest.Record("now", "shop:3", time.Now().Truncate(time.Second), 0, 0, "")))
-	until(t, p, "the new build", func() bool { return ggui.Peek(m.ActiveBuilds) == 1 })
-	m.OpenBuild("now")
+	until(t, p, "the new build", func() bool { return snapshot(m.ActiveBuilds) == 1 })
+	ggui.RunAction(func(u ggui.UI) { m.OpenBuild(u, "now") })
 	live <- buildhisttest.Msg(nil).Sub(1, buildhisttest.Vertex(time.Now(), "sha256:n", "[1/2] RUN step one", false, 0, -1, ""))
 	until(t, p, "its progress", func() bool {
-		det := ggui.Peek(m.BuildDetail)
+		det := snapshot(m.BuildDetail)
 		return det.Ref == "now" && det.Live && det.Has && len(det.Detail.Progress.Steps) == 1
 	})
-	m.BuildTab.Set(BuildLogs)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.BuildTab, BuildLogs) })
 	frames(p)
 	if !hasRow(p, "[1/2] RUN step one") {
 		t.Fatalf("a running build's logs:\n%s", p.Semantics())
@@ -344,8 +347,8 @@ func TestBuildsFollowTheBuilderAndOutliveIt(t *testing.T) {
 	d.Tell(buildhisttest.Event(buildhisttest.Complete, buildhisttest.Record("now", "shop:3", time.Now().Add(-4*time.Second).Truncate(time.Second), 4*time.Second, 0, "")))
 	close(live)
 	until(t, p, "the build's end", func() bool {
-		det := ggui.Peek(m.BuildDetail)
-		return det.Ref == "now" && det.Has && !det.Live && len(det.Detail.Spans) == 1 && ggui.Peek(m.ActiveBuilds) == 0
+		det := snapshot(m.BuildDetail)
+		return det.Ref == "now" && det.Has && !det.Live && len(det.Detail.Spans) == 1 && snapshot(m.ActiveBuilds) == 0
 	})
 	frames(p)
 	if !hasRow(p, "[1/1] RUN make") {
@@ -353,12 +356,12 @@ func TestBuildsFollowTheBuilderAndOutliveIt(t *testing.T) {
 	}
 
 	// Deleting asks first, and then tells the builder.
-	m.DeleteBuild("old")
+	ggui.RunAction(func(u ggui.UI) { m.DeleteBuild(u, "old") })
 	frames(p)
-	if !ggui.Peek(m.ConfirmOpen) || !strings.Contains(ggui.Peek(m.ConfirmText), "shop:1") {
-		t.Fatalf("no question: %q", ggui.Peek(m.ConfirmText))
+	if !snapshot(m.ConfirmOpen) || !strings.Contains(snapshot(m.ConfirmText), "shop:1") {
+		t.Fatalf("no question: %q", snapshot(m.ConfirmText))
 	}
-	m.RunConfirmed()
+	ggui.RunAction(func(u ggui.UI) { m.RunConfirmed(u) })
 	until(t, p, "the delete", func() bool {
 		return slices.Equal(d.Deleted(), []string{"old"}) && !slices.Contains(buildRefs(m), "old")
 	})
@@ -372,7 +375,7 @@ func TestBuildsFollowTheBuilderAndOutliveIt(t *testing.T) {
 	})
 	eng.running.Store(false)
 	m.stopFollowingBuilds()
-	until(t, p, "the follower's end", func() bool { return !ggui.Peek(m.BuildsLive) })
+	until(t, p, "the follower's end", func() bool { return !snapshot(m.BuildsLive) })
 
 	m2, p2 := buildsModel(t, dir)
 	idle := &buildsEngine{fakeSandboxEngine: &fakeSandboxEngine{}, dial: eng.dial}
@@ -380,10 +383,10 @@ func TestBuildsFollowTheBuilderAndOutliveIt(t *testing.T) {
 	if got := buildRefs(m2); !slices.Equal(got, []string{"now", "bad"}) {
 		t.Fatalf("kept %v", got)
 	}
-	m2.Go(PageBuilds)
-	m2.OpenBuild("bad")
-	until(t, p2, "the kept detail", func() bool { return ggui.Peek(m2.BuildDetail).Has })
-	det := ggui.Peek(m2.BuildDetail)
+	ggui.RunAction(func(u ggui.UI) { m2.Go(u, PageBuilds) })
+	ggui.RunAction(func(u ggui.UI) { m2.OpenBuild(u, "bad") })
+	until(t, p2, "the kept detail", func() bool { return snapshot(m2.BuildDetail).Has })
+	det := snapshot(m2.BuildDetail)
 	if det.Detail.Failure == nil || det.Detail.Failure.Message != "the step failed" || len(det.Detail.Progress.Steps) != 1 || idle.wakes.Load() != 0 {
 		t.Fatalf("the kept detail: %+v, woken %d times", det.Detail, idle.wakes.Load())
 	}
@@ -394,17 +397,17 @@ func TestBuildsFollowTheBuilderAndOutliveIt(t *testing.T) {
 
 	// The builds of a run are deleted together, after one question; the
 	// builder is started for it.
-	m2.DeleteBuilds("shop", []string{"bad", "now"})
-	if !ggui.Peek(m2.ConfirmOpen) || !strings.Contains(ggui.Peek(m2.ConfirmText), "2 builds of “shop”") {
-		t.Fatalf("no question: %q", ggui.Peek(m2.ConfirmText))
+	ggui.RunAction(func(u ggui.UI) { m2.DeleteBuilds(u, "shop", []string{"bad", "now"}) })
+	if !snapshot(m2.ConfirmOpen) || !strings.Contains(snapshot(m2.ConfirmText), "2 builds of “shop”") {
+		t.Fatalf("no question: %q", snapshot(m2.ConfirmText))
 	}
-	m2.RunConfirmed()
+	ggui.RunAction(func(u ggui.UI) { m2.RunConfirmed(u) })
 	t.Cleanup(m2.stopFollowingBuilds)
 	until(t, p2, "the run's delete", func() bool {
-		return slices.Equal(d.Deleted(), []string{"old", "bad", "now"}) && len(ggui.Peek(m2.Builds)) == 0
+		return slices.Equal(d.Deleted(), []string{"old", "bad", "now"}) && len(snapshot(m2.Builds)) == 0
 	})
-	if idle.wakes.Load() != 1 || ggui.Peek(m2.BuildOpen) != "" {
-		t.Errorf("woken %d times, open %q", idle.wakes.Load(), ggui.Peek(m2.BuildOpen))
+	if idle.wakes.Load() != 1 || snapshot(m2.BuildOpen) != "" {
+		t.Errorf("woken %d times, open %q", idle.wakes.Load(), snapshot(m2.BuildOpen))
 	}
 }
 
@@ -423,18 +426,18 @@ func TestABuildNotReadWaitsForTheBuilder(t *testing.T) {
 	eng := &buildsEngine{fakeSandboxEngine: &fakeSandboxEngine{}, dial: buildhisttest.Serve(t, d)}
 	m.sandboxEngine = eng
 	t.Cleanup(m.stopFollowingBuilds)
-	m.Go(PageBuilds)
-	m.OpenBuild("kept")
-	until(t, p, "the idle state", func() bool { return ggui.Peek(m.BuildDetail).Idle })
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageBuilds) })
+	ggui.RunAction(func(u ggui.UI) { m.OpenBuild(u, "kept") })
+	until(t, p, "the idle state", func() bool { return snapshot(m.BuildDetail).Idle })
 	frames(p)
 	if !shows(p, "The builder is idle") || eng.wakes.Load() != 0 {
 		t.Fatalf("an unread build:\n%s", p.Semantics())
 	}
 	// Started, the builder no longer lists the build: the app says so
 	// rather than show a build that is gone.
-	m.WakeBuilder()
-	until(t, p, "the builder's answer", func() bool { return ggui.Peek(m.BuildsLive) && ggui.Peek(m.BuildOpen) == "" })
-	if len(ggui.Peek(m.Builds)) != 0 {
+	ggui.RunAction(func(u ggui.UI) { m.WakeBuilder(u) })
+	until(t, p, "the builder's answer", func() bool { return snapshot(m.BuildsLive) && snapshot(m.BuildOpen) == "" })
+	if len(snapshot(m.Builds)) != 0 {
 		t.Errorf("listed %v", buildRefs(m))
 	}
 }
@@ -514,13 +517,15 @@ func TestComposeRunsAreGrouped(t *testing.T) {
 func TestTheBuildsPageGroupsComposeRuns(t *testing.T) {
 	m, p := buildsModel(t, t.TempDir())
 	m.Offline = true
-	now := ggui.Peek(m.Now)
-	m.SetBuilds([]buildhist.Record{
-		composeBuild("a1", "shop", "api", now.Add(-time.Hour), 50*time.Second),
-		composeBuild("a2", "shop", "web", now.Add(-time.Hour+2*time.Millisecond), 20*time.Second),
-		composeBuild("x1", "", "tool", now.Add(-2*time.Hour), time.Second),
-	}, nil)
-	m.Go(PageBuilds)
+	now := snapshot(m.Now)
+	ggui.RunAction(func(u ggui.UI) {
+		m.SetBuilds(u, []buildhist.Record{
+			composeBuild("a1", "shop", "api", now.Add(-time.Hour), 50*time.Second),
+			composeBuild("a2", "shop", "web", now.Add(-time.Hour+2*time.Millisecond), 20*time.Second),
+			composeBuild("x1", "", "tool", now.Add(-2*time.Hour), time.Second),
+		}, nil)
+	})
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageBuilds) })
 	frames(p)
 	if !hasRow(p, "Compose · shop") || !hasRow(p, "shop-api") || !hasRow(p, "shop-web") || !shows(p, "Compose · 2 services") || !shows(p, "2 / 8") || !shows(p, "web") {
 		t.Fatalf("the grouped list:\n%s", p.Semantics())
@@ -530,7 +535,7 @@ func TestTheBuildsPageGroupsComposeRuns(t *testing.T) {
 	f, _ := p.FindRole(ggui.RoleRow, "Compose · shop")
 	p.Click(f.Center())
 	frames(p)
-	if hasRow(p, "shop-api") || !hasRow(p, "-tool") || ggui.Peek(m.BuildOpen) != "" || !shows(p, "Unfold Compose · shop") {
+	if hasRow(p, "shop-api") || !hasRow(p, "-tool") || snapshot(m.BuildOpen) != "" || !shows(p, "Unfold Compose · shop") {
 		t.Fatalf("folded:\n%s", p.Semantics())
 	}
 	p.Tap("Unfold Compose · shop")
@@ -542,10 +547,10 @@ func TestTheBuildsPageGroupsComposeRuns(t *testing.T) {
 	f, _ = p.FindRole(ggui.RoleRow, "shop-web")
 	p.Click(f.Center())
 	frames(p)
-	if ggui.Peek(m.BuildOpen) != "a2" {
-		t.Errorf("opened %q", ggui.Peek(m.BuildOpen))
+	if snapshot(m.BuildOpen) != "a2" {
+		t.Errorf("opened %q", snapshot(m.BuildOpen))
 	}
-	m.CloseBuild()
+	ggui.RunAction(func(u ggui.UI) { m.CloseBuild(u) })
 	if !shows(p, "Delete the builds of shop") {
 		t.Errorf("no way to delete the run:\n%s", p.Semantics())
 	}

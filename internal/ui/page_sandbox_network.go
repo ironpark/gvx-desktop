@@ -72,7 +72,7 @@ func (m *Model) LoadNATPolicy(id string, pid int) {
 	if m.Offline || m.sup == nil || m.NATPolicies == nil || id == "" {
 		return
 	}
-	if at, ok := m.natPolicyAt[id]; ok && time.Since(at) < natPolicyAge && ggui.Peek(m.NATPolicies)[id].PID == pid {
+	if at, ok := m.natPolicyAt[id]; ok && time.Since(at) < natPolicyAge && snapshot(m.NATPolicies)[id].PID == pid {
 		return
 	}
 	if m.natPolicyAt == nil {
@@ -90,14 +90,14 @@ func (m *Model) LoadNATPolicy(id string, pid int) {
 		}
 		view, _ = parseNATPolicy(raw)
 		return nil
-	}, func(error) {
+	}, func(u ggui.UI, _ error) {
 		view.PID = pid
 		all := map[string]NATPolicyView{}
-		for k, v := range ggui.Peek(m.NATPolicies) {
+		for k, v := range u.Peek(m.NATPolicies) {
 			all[k] = v
 		}
 		all[id] = view
-		m.NATPolicies.Set(all)
+		u.Set(m.NATPolicies, all)
 	})
 }
 

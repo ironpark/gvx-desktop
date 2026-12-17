@@ -36,7 +36,7 @@ func engineAlertFor(m *Model, onSettings bool) ggui.Widget {
 		case e.Path == "":
 			acts := []ggui.Widget{installButton(m, u, tr("Install rungvx"))}
 			if !onSettings {
-				acts = append(acts, ui.Button(tr("Open Settings"), func() { m.GoSettings(SettingsRuntime) }).Outline())
+				acts = append(acts, ui.Button(tr("Open Settings"), func(u ggui.UI) { m.GoSettings(u, SettingsRuntime) }).Outline())
 			}
 			return shown(noticeBanner(lucide.TriangleExclamationPoint, 0xef4444, true,
 				tr("rungvx was not found"),
@@ -46,7 +46,7 @@ func engineAlertFor(m *Model, onSettings bool) ggui.Widget {
 		case e.Err != "":
 			return shown(noticeBanner(lucide.TriangleExclamationPoint, 0xef4444, true,
 				tr("The engine did not start"), e.Err,
-				ui.Button(tr("Retry"), func() { m.DetectEngine(nil) }).Outline().Icon(glyph(lucide.RefreshCw, 15)),
+				ui.Button(tr("Retry"), func(u ggui.UI) { m.DetectEngine(u, nil) }).Outline().Leading(glyph(lucide.RefreshCw, 15)),
 			))
 		case rungv.NeedsSigning(e.Info):
 			return shown(noticeBanner(lucide.TriangleExclamationPoint, 0xef4444, true,
@@ -63,7 +63,7 @@ func engineAlertFor(m *Model, onSettings bool) ggui.Widget {
 		case u.Available(e):
 			acts := []ggui.Widget{installButton(m, u, updateVerb(u, e))}
 			if u.Page != "" {
-				acts = append(acts, ui.Button(updateNotes(u), func() { m.Open(u.Page) }).Outline().Icon(glyph(lucide.ExternalLink, 15)))
+				acts = append(acts, ui.Button(updateNotes(u), func(uc ggui.UI) { m.Open(uc, u.Page) }).Outline().Leading(glyph(lucide.ExternalLink, 15)))
 			}
 			body := tr("This computer has %s. Sandboxes that are running keep the rungvx they started with.", engineVersion(e))
 			if !u.Source && u.Newer(e) {
@@ -111,7 +111,7 @@ func noticeBanner(icon *icons.Glyph, accent uint32, destructive bool, title, des
 		).Gap(12).Stretch()
 		content = widget.Responsive(760, wide, narrow)
 	}
-	return widget.Box(content).Pad(14, 16).Radius(10).Fill(rgbA(accent, 0x10)).Border(1, rgbA(accent, 0x38))
+	return widget.Box(content).Pad(14, 16).Radius(10).Fill(rgbA(accent, 0x10)).Outline(1, rgbA(accent, 0x38))
 }
 
 // installButton installs the newest rungv, and says how far the download
@@ -134,16 +134,16 @@ func installReleaseButton(m *Model, u Update, tag, label string) *ui.ButtonWidge
 				doing = u.Phase
 			}
 		}
-		return ui.ButtonWith(widget.Row(ui.Spinner().Size(12), widget.Text(doing)).Gap(6).Align(widget.AlignCenter), func() {}).
+		return ui.ButtonWith(widget.Row(ui.Spinner().Size(12), widget.Text(doing)).Gap(6).Align(widget.AlignCenter), func(ggui.UI) {}).
 			Name(label).Disabled(true)
 	}
-	return ui.Button(label, func() {
+	return ui.Button(label, func(u ggui.UI) {
 		if tag == "" {
-			m.InstallRungv()
+			m.InstallRungv(u)
 		} else {
-			m.InstallRungvRelease(tag)
+			m.InstallRungvRelease(u, tag)
 		}
-	}).Icon(glyph(lucide.Download, 14))
+	}).Leading(glyph(lucide.Download, 14))
 }
 
 // diskSize is what rungvx's disk usage says a kind of thing takes, or
@@ -218,11 +218,11 @@ func dockerCard(m *Model) ggui.Widget {
 		status   SandboxEngineStatus
 		proxyErr string
 	}
-	dcs := ggui.Derived(func() dockerCardState {
+	dcs := ggui.Derived(func(r ggui.Read) dockerCardState {
 		return dockerCardState{
-			engine:   m.Engine.Get(),
-			status:   m.SandboxEngineStatus.Get(),
-			proxyErr: m.DockerProxyErr.Get(),
+			engine:   r.Get(m.Engine),
+			status:   r.Get(m.SandboxEngineStatus),
+			proxyErr: r.Get(m.DockerProxyErr),
 		}
 	})
 	action := ggui.View(dcs, func(s dockerCardState) ggui.Widget {
@@ -244,7 +244,7 @@ func dockerCard(m *Model) ggui.Widget {
 		if extra != nil {
 			row = append(row, extra)
 		}
-		row = append(row, ui.Button(tr("Open"), func() { m.OpenRecipe(recipes.Docker) }).Outline().Size(ui.ButtonSmall))
+		row = append(row, ui.Button(tr("Open"), func(u ggui.UI) { m.OpenRecipe(u, recipes.Docker) }).Outline().Size(ui.ButtonSmall))
 		return widget.Row(row...).Gap(6).Align(widget.AlignCenter)
 	})
 	return ui.Card(widget.Column(
@@ -261,7 +261,7 @@ func dockerCard(m *Model) ggui.Widget {
 // recipeCard is a preset: what its sandbox runs, and what sets it up, starts
 // it or opens it.
 func recipeCard(m *Model, r recipes.Recipe) ggui.Widget {
-	open := func() { m.OpenRecipe(r.Key) }
+	open := func(u ggui.UI) { m.OpenRecipe(u, r.Key) }
 	summary, highlights := recipeCopy(r)
 	var points []ggui.Widget
 	for _, h := range highlights {
@@ -284,16 +284,16 @@ func recipeCard(m *Model, r recipes.Recipe) ggui.Widget {
 		switch {
 		case s.exists && s.state.Status.Active() && s.state.Paused:
 			return widget.Row(statusLabel(s.state), widget.Spacer(),
-				ui.Button(tr("Resume"), func() { m.ResumeSandbox(s.id) }).Size(ui.ButtonSmall).Icon(glyph(lucide.Play, 14)),
+				ui.Button(tr("Resume"), func(u ggui.UI) { m.ResumeSandbox(u, s.id) }).Size(ui.ButtonSmall).Leading(glyph(lucide.Play, 14)),
 				ui.Button(tr("Open"), open).Outline().Size(ui.ButtonSmall)).Gap(6).Align(widget.AlignCenter)
 		case s.exists && s.state.Status.Active():
 			return widget.Row(statusLabel(s.state), widget.Spacer(),
 				ui.Button(tr("Open"), open).Outline().Size(ui.ButtonSmall)).Align(widget.AlignCenter)
 		case s.exists:
-			return widget.Row(ui.Button(tr("Start"), func() { m.CreateFromRecipe(r.Key); open() }).Size(ui.ButtonSmall).Icon(glyph(lucide.Play, 14)),
+			return widget.Row(ui.Button(tr("Start"), func(u ggui.UI) { m.CreateFromRecipe(u, r.Key); open(u) }).Size(ui.ButtonSmall).Leading(glyph(lucide.Play, 14)),
 				ui.Button(tr("Details"), open).Ghost().Size(ui.ButtonSmall)).Gap(8)
 		}
-		return ui.Button(tr("Set up %s", recipeTitle(r)), func() { m.CreateFromRecipe(r.Key); open() }).Size(ui.ButtonSmall).Icon(glyph(lucide.Play, 14))
+		return ui.Button(tr("Set up %s", recipeTitle(r)), func(u ggui.UI) { m.CreateFromRecipe(u, r.Key); open(u) }).Size(ui.ButtonSmall).Leading(glyph(lucide.Play, 14))
 	})
 	return ui.Card(widget.Column(
 		widget.Row(

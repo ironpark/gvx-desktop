@@ -124,8 +124,8 @@ func (s *MenuState) menuContainers(containers Listing[dockerapi.Container]) {
 // the menu bar and the tray: its state and the actions on it, the context of
 // its command-line tool, and for Docker its containers. show brings the window
 // up, for what opens in it. Build it again when Menus changes.
-func (m *Model) RecipeMenu(recipe string, show func()) []ggui.MenuItem {
-	s := ggui.Peek(m.Menus)
+func (m *Model) RecipeMenu(r ggui.Read, recipe string, show func()) []ggui.MenuItem {
+	s := r.Get(m.Menus)
 	e, v, l, title, page := s.Kube, s.KubeLink, m.KubeLink, "Kubernetes", PageKubernetes
 	id := e.ID
 	var items []ggui.MenuItem
@@ -137,7 +137,7 @@ func (m *Model) RecipeMenu(recipe string, show func()) []ggui.MenuItem {
 		case s.SandboxEngineStatus.Err != "":
 			items = append(items,
 				off(tr("Docker · Sandbox Engine (failed)")),
-				ggui.MenuAction(tr("Retry Sandbox Engine"), "", m.RetrySandboxEngine),
+				ggui.MenuAction(tr("Retry Sandbox Engine"), "", act(m.RetrySandboxEngine)),
 			)
 		default:
 			items = append(items, off(tr("Docker · Sandbox Engine")))
@@ -147,41 +147,41 @@ func (m *Model) RecipeMenu(recipe string, show func()) []ggui.MenuItem {
 		case id == "":
 			items = append(items,
 				off(tr("%s is not set up", title)),
-				ggui.MenuAction(tr("Set Up and Start %s", title), "", func() { m.CreateFromRecipe(recipe) }),
+				ggui.MenuAction(tr("Set Up and Start %s", title), "", func() { ggui.RunAction(func(u ggui.UI) { m.CreateFromRecipe(u, recipe) }) }),
 			)
 		case e.Status.Active() && e.Paused:
 			items = append(items,
 				off(title+" · "+statusText(sandbox.State{Status: e.Status, ExitCode: e.ExitCode, Paused: true})),
-				ggui.MenuAction(tr("Resume %s", title), "", func() { m.ResumeSandbox(id) }),
-				ggui.MenuAction(tr("Stop %s", title), "", func() { m.StopSandbox(id) }),
+				ggui.MenuAction(tr("Resume %s", title), "", func() { ggui.RunAction(func(u ggui.UI) { m.ResumeSandbox(u, id) }) }),
+				ggui.MenuAction(tr("Stop %s", title), "", func() { ggui.RunAction(func(u ggui.UI) { m.StopSandbox(u, id) }) }),
 			)
 		case e.Status.Active():
 			items = append(items,
 				off(title+" · "+statusText(sandbox.State{Status: e.Status, ExitCode: e.ExitCode})),
 			)
 			if e.Control && e.Status != sandbox.Stopping {
-				items = append(items, ggui.MenuAction(tr("Pause %s", title), "", func() { m.PauseSandbox(id) }))
+				items = append(items, ggui.MenuAction(tr("Pause %s", title), "", func() { ggui.RunAction(func(u ggui.UI) { m.PauseSandbox(u, id) }) }))
 			}
 			items = append(items,
-				ggui.MenuAction(tr("Stop %s", title), "", func() { m.StopSandbox(id) }).BindEnabled(ggui.Const(e.Status != sandbox.Stopping)),
+				ggui.MenuAction(tr("Stop %s", title), "", func() { ggui.RunAction(func(u ggui.UI) { m.StopSandbox(u, id) }) }).BindEnabled(ggui.Const(e.Status != sandbox.Stopping)),
 				ggui.MenuAction(tr("Restart %s", title), "", func() { m.RestartSandbox(id) }).BindEnabled(ggui.Const(e.Status == sandbox.Running)),
 			)
 		default:
 			items = append(items,
 				off(title+" · "+statusText(sandbox.State{Status: e.Status, ExitCode: e.ExitCode})),
-				ggui.MenuAction(tr("Start %s", title), "", func() { m.StartSandbox(id) }),
+				ggui.MenuAction(tr("Start %s", title), "", func() { ggui.RunAction(func(u ggui.UI) { m.StartSandbox(u, id) }) }),
 			)
 		}
 	}
-	items = append(items, ggui.MenuAction(tr("Open %s Page", title), "", func() { show(); m.Go(page) }))
+	items = append(items, ggui.MenuAction(tr("Open %s Page", title), "", func() { show(); ggui.RunAction(func(u ggui.UI) { m.Go(u, page) }) }))
 	if label, run := linkMenuAction(m, l, v); run != nil {
-		items = append(items, ggui.MenuSeparator(), ggui.MenuAction(label, "", run).BindEnabled(ggui.Const(!v.C.Busy)))
+		items = append(items, ggui.MenuSeparator(), ggui.MenuAction(label, "", act(run)).BindEnabled(ggui.Const(!v.C.Busy)))
 	}
 	if recipe == recipes.Docker {
-		items = append(items, containerItems(m, s, show)...)
+		items = append(items, containerItems(r, m, s, show)...)
 	}
 	if recipe == recipes.Kubernetes && e.Status == sandbox.Running && !e.Paused {
-		items = append(items, podItems(m, s, show)...)
+		items = append(items, podItems(r, m, s, show)...)
 		items = append(items, forwardItems(m, s)...)
 	}
 	return items
@@ -194,26 +194,26 @@ func off(label string) ggui.MenuItem {
 
 // linkMenuAction is the one action a menu offers on a tool's context, or
 // a nil run for none.
-func linkMenuAction(m *Model, l *Link, v LinkView) (string, func()) {
+func linkMenuAction(m *Model, l *Link, v LinkView) (string, func(ggui.UI)) {
 	switch v.Status {
 	case ContextMissing:
-		return tr("Set Up the %s Context for %s", l.Name, l.Tool), func() { m.SetUpLink(l) }
+		return tr("Set Up the %s Context for %s", l.Name, l.Tool), func(u ggui.UI) { m.SetUpLink(u, l) }
 	case ContextStale:
-		return tr("Update the %s Context", l.Name), func() { m.UpdateLink(l) }
+		return tr("Update the %s Context", l.Name), func(u ggui.UI) { m.UpdateLink(u, l) }
 	case ContextElsewhere:
-		return tr("Switch %s to the %s Context", l.Tool, l.Name), func() { m.UseLink(l) }
+		return tr("Switch %s to the %s Context", l.Tool, l.Name), func(u ggui.UI) { m.UseLink(u, l) }
 	case ContextInUse:
 		if v.Back == "" {
-			return tr("Stop Using the %s Context", l.Name), func() { m.SwitchLinkBack(l) }
+			return tr("Stop Using the %s Context", l.Name), func(u ggui.UI) { m.SwitchLinkBack(u, l) }
 		}
-		return tr("Switch %s Back to %s", l.Tool, v.Back), func() { m.SwitchLinkBack(l) }
+		return tr("Switch %s Back to %s", l.Tool, v.Back), func(u ggui.UI) { m.SwitchLinkBack(u, l) }
 	}
 	return "", nil
 }
 
 // containerItems are the Docker menu's containers, each a submenu of what
 // can be done to it.
-func containerItems(m *Model, s MenuState, show func()) []ggui.MenuItem {
+func containerItems(r ggui.Read, m *Model, s MenuState, show func()) []ggui.MenuItem {
 	items := []ggui.MenuItem{ggui.MenuSeparator()}
 	switch {
 	case s.ListErr:
@@ -230,32 +230,32 @@ func containerItems(m *Model, s MenuState, show func()) []ggui.MenuItem {
 		switch c.State {
 		case "running":
 			label = "● " + c.Name()
-			if m.canControlContainer(c.ID) {
-				acts = append(acts, ggui.MenuAction(tr("Pause"), "", func() { m.DockerAction("pause", c) }))
+			if m.canControlContainer(r, c.ID) {
+				acts = append(acts, ggui.MenuAction(tr("Pause"), "", func() { ggui.RunAction(func(u ggui.UI) { m.DockerAction(u, "pause", c) }) }))
 			}
 			acts = append(acts,
-				ggui.MenuAction(tr("Stop"), "", func() { m.DockerAction("stop", c) }),
-				ggui.MenuAction(tr("Restart"), "", func() { m.DockerAction("restart", c) }),
+				ggui.MenuAction(tr("Stop"), "", func() { ggui.RunAction(func(u ggui.UI) { m.DockerAction(u, "stop", c) }) }),
+				ggui.MenuAction(tr("Restart"), "", func() { ggui.RunAction(func(u ggui.UI) { m.DockerAction(u, "restart", c) }) }),
 			)
 		case "paused":
 			label = "● " + c.Name() + " · " + tr("Paused")
-			if m.canControlContainer(c.ID) {
-				acts = append(acts, ggui.MenuAction(tr("Resume"), "", func() { m.DockerAction("unpause", c) }))
+			if m.canControlContainer(r, c.ID) {
+				acts = append(acts, ggui.MenuAction(tr("Resume"), "", func() { ggui.RunAction(func(u ggui.UI) { m.DockerAction(u, "unpause", c) }) }))
 			}
-			acts = append(acts, ggui.MenuAction(tr("Stop"), "", func() { m.DockerAction("stop", c) }))
+			acts = append(acts, ggui.MenuAction(tr("Stop"), "", func() { ggui.RunAction(func(u ggui.UI) { m.DockerAction(u, "stop", c) }) }))
 		default:
-			acts = append(acts, ggui.MenuAction(tr("Start"), "", func() { m.DockerAction("start", c) }))
+			acts = append(acts, ggui.MenuAction(tr("Start"), "", func() { ggui.RunAction(func(u ggui.UI) { m.DockerAction(u, "start", c) }) }))
 		}
 		acts = append(acts,
-			ggui.MenuAction(tr("Show Logs"), "", func() { show(); m.ShowContainerLogs(c.ID) }),
-			ggui.MenuAction(tr("Copy docker logs command"), "", func() { m.Copy("docker logs -f "+c.Name(), "docker logs") }),
+			ggui.MenuAction(tr("Show Logs"), "", func() { show(); ggui.RunAction(func(u ggui.UI) { m.ShowContainerLogs(u, c.ID) }) }),
+			ggui.MenuAction(tr("Copy docker logs command"), "", func() { ggui.RunAction(func(u ggui.UI) { m.Copy(u, "docker logs -f "+c.Name(), "docker logs") }) }),
 			ggui.MenuSeparator(),
-			ggui.MenuAction(tr("Remove…"), "", func() { show(); m.AskRemoveContainer(c) }),
+			ggui.MenuAction(tr("Remove…"), "", func() { show(); ggui.RunAction(func(u ggui.UI) { m.AskRemoveContainer(u, c) }) }),
 		)
 		items = append(items, ggui.Menu(label, acts...))
 	}
 	if s.More > 0 {
-		items = append(items, ggui.MenuAction(tr("All %d Containers…", len(s.Containers)+s.More), "", func() { show(); m.ShowScope(ScopeDocker) }))
+		items = append(items, ggui.MenuAction(tr("All %d Containers…", len(s.Containers)+s.More), "", func() { show(); ggui.RunAction(func(u ggui.UI) { m.ShowScope(u, ScopeDocker) }) }))
 	}
 	return items
 }
@@ -281,7 +281,7 @@ func (s *MenuState) menuPods(pods Listing[kubeapi.Pod], waiting bool) {
 
 // podItems are the Kubernetes menu's pods, each a submenu of what can be
 // done to it.
-func podItems(m *Model, s MenuState, show func()) []ggui.MenuItem {
+func podItems(r ggui.Read, m *Model, s MenuState, show func()) []ggui.MenuItem {
 	items := []ggui.MenuItem{ggui.MenuSeparator()}
 	switch {
 	case s.PodsWaiting:
@@ -294,7 +294,7 @@ func podItems(m *Model, s MenuState, show func()) []ggui.MenuItem {
 		return append(items, off(tr("No pods")))
 	}
 	items = append(items, off(tr("Pods")))
-	link := ggui.Peek(m.KubeLink.View)
+	link := r.Get(m.KubeLink.View)
 	for _, mp := range s.Pods {
 		p := mp.Pod
 		label := "○ " + p.Name()
@@ -306,14 +306,14 @@ func podItems(m *Model, s MenuState, show func()) []ggui.MenuItem {
 		}
 		ctr := podLogContainer(p, "")
 		items = append(items, ggui.Menu(label,
-			ggui.MenuAction(tr("Show Logs"), "", func() { show(); m.ShowPodLogs(p) }),
-			ggui.MenuAction(tr("Copy kubectl logs command"), "", func() { m.Copy(kubectlLogs(link, p, ctr), "kubectl logs") }),
+			ggui.MenuAction(tr("Show Logs"), "", func() { show(); ggui.RunAction(func(u ggui.UI) { m.ShowPodLogs(u, p) }) }),
+			ggui.MenuAction(tr("Copy kubectl logs command"), "", func() { ggui.RunAction(func(u ggui.UI) { m.Copy(u, kubectlLogs(link, p, ctr), "kubectl logs") }) }),
 			ggui.MenuSeparator(),
-			ggui.MenuAction(tr("Delete…"), "", func() { show(); m.AskDeletePod(p) }),
+			ggui.MenuAction(tr("Delete…"), "", func() { show(); ggui.RunAction(func(u ggui.UI) { m.AskDeletePod(u, p) }) }),
 		))
 	}
 	if s.PodsMore > 0 {
-		items = append(items, ggui.MenuAction(tr("All %d Pods…", len(s.Pods)+s.PodsMore), "", func() { show(); m.ShowPods() }))
+		items = append(items, ggui.MenuAction(tr("All %d Pods…", len(s.Pods)+s.PodsMore), "", func() { show(); ggui.RunAction(func(u ggui.UI) { m.ShowPods(u) }) }))
 	}
 	return items
 }
@@ -338,10 +338,10 @@ func forwardItems(m *Model, s MenuState) []ggui.MenuItem {
 	items := []ggui.MenuItem{ggui.MenuSeparator(), off(tr("Port Forwards"))}
 	for _, f := range s.Forwards {
 		items = append(items, ggui.Menu(f.Address()+" → "+f.TargetText(),
-			ggui.MenuAction(tr("Open in Browser"), "", func() { m.Open(f.URL()) }),
-			ggui.MenuAction(tr("Copy Address"), "", func() { m.Copy(f.Address(), f.Address()) }),
+			ggui.MenuAction(tr("Open in Browser"), "", func() { ggui.RunAction(func(u ggui.UI) { m.Open(u, f.URL()) }) }),
+			ggui.MenuAction(tr("Copy Address"), "", func() { ggui.RunAction(func(u ggui.UI) { m.Copy(u, f.Address(), f.Address()) }) }),
 			ggui.MenuSeparator(),
-			ggui.MenuAction(tr("Stop"), "", func() { m.StopForward(f.ID, "") }),
+			ggui.MenuAction(tr("Stop"), "", func() { ggui.RunAction(func(u ggui.UI) { m.StopForward(u, f.ID, "") }) }),
 		))
 	}
 	return items

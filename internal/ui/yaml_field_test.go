@@ -59,7 +59,7 @@ func TestYAMLFieldListsWhatItOffersAtTheCaret(t *testing.T) {
 	p.Key("down")
 	p.Key("tab")
 	p.Frame()
-	if got := value.Get(); got != "spec:\n  resources: " {
+	if got := snapshot(value); got != "spec:\n  resources: " {
 		t.Fatalf("the arrow and Tab wrote %q", got)
 	}
 	if _, still := listed("replicas"); still {

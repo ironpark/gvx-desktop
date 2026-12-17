@@ -68,14 +68,22 @@ func init() {
 			m = ui.NewModel(st, dir)
 			m.Offline = true
 			m.Attach(p)
-			demoState(m, tourStart)
-			m.Forwards.Set(demoForwards())
-			m.HelmReleases.Set(ui.Listing[kubeapi.HelmRelease]{Loaded: true, Items: demoHelm(tourStart)})
+			ggui.RunAction(func(u ggui.UI) {
+				demoState(u, m, tourStart)
+				u.Set(m.Forwards, demoForwards())
+				u.Set(m.HelmReleases, ui.Listing[kubeapi.HelmRelease]{Loaded: true, Items: demoHelm(tourStart)})
+			})
 			dark = ggui.State(true)
-			darkTheme, lightTheme := ui.Themes()
-			uitheme.Bind(dark, darkTheme, lightTheme)
 		},
-		Build: func() ggui.Widget { return ui.Build(m) },
+		Build: func() ggui.Widget {
+			darkTheme, lightTheme := ui.Themes()
+			return uitheme.Provide(ggui.Map(dark, func(dark bool) *uitheme.Theme {
+				if dark {
+					return darkTheme
+				}
+				return lightTheme
+			}), ui.Build(m))
+		},
 		Script: func(r *record.Recorder) {
 			defer os.RemoveAll(dir)
 			const look, glance = 1000 * time.Millisecond, 500 * time.Millisecond
@@ -140,13 +148,13 @@ func init() {
 			// The command palette, in the light theme, and back to where
 			// the tour began.
 			r.MoveTo(ggui.Pt(theme, header), 550*time.Millisecond)
-			r.Then(700*time.Millisecond, func() { dark.Set(false) })
+			r.Then(700*time.Millisecond, func() { ggui.RunAction(func(u ggui.UI) { u.Set(dark, false) }) })
 			press(palette, header, 900*time.Millisecond)
 			r.Key("escape")
 			r.Hold(glance / 2)
 			press(side, overview, 700*time.Millisecond)
 			r.MoveTo(ggui.Pt(theme, header), 550*time.Millisecond)
-			r.Then(glance, func() { dark.Set(true) })
+			r.Then(glance, func() { ggui.RunAction(func(u ggui.UI) { u.Set(dark, true) }) })
 		},
 	})
 }

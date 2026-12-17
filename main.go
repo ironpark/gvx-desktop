@@ -78,68 +78,71 @@ func run(st store.Store, dir string, hidden bool) error {
 		app *ggui.App
 		m   *ui.Model
 	)
-	dispose := ggui.Root(func() {
-		m = ui.NewModel(st, dir)
-		// A start at login stays out of the way, in the tray, when there
-		// is one to open the window from, or without a window when the app
-		// keeps running in the background with its window closed.
-		hidden = hidden && hidesOnClose(ggui.Peek(m.Settings))
-		cfg := ggui.Config{
-			Hidden:         hidden,
-			Title:          "GVX Desktop",
-			Width:          1280,
-			Height:         840,
-			MinWidth:       880,
-			MinHeight:      600,
-			Resizable:      true,
-			Remember:       "main",
-			TitlebarHidden: ui.TitlebarHidden,
-			TrafficLights:  &ggui.Point{X: 18, Y: 18},
-			Inspector:      "f12",
-		}
-		app = ggui.New(cfg, func() ggui.Widget { return ui.Build(m) })
-		m.Attach(app)
-		m.SetMenuSource(app.Menu)
-		app.Setup(func() {
-			bindTheme(m)
-			m.Start()
-			if hidden {
-				// The window is hidden already; this takes the app out of
-				// the Dock too, and ShowFromTray brings the window back.
-				app.HideToTray()
-			}
-			installTray(app, m)
+	m = ui.NewModel(st, dir)
+	// A start at login stays out of the way, in the tray, when there
+	// is one to open the window from, or without a window when the app
+	// keeps running in the background with its window closed.
+	hidden = hidden && hidesOnClose(peek(m.Settings))
+	cfg := ggui.Config{
+		Hidden:         hidden,
+		Title:          "GVX Desktop",
+		Width:          1280,
+		Height:         840,
+		MinWidth:       880,
+		MinHeight:      600,
+		Resizable:      true,
+		PlacementKey:   "main",
+		TitlebarHidden: ui.TitlebarHidden,
+		TrafficLights:  &ggui.Point{X: 18, Y: 18},
+		Inspector:      "f12",
+	}
+	// What the app watches belongs to a mount, as what the model
+	// follows does: the window's own, which is built, and lasts, while
+	// the window is hidden in the tray too.
+	app = ggui.New(cfg, func() ggui.Widget {
+		return ggui.Component(func(b ggui.Build) ggui.Widget {
+			installTray(b, app, m)
 			// The menu bar is worded as it is built, so a change of
 			// language builds it again, as does a change of what the
 			// Docker and Kubernetes menus tell.
-			ggui.Effect(func() ggui.Cleanup {
-				lang := m.Lang.Get()
-				_ = m.Menus.Get()
+			b.Effect(func(r ggui.Read) ggui.Cleanup {
+				lang := r.Get(m.Lang)
+				_ = r.Get(m.Menus)
 				ui.SetLanguage(lang)
-				installMenus(app, m)
+				installMenus(r, app, m)
 				return nil
 			})
-		})
-		installShortcuts(app, m)
-
-		ui.SetQuit(app.Close)
-		// On macOS a quit (⌘Q, the Dock's Quit, or the quit Apple event
-		// that Homebrew sends before it replaces the app) reaches the window
-		// as a close request too, right after OnQuitRequest. Only the close
-		// button hides the app to the tray; a quit goes on to quit.
-		quitAsked := false
-		app.OnQuitRequest(func() { quitAsked = true })
-		app.OnCloseRequest(func() bool {
-			quitting := quitAsked
-			quitAsked = false
-			if !quitting && hidesOnClose(ggui.Peek(m.Settings)) {
-				app.HideToTray()
-				return false
-			}
-			return requestQuit(app, m)
+			return themed(m, ui.Build(m))
 		})
 	})
-	defer dispose()
+	m.Attach(app.MainWindow())
+	m.SetMenuSource(app.Menu)
+	app.Setup(func() {
+		ggui.RunAction(m.Start)
+		if hidden {
+			// The window is hidden already; this takes the app out of
+			// the Dock too, and ShowFromTray brings the window back.
+			app.HideToTray()
+		}
+	})
+	installShortcuts(app, m)
+
+	ui.SetQuit(app.Close)
+	// On macOS a quit (⌘Q, the Dock's Quit, or the quit Apple event
+	// that Homebrew sends before it replaces the app) reaches the window
+	// as a close request too, right after OnQuitRequest. Only the close
+	// button hides the app to the tray; a quit goes on to quit.
+	quitAsked := false
+	app.OnQuitRequest(func() { quitAsked = true })
+	app.MainWindow().OnCloseRequest(func() bool {
+		quitting := quitAsked
+		quitAsked = false
+		if !quitting && hidesOnClose(peek(m.Settings)) {
+			app.HideToTray()
+			return false
+		}
+		return ask(func(u ggui.UI) bool { return requestQuit(u, app, m) })
+	})
 
 	// Opening the app again, from another launch or (on macOS) from the
 	// Finder or the Dock, brings its window back from the tray.
@@ -170,7 +173,7 @@ func run(st store.Store, dir string, hidden bool) error {
 	m.CloseLocalProxy()
 	m.CloseLocalRegistry()
 	m.CloseDockerProxy()
-	m.CloseExplorer()
+	ggui.RunAction(m.CloseExplorer)
 	// Whatever ended the app, no sandbox outlives it: gvx has no daemon to
 	// adopt them.
 	var stopWG sync.WaitGroup
@@ -187,20 +190,20 @@ func run(st store.Store, dir string, hidden bool) error {
 
 // requestQuit closes the app now when nothing runs, stops the sandboxes
 // first when the settings say so, and asks otherwise.
-func requestQuit(app *ggui.App, m *ui.Model) bool {
+func requestQuit(u ggui.UI, app *ggui.App, m *ui.Model) bool {
 	if m.ActiveCount() == 0 {
 		return true
 	}
-	if ggui.Peek(m.Settings).StopOnQuit {
-		m.StopAllAndThen(app.Close)
+	if u.Peek(m.Settings).StopOnQuit {
+		m.StopAllAndThen(u, app.Close)
 		return false
 	}
 	app.ShowFromTray()
-	return m.PrepareQuit()
+	return m.PrepareQuit(u)
 }
 
-func quit(app *ggui.App, m *ui.Model) {
-	if requestQuit(app, m) {
+func quit(u ggui.UI, app *ggui.App, m *ui.Model) {
+	if requestQuit(u, app, m) {
 		app.Close()
 	}
 }
@@ -218,7 +221,9 @@ func hidesOnClose(set store.Settings) bool {
 	return set.KeepRunning
 }
 
-func bindTheme(m *ui.Model) {
+// themed is child in the theme the settings ask for: dark, light, or as
+// the system is.
+func themed(m *ui.Model, child ggui.Widget) ggui.Widget {
 	darkTheme, lightTheme := ui.Themes()
 	dark := ggui.Combine(m.Settings, ggui.SystemDark(), func(s store.Settings, system bool) bool {
 		switch s.Theme {
@@ -229,90 +234,123 @@ func bindTheme(m *ui.Model) {
 		}
 		return system
 	})
-	uitheme.Bind(dark, darkTheme, lightTheme)
+	return uitheme.Provide(ggui.Map(dark, func(dark bool) *uitheme.Theme {
+		if dark {
+			return darkTheme
+		}
+		return lightTheme
+	}), child)
+}
+
+// peek reads src once, where no action is under way to read it in: as the
+// app starts, and as the window is asked to close.
+func peek[T any](src ggui.Source[T]) (v T) {
+	ggui.RunAction(func(u ggui.UI) { v = u.Peek(src) })
+	return v
+}
+
+// ask runs fn as an action, for its answer.
+func ask[T any](fn func(u ggui.UI) T) (v T) {
+	ggui.RunAction(func(u ggui.UI) { v = fn(u) })
+	return v
+}
+
+// act makes the callback of a shortcut or of a native menu's item, which
+// ggui calls with nothing, out of an action.
+func act(fn ggui.Action) func() {
+	return func() { ggui.RunAction(fn) }
 }
 
 func installShortcuts(app *ggui.App, m *ui.Model) {
 	// ⌘1 and on go where they went before the engine's containers became
 	// rows of the Sandboxes page and the cluster's pods a view of the
 	// Kubernetes page: ⌘7 and ⌘9 open those, while their engine runs.
-	pages := []func(){
-		func() { m.Go(ui.PageDashboard) },
-		func() { m.Go(ui.PageSandboxes) },
-		func() { m.Go(ui.PageImages) },
-		func() { m.Go(ui.PageVolumes) },
-		func() { m.Go(ui.PageSnapshots) },
-		func() { m.Go(ui.PageDocker) },
-		func() { showScope(m, ui.ScopeDocker) },
-		func() { m.Go(ui.PageKubernetes) },
+	pages := []ggui.Action{
+		func(u ggui.UI) { m.Go(u, ui.PageDashboard) },
+		func(u ggui.UI) { m.Go(u, ui.PageSandboxes) },
+		func(u ggui.UI) { m.Go(u, ui.PageImages) },
+		func(u ggui.UI) { m.Go(u, ui.PageVolumes) },
+		func(u ggui.UI) { m.Go(u, ui.PageSnapshots) },
+		func(u ggui.UI) { m.Go(u, ui.PageDocker) },
+		func(u ggui.UI) { showScope(u, m, ui.ScopeDocker) },
+		func(u ggui.UI) { m.Go(u, ui.PageKubernetes) },
 		m.ShowPods,
 	}
 	for i, open := range pages {
-		app.Shortcut(fmt.Sprintf("cmd+%d", i+1), open)
+		app.Shortcut(fmt.Sprintf("cmd+%d", i+1), act(open))
 	}
-	app.Shortcut("cmd+k", func() { m.PaletteQuery.Set(""); m.PaletteOpen.Set(true) })
+	app.Shortcut("cmd+k", act(func(u ggui.UI) {
+		u.Set(m.PaletteQuery, "")
+		u.Set(m.PaletteOpen, true)
+	}))
 	// Without a tray, and so without its Quit item, Ctrl+Q quits the app
 	// when its window no longer does.
 	if !trayAvailable() {
-		app.Shortcut("cmd+q", func() { quit(app, m) })
+		app.Shortcut("cmd+q", act(func(u ggui.UI) { quit(u, app, m) }))
 	}
 }
 
 // showScope opens the Sandboxes page on a source's rows while its engine
 // runs, as the menus' entries for it are enabled then.
-func showScope(m *ui.Model, scope string) {
-	if ggui.Peek(m.ContainersOpen) {
-		m.ShowScope(scope)
+func showScope(u ggui.UI, m *ui.Model, scope string) {
+	if u.Peek(m.ContainersOpen) {
+		m.ShowScope(u, scope)
 	}
 }
 
-func installMenus(app *ggui.App, m *ui.Model) {
+func installMenus(r ggui.Read, app *ggui.App, m *ui.Model) {
 	viewItems := []ggui.MenuItem{
-		ggui.MenuAction(ui.T("Command Palette"), "cmd+k", func() { m.PaletteQuery.Set(""); m.PaletteOpen.Set(true) }),
-		ggui.MenuAction(ui.T("Refresh"), "cmd+r", m.RefreshAll),
+		ggui.MenuAction(ui.T("Command Palette"), "cmd+k", act(func(u ggui.UI) {
+			u.Set(m.PaletteQuery, "")
+			u.Set(m.PaletteOpen, true)
+		})),
+		ggui.MenuAction(ui.T("Refresh"), "cmd+r", act(m.RefreshAll)),
 		ggui.MenuSeparator(),
-		ggui.MenuAction(ui.T("Overview"), "cmd+1", func() { m.Go(ui.PageDashboard) }).
+		ggui.MenuAction(ui.T("Overview"), "cmd+1", act(func(u ggui.UI) { m.Go(u, ui.PageDashboard) })).
 			BindEnabled(ggui.Map(m.Settings, func(s store.Settings) bool { return !s.HideOverview })),
-		ggui.MenuAction(ui.T("Sandboxes"), "cmd+2", func() { m.Go(ui.PageSandboxes) }),
-		ggui.MenuAction(ui.T("Images"), "cmd+3", func() { m.Go(ui.PageImages) }),
-		ggui.MenuAction(ui.T("Volumes"), "cmd+4", func() { m.Go(ui.PageVolumes) }),
-		ggui.MenuAction(ui.T("Snapshots"), "cmd+5", func() { m.Go(ui.PageSnapshots) }),
-		ggui.MenuAction(ui.T("Builds"), "", func() { m.Go(ui.PageBuilds) }),
-		ggui.MenuAction(ui.T("Networks"), "", func() { m.Go(ui.PageNetworks) }).BindEnabled(m.ContainersOpen),
+		ggui.MenuAction(ui.T("Sandboxes"), "cmd+2", act(func(u ggui.UI) { m.Go(u, ui.PageSandboxes) })),
+		ggui.MenuAction(ui.T("Images"), "cmd+3", act(func(u ggui.UI) { m.Go(u, ui.PageImages) })),
+		ggui.MenuAction(ui.T("Volumes"), "cmd+4", act(func(u ggui.UI) { m.Go(u, ui.PageVolumes) })),
+		ggui.MenuAction(ui.T("Snapshots"), "cmd+5", act(func(u ggui.UI) { m.Go(u, ui.PageSnapshots) })),
+		ggui.MenuAction(ui.T("Builds"), "", act(func(u ggui.UI) { m.Go(u, ui.PageBuilds) })),
+		ggui.MenuAction(ui.T("Networks"), "", act(func(u ggui.UI) { m.Go(u, ui.PageNetworks) })).BindEnabled(m.ContainersOpen),
 		ggui.MenuSeparator(),
-		ggui.MenuAction("Docker", "cmd+6", func() { m.Go(ui.PageDocker) }),
-		ggui.MenuAction(ui.T("Containers"), "cmd+7", func() { showScope(m, ui.ScopeDocker) }).BindEnabled(m.ContainersOpen),
+		ggui.MenuAction("Docker", "cmd+6", act(func(u ggui.UI) { m.Go(u, ui.PageDocker) })),
+		ggui.MenuAction(ui.T("Containers"), "cmd+7", act(func(u ggui.UI) { showScope(u, m, ui.ScopeDocker) })).BindEnabled(m.ContainersOpen),
 		ggui.MenuSeparator(),
-		ggui.MenuAction("Kubernetes", "cmd+8", func() { m.Go(ui.PageKubernetes) }),
-		ggui.MenuAction(ui.T("Pods"), "cmd+9", m.ShowPods).BindEnabled(m.PodsOpen),
-		ggui.MenuAction(ui.T("Workloads"), "", func() { m.GoKube(ui.KubeWorkloads) }).BindEnabled(m.PodsOpen),
-		ggui.MenuAction(ui.T("Services"), "", func() { m.GoKube(ui.KubeServices) }).BindEnabled(m.PodsOpen),
+		ggui.MenuAction("Kubernetes", "cmd+8", act(func(u ggui.UI) { m.Go(u, ui.PageKubernetes) })),
+		ggui.MenuAction(ui.T("Pods"), "cmd+9", act(m.ShowPods)).BindEnabled(m.PodsOpen),
+		ggui.MenuAction(ui.T("Workloads"), "", act(func(u ggui.UI) { m.GoKube(u, ui.KubeWorkloads) })).BindEnabled(m.PodsOpen),
+		ggui.MenuAction(ui.T("Services"), "", act(func(u ggui.UI) { m.GoKube(u, ui.KubeServices) })).BindEnabled(m.PodsOpen),
 		ggui.MenuSeparator(),
-		ggui.MenuAction(ui.T("Image registry"), "", m.OpenRegistry),
+		ggui.MenuAction(ui.T("Image registry"), "", act(m.OpenRegistry)),
 	}
 	if ui.LabsSupported() {
-		viewItems = append(viewItems, ggui.MenuAction(ui.T("Labs"), "", func() { m.Go(ui.PageLabs) }))
+		viewItems = append(viewItems, ggui.MenuAction(ui.T("Labs"), "", act(func(u ggui.UI) { m.Go(u, ui.PageLabs) })))
 	}
-	viewItems = append(viewItems, ggui.MenuAction(ui.T("Extensions"), "", func() { m.Go(ui.PageExtensions) }).
+	viewItems = append(viewItems, ggui.MenuAction(ui.T("Extensions"), "", act(func(u ggui.UI) { m.Go(u, ui.PageExtensions) })).
 		BindEnabled(ggui.Map(m.Settings, func(s store.Settings) bool { return s.Extensions })))
 	app.SetMenu(
 		ggui.Menu(ui.T("File"),
-			ggui.MenuAction(ui.T("New Sandbox…"), "cmd+n", func() { m.NewSandbox("") }),
-			ggui.MenuAction(ui.T("Pull Image…"), "cmd+shift+p", func() { m.OpenPull("") }),
-			ggui.MenuAction(ui.T("Create Volume…"), "", m.OpenVolumeDialog),
+			ggui.MenuAction(ui.T("New Sandbox…"), "cmd+n", act(func(u ggui.UI) { m.NewSandbox(u, "") })),
+			ggui.MenuAction(ui.T("Pull Image…"), "cmd+shift+p", act(func(u ggui.UI) { m.OpenPull(u, "") })),
+			ggui.MenuAction(ui.T("Create Volume…"), "", act(m.OpenVolumeDialog)),
 			ggui.MenuSeparator(),
-			ggui.MenuAction(ui.T("Settings…"), "cmd+,", func() { m.Go(ui.PageSettings) }),
-			ggui.MenuAction(ui.T("Check for Updates…"), "", func() { m.CheckAppUpdate(false) }),
+			ggui.MenuAction(ui.T("Settings…"), "cmd+,", act(func(u ggui.UI) { m.Go(u, ui.PageSettings) })),
+			ggui.MenuAction(ui.T("Check for Updates…"), "", act(func(u ggui.UI) { m.CheckAppUpdate(u, false) })),
 		),
 		ggui.EditMenu(ggui.EditActions{}),
 		ggui.Menu(ui.T("Sandbox"),
-			ggui.MenuAction(ui.T("Open Docker"), "", m.OpenDocker),
-			ggui.MenuAction(ui.T("Start Kubernetes"), "", func() { m.CreateFromRecipe(recipes.Kubernetes); m.Go(ui.PageKubernetes) }),
+			ggui.MenuAction(ui.T("Open Docker"), "", act(m.OpenDocker)),
+			ggui.MenuAction(ui.T("Start Kubernetes"), "", act(func(u ggui.UI) {
+				m.CreateFromRecipe(u, recipes.Kubernetes)
+				m.Go(u, ui.PageKubernetes)
+			})),
 			ggui.MenuSeparator(),
-			ggui.MenuAction(ui.T("Stop All"), "", m.StopAll).BindEnabled(ggui.Map(m.TotalRunning, func(n int) bool { return n > 0 })),
+			ggui.MenuAction(ui.T("Stop All"), "", act(m.StopAll)).BindEnabled(ggui.Map(m.TotalRunning, func(n int) bool { return n > 0 })),
 		),
-		ggui.Menu("Docker", m.RecipeMenu(recipes.Docker, app.ShowFromTray)...),
-		ggui.Menu("Kubernetes", m.RecipeMenu(recipes.Kubernetes, app.ShowFromTray)...),
+		ggui.Menu("Docker", m.RecipeMenu(r, recipes.Docker, app.ShowFromTray)...),
+		ggui.Menu("Kubernetes", m.RecipeMenu(r, recipes.Kubernetes, app.ShowFromTray)...),
 		ggui.Menu(ui.T("View"), viewItems...),
 	)
 }
@@ -320,7 +358,7 @@ func installMenus(app *ggui.App, m *ui.Model) {
 // installTray puts gvx in the menu bar (macOS) or notification area
 // (Windows), for as long as the settings ask for it: the app keeps
 // sandboxes running with its window hidden.
-func installTray(app *ggui.App, m *ui.Model) {
+func installTray(b ggui.Build, app *ggui.App, m *ui.Model) {
 	if !trayAvailable() {
 		return
 	}
@@ -340,36 +378,41 @@ func installTray(app *ggui.App, m *ui.Model) {
 		}
 		return trayUpdate{name: u.Name(), downloading: u.Downloading, ready: u.Ready}
 	})
-	rebuild := func() {
+	rebuild := func(u ggui.UI) {
 		if tray == nil {
 			return
 		}
-		ui.SetLanguage(ggui.Peek(m.Lang))
-		engine, update := ggui.Peek(m.Engine), ggui.Peek(m.Update)
+		ui.SetLanguage(u.Peek(m.Lang))
+		engine, update := u.Peek(m.Engine), u.Peek(m.Update)
+		// A recipe's menu reads what it tells of as a calculation does; here
+		// it is read once, and what watches Menus builds the menu again.
+		recipeMenu := func(recipe string) []ggui.MenuItem {
+			return u.Peek(ggui.Derived(func(r ggui.Read) []ggui.MenuItem { return m.RecipeMenu(r, recipe, show) }))
+		}
 		items := []ggui.MenuItem{
 			ggui.MenuAction(ui.T("Open GVX Desktop"), "", show),
 			ggui.MenuAction(ui.EngineLine(engine), "", nil).BindEnabled(ggui.Const(false)),
 		}
 		if update.Available(engine) && !update.Installing {
-			items = append(items, ggui.MenuAction(ui.T("Update rungvx to %s", update.Name()), "", m.InstallRungv))
+			items = append(items, ggui.MenuAction(ui.T("Update rungvx to %s", update.Name()), "", act(m.InstallRungv)))
 		}
-		if tu := ggui.Peek(appUpdate); tu.name != "" {
+		if tu := u.Peek(appUpdate); tu.name != "" {
 			switch {
 			case tu.downloading:
 				items = append(items, ggui.MenuAction(ui.T("Downloading GVX Desktop %s…", tu.name), "", nil).BindEnabled(ggui.Const(false)))
 			case tu.ready:
-				items = append(items, ggui.MenuAction(ui.T("Restart to update to %s", tu.name), "", func() { show(); m.UpdateApp() }))
+				items = append(items, ggui.MenuAction(ui.T("Restart to update to %s", tu.name), "", func() { show(); ggui.RunAction(func(u ggui.UI) { m.UpdateApp(u) }) }))
 			default:
-				items = append(items, ggui.MenuAction(ui.T("Update GVX Desktop to %s", tu.name), "", func() { show(); m.UpdateApp() }))
+				items = append(items, ggui.MenuAction(ui.T("Update GVX Desktop to %s", tu.name), "", func() { show(); ggui.RunAction(func(u ggui.UI) { m.UpdateApp(u) }) }))
 			}
 		}
 		items = append(items, ggui.MenuSeparator())
-		rows := ggui.Peek(m.Rows)
+		rows := u.Peek(m.Rows)
 		running, active := 0, 0
 		for _, r := range rows {
 			id, name := r.Spec.ID, r.Spec.Name
 			label := "○ " + name
-			actions := []ggui.MenuItem{ggui.MenuAction(ui.T("Start"), "", func() { m.StartSandbox(id) })}
+			actions := []ggui.MenuItem{ggui.MenuAction(ui.T("Start"), "", act(func(u ggui.UI) { m.StartSandbox(u, id) }))}
 			if r.State.Status.Active() {
 				active++
 				label = "● " + name
@@ -381,22 +424,22 @@ func installTray(app *ggui.App, m *ui.Model) {
 				actions = nil
 				switch {
 				case r.State.Paused:
-					actions = append(actions, ggui.MenuAction(ui.T("Resume"), "", func() { m.ResumeSandbox(id) }))
+					actions = append(actions, ggui.MenuAction(ui.T("Resume"), "", act(func(u ggui.UI) { m.ResumeSandbox(u, id) })))
 				case r.State.Control:
-					actions = append(actions, ggui.MenuAction(ui.T("Pause"), "", func() { m.PauseSandbox(id) }))
+					actions = append(actions, ggui.MenuAction(ui.T("Pause"), "", act(func(u ggui.UI) { m.PauseSandbox(u, id) })))
 				}
 				actions = append(actions,
-					ggui.MenuAction(ui.T("Stop"), "", func() { m.StopSandbox(id) }),
+					ggui.MenuAction(ui.T("Stop"), "", act(func(u ggui.UI) { m.StopSandbox(u, id) })),
 					ggui.MenuAction(ui.T("Restart"), "", func() { m.RestartSandbox(id) }),
 				)
 			}
-			actions = append(actions, ggui.MenuAction(ui.T("Show Logs"), "", func() { show(); m.ShowSandbox(id, 0) }))
+			actions = append(actions, ggui.MenuAction(ui.T("Show Logs"), "", func() { show(); ggui.RunAction(func(u ggui.UI) { m.ShowSandbox(u, id, 0) }) }))
 			items = append(items, ggui.Menu(label, actions...))
 		}
-		engRunning := ggui.Peek(m.EngineRunning)
+		engRunning := u.Peek(m.EngineRunning)
 		if len(rows) == 0 {
 			if engRunning > 0 {
-				items = append(items, ggui.MenuAction(ui.TN(engRunning, "%d container running", "%d containers running"), "", func() { show(); m.ShowScope(ui.ScopeDocker) }))
+				items = append(items, ggui.MenuAction(ui.TN(engRunning, "%d container running", "%d containers running"), "", func() { show(); ggui.RunAction(func(u ggui.UI) { m.ShowScope(u, ui.ScopeDocker) }) }))
 			} else {
 				items = append(items, ggui.MenuAction(ui.T("No sandboxes"), "", nil).BindEnabled(ggui.Const(false)))
 			}
@@ -405,15 +448,15 @@ func installTray(app *ggui.App, m *ui.Model) {
 		totalActive := active + engRunning
 		items = append(items,
 			ggui.MenuSeparator(),
-			ggui.Menu("Docker", m.RecipeMenu(recipes.Docker, show)...),
-			ggui.Menu("Kubernetes", m.RecipeMenu(recipes.Kubernetes, show)...),
+			ggui.Menu("Docker", recipeMenu(recipes.Docker)...),
+			ggui.Menu("Kubernetes", recipeMenu(recipes.Kubernetes)...),
 			ggui.MenuSeparator(),
-			ggui.MenuAction(ui.T("New Sandbox…"), "", func() { show(); m.NewSandbox("") }),
-			ggui.MenuAction(ui.T("Pull Image…"), "", func() { show(); m.OpenPull("") }),
-			ggui.MenuAction(ui.T("Stop All"), "", m.StopAll).BindEnabled(ggui.Const(totalActive > 0)),
+			ggui.MenuAction(ui.T("New Sandbox…"), "", func() { show(); ggui.RunAction(func(u ggui.UI) { m.NewSandbox(u, "") }) }),
+			ggui.MenuAction(ui.T("Pull Image…"), "", func() { show(); ggui.RunAction(func(u ggui.UI) { m.OpenPull(u, "") }) }),
+			ggui.MenuAction(ui.T("Stop All"), "", act(m.StopAll)).BindEnabled(ggui.Const(totalActive > 0)),
 			ggui.MenuSeparator(),
-			ggui.MenuAction(ui.T("Settings…"), "", func() { show(); m.Go(ui.PageSettings) }),
-			ggui.MenuAction(ui.T("Quit GVX Desktop"), "", func() { quit(app, m) }),
+			ggui.MenuAction(ui.T("Settings…"), "", func() { show(); ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.PageSettings) }) }),
+			ggui.MenuAction(ui.T("Quit GVX Desktop"), "", act(func(u ggui.UI) { quit(u, app, m) })),
 		)
 		tray.SetMenu(items...)
 		if totalRunning > 0 {
@@ -425,16 +468,17 @@ func installTray(app *ggui.App, m *ui.Model) {
 		}
 	}
 	wanted := ggui.Map(m.Settings, func(s store.Settings) bool { return !s.NoTray })
-	ggui.Watch(wanted, func(on bool) {
+	b.Watch(wanted, func(u ggui.UI, on bool) ggui.Cleanup {
 		switch {
 		case on && tray == nil:
 			icon, template := trayIconConfig()
 			tray = app.AddTray(ggui.TrayConfig{Icon: icon, Template: template, Tooltip: "GVX Desktop"})
-			rebuild()
+			rebuild(u)
 		case !on && tray != nil:
 			tray.Remove()
 			tray = nil
 		}
+		return nil
 	})
 	// The menu tells of all of these, so each builds it again. Of the
 	// sandboxes it tells only names and whether they run: a line of a log
@@ -452,13 +496,34 @@ func installTray(app *ggui.App, m *ui.Model) {
 		}
 		return out
 	}).WithEqual(slices.Equal[[]entry])
-	ggui.Watch(entries, func([]entry) { rebuild() })
-	ggui.Watch(m.EngineRunning, func(int) { rebuild() })
-	ggui.Watch(m.Menus, func(ui.MenuState) { rebuild() })
-	ggui.Watch(m.Engine, func(ui.Engine) { rebuild() })
-	ggui.Watch(m.Update, func(ui.Update) { rebuild() })
-	ggui.Watch(appUpdate, func(trayUpdate) { rebuild() })
-	ggui.Watch(m.Lang, func(string) { rebuild() })
+	b.Watch(entries, func(u ggui.UI, _ []entry) ggui.Cleanup {
+		rebuild(u)
+		return nil
+	})
+	b.Watch(m.EngineRunning, func(u ggui.UI, _ int) ggui.Cleanup {
+		rebuild(u)
+		return nil
+	})
+	b.Watch(m.Menus, func(u ggui.UI, _ ui.MenuState) ggui.Cleanup {
+		rebuild(u)
+		return nil
+	})
+	b.Watch(m.Engine, func(u ggui.UI, _ ui.Engine) ggui.Cleanup {
+		rebuild(u)
+		return nil
+	})
+	b.Watch(m.Update, func(u ggui.UI, _ ui.Update) ggui.Cleanup {
+		rebuild(u)
+		return nil
+	})
+	b.Watch(appUpdate, func(u ggui.UI, _ trayUpdate) ggui.Cleanup {
+		rebuild(u)
+		return nil
+	})
+	b.Watch(m.Lang, func(u ggui.UI, _ string) ggui.Cleanup {
+		rebuild(u)
+		return nil
+	})
 }
 
 // trayIconConfig picks the tray icon image and template flag for the host OS.

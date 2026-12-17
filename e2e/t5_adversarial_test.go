@@ -471,12 +471,12 @@ func main() {
 	}
 
 	p, m := e2e4StartProbeUIWithManager(t, dataDir, mgr, true, ggui.Sz(1200, 800))
-	m.Go(ui.ExtensionPage("t5-ui-sess", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.ExtensionPage("t5-ui-sess", "main")) })
 	e2e4WaitSemantics(t, p, 8*time.Second, func(sem *ggui.SemTree) bool {
 		return e2e4SemContains(sem, "t5-v1-stale-banner")
 	})
 
-	m.UninstallExtension("t5-ui-sess", true)
+	ggui.RunAction(func(u ggui.UI) { m.UninstallExtension(u, "t5-ui-sess", true) })
 	e2e4WaitSemantics(t, p, 8*time.Second, func(sem *ggui.SemTree) bool {
 		_, stillInstalled := e2e4FindExtInfo(mgr, "t5-ui-sess")
 		return !stillInstalled && !e2e4SemContains(sem, "t5-v1-stale-banner")
@@ -500,7 +500,7 @@ func main() {
 		t.Fatalf("AllowAndBuild(v2): %v", err)
 	}
 
-	m.Go(ui.ExtensionPage("t5-ui-sess", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.ExtensionPage("t5-ui-sess", "main")) })
 	e2e4WaitSemantics(t, p, 8*time.Second, func(sem *ggui.SemTree) bool {
 		return e2e4SemContains(sem, "t5-v2-clean-banner") && !e2e4SemContains(sem, "t5-v1-stale-banner")
 	})

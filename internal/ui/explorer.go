@@ -19,39 +19,42 @@ import (
 // explorerDialog is the unified image explorer: browse files and preview
 // contents, inspect layer history, and read the full configuration JSON.
 func explorerDialog(m *Model) ggui.Widget {
-	// Release open layer files and cancel background indexing when the dialog
-	// closes (via Escape, scrim click or close button).
-	ggui.Watch(m.ExploreOpen, func(open bool) {
-		if !open {
-			m.explorer.close()
-		}
+	return ggui.Component(func(b ggui.Build) ggui.Widget {
+		// Release open layer files and cancel background indexing when the dialog
+		// closes (via Escape, scrim click or close button).
+		b.Watch(m.ExploreOpen, func(_ ggui.UI, open bool) ggui.Cleanup {
+			if !open {
+				m.explorer.close()
+			}
+			return nil
+		})
+		head := widget.Padding(widget.Row(
+			widget.Flexible(ui.HeadingOf(m.ExploreTitle).Size(17).NoWrap().Ellipsis()),
+			ggui.View(m.ExploreSource, func(src string) ggui.Widget {
+				if src == "" {
+					return ggui.Empty()
+				}
+				return ui.Badge(src).Outline()
+			}),
+			ui.CaptionOf(ggui.Map(m.ExploreLayers, func(ls []imagefs.Layer) string {
+				if len(ls) == 0 {
+					return ""
+				}
+				return trn(len(ls), "%d layer", "%d layers")
+			})).Size(12).NoWrap(),
+		).Gap(8).Align(widget.AlignCenter), 0, 32, 0, 0)
+
+		tabs := ui.Tabs(m.ExploreTab,
+			ui.Tab(tr("Files"), widget.Padding(explorerFilesView(m), 10, 0, 0, 0)),
+			ui.Tab(tr("Layers"), widget.Padding(explorerLayersView(m), 10, 0, 0, 0)),
+			ui.Tab(tr("Inspect"), widget.Padding(
+				ui.CodeBlockOf(m.ExploreInspect).Language("json").Height(470).LineNumbers(true),
+				10, 0, 0, 0)),
+		).Line().Name(tr("Image explorer"))
+
+		return presented(m.ExploreOpen, ui.Dialog("", widget.Column(head, tabs).Gap(10).Stretch()).
+			Width(960).Name(tr("Image explorer")).CloseButton(true))
 	})
-	head := widget.Padding(widget.Row(
-		widget.Flexible(ui.HeadingOf(m.ExploreTitle).Size(17).NoWrap().Ellipsis()),
-		ggui.View(m.ExploreSource, func(src string) ggui.Widget {
-			if src == "" {
-				return ggui.Empty()
-			}
-			return ui.Badge(src).Outline()
-		}),
-		ui.CaptionOf(ggui.Map(m.ExploreLayers, func(ls []imagefs.Layer) string {
-			if len(ls) == 0 {
-				return ""
-			}
-			return trn(len(ls), "%d layer", "%d layers")
-		})).Size(12).NoWrap(),
-	).Gap(8).Align(widget.AlignCenter), 0, 32, 0, 0)
-
-	tabs := ui.Tabs(m.ExploreTab,
-		ui.Tab(tr("Files"), widget.Padding(explorerFilesView(m), 10, 0, 0, 0)),
-		ui.Tab(tr("Layers"), widget.Padding(explorerLayersView(m), 10, 0, 0, 0)),
-		ui.Tab(tr("Inspect"), widget.Padding(
-			ui.CodeBlockOf(m.ExploreInspect).Language("json").Height(470).LineNumbers(true),
-			10, 0, 0, 0)),
-	).Line().Name(tr("Image explorer"))
-
-	return ui.Dialog(m.ExploreOpen, widget.Column(head, tabs).Gap(10).Stretch()).
-		Width(960).Name(tr("Image explorer")).CloseButton(true)
 }
 
 func explorerFilesView(m *Model) ggui.Widget {
@@ -60,11 +63,11 @@ func explorerFilesView(m *Model) ggui.Widget {
 		err     string
 		note    string
 	}
-	state := ggui.Derived(func() viewState {
+	state := ggui.Derived(func(r ggui.Read) viewState {
 		return viewState{
-			loading: m.ExploreLoading.Get(),
-			err:     m.ExploreErr.Get(),
-			note:    m.ExploreFilesNote.Get(),
+			loading: r.Get(m.ExploreLoading),
+			err:     r.Get(m.ExploreErr),
+			note:    r.Get(m.ExploreFilesNote),
 		}
 	})
 	return ggui.View(state, func(s viewState) ggui.Widget {
@@ -90,7 +93,7 @@ func explorerFilesView(m *Model) ggui.Widget {
 				return ggui.Empty()
 			}
 			return ui.Alert(tr("Could not open folder"), err).Destructive().Icon(icons.Alert).
-				Action(ui.Button(tr("Retry"), func() { m.ExploreOpenDir(ggui.Peek(m.ExplorePath)) }).Outline().Size(ui.ButtonExtraSmall))
+				Action(ui.Button(tr("Retry"), func(u ggui.UI) { m.ExploreOpenDir(u, u.Peek(m.ExplorePath)) }).Outline().Size(ui.ButtonExtraSmall))
 		})
 		return widget.Column(
 			explorerNavBar(m),
@@ -98,7 +101,7 @@ func explorerFilesView(m *Model) ggui.Widget {
 			widget.Box(
 				ui.Resizable(m.ExploreSplit, explorerDirPane(m), explorerPreviewPane(m)).
 					WithHandle().MinSizes(280, 280).Name(tr("Image explorer")),
-			).Height(explorerPaneHeight).Radius(8).Border(1, colorBorder).Clip(),
+			).Height(explorerPaneHeight).Radius(8).Outline(1, colorBorder).Clip(),
 		).Gap(10).Stretch()
 	})
 }
@@ -109,18 +112,18 @@ func explorerNavBar(m *Model) ggui.Widget {
 
 	crumbs := ggui.View(m.ExplorePath, func(p string) ggui.Widget {
 		p = imagefs.CleanPath(p)
-		items := []ui.BreadcrumbEntry{ui.Crumb("/", func() { m.ExploreOpenDir("/") })}
+		items := []ui.BreadcrumbEntry{ui.Crumb("/", func() { ggui.RunAction(func(u ggui.UI) { m.ExploreOpenDir(u, "/") }) })}
 		if p != "/" {
 			parts := strings.Split(strings.Trim(p, "/"), "/")
 			var cur strings.Builder
 			for i, seg := range parts {
 				cur.WriteString("/" + seg)
 				target := cur.String()
-				var onTap func()
+				var onTap func(ggui.UI)
 				if i < len(parts)-1 {
-					onTap = func() { m.ExploreOpenDir(target) }
+					onTap = func(u ggui.UI) { m.ExploreOpenDir(u, target) }
 				}
-				items = append(items, ui.Crumb(seg, onTap))
+				items = append(items, ui.Crumb(seg, func() { ggui.RunAction(onTap) }))
 			}
 		}
 		return ui.Breadcrumb(items...).Separator("/").Max(5).Name(tr("Path"))
@@ -137,7 +140,7 @@ func explorerNavBar(m *Model) ggui.Widget {
 			return ggui.Empty()
 		}
 		allOpts := append([]int{0}, opts...)
-		pick := ggui.Bind(m.ExploreLayer.Get, m.ExploreSetLayer)
+		pick := ggui.Bind(get(m.ExploreLayer), m.ExploreSetLayer)
 		return ui.Select(pick).Options(allOpts).Format(func(v int) string {
 			if v == 0 {
 				return tr("All layers")
@@ -147,7 +150,7 @@ func explorerNavBar(m *Model) ggui.Widget {
 	})
 
 	clearQuery := ggui.If(ggui.Map(m.ExploreQuery, func(q string) bool { return q != "" }), func() ggui.Widget {
-		return iconButton(lucide.X, tr("Clear the filter"), func() { m.ExploreQuery.Set("") })
+		return iconButton(lucide.X, tr("Clear the filter"), func(u ggui.UI) { u.Set(m.ExploreQuery, "") })
 	})
 	filter := widget.Row(
 		widget.Box(ui.TextField(m.ExploreQuery).Placeholder(tr("Filter files…")).Name(tr("Filter files"))).Width(180),
@@ -177,11 +180,11 @@ func explorerDirPane(m *Model) ggui.Widget {
 		layer    bool
 		hasQuery bool
 	}
-	list := ggui.View(ggui.Derived(func() dirListState {
+	list := ggui.View(ggui.Derived(func(r ggui.Read) dirListState {
 		return dirListState{
-			entries:  visible.Get(),
-			layer:    showLayer.Get(),
-			hasQuery: strings.TrimSpace(m.ExploreQuery.Get()) != "",
+			entries:  r.Get(visible),
+			layer:    r.Get(showLayer),
+			hasQuery: strings.TrimSpace(r.Get(m.ExploreQuery)) != "",
 		}
 	}).WithEqual(nil), func(v dirListState) ggui.Widget {
 		if len(v.entries) == 0 {
@@ -246,17 +249,17 @@ func explorerEntryRow(m *Model, e imagefs.Entry, showLayer bool) ggui.Widget {
 	})
 	return widget.Tap(
 		widget.AnimatedBox(content).Pad(5, 8).Radius(6).BindFill(fill).Duration(hoverDuration),
-		func() { m.ExploreSelectEntry(e) },
-	).OnHover(hover.Set).Cursor(ggui.CursorShapePointer)
+		func(u ggui.UI) { m.ExploreSelectEntry(u, e) },
+	).OnHover(act1(set(hover))).Cursor(ggui.CursorShapePointer)
 }
 
 func explorerPreviewPane(m *Model) ggui.Widget {
 	body := ggui.View(m.ExplorePreview, func(p FilePreview) ggui.Widget {
 		if !p.HasEntry {
-			count := ui.CaptionOf(ggui.Derived(func() string {
-				dir := m.ExplorePath.Get()
-				all := m.ExploreEntries.Get()
-				q := m.ExploreQuery.Get()
+			count := ui.CaptionOf(ggui.Derived(func(r ggui.Read) string {
+				dir := r.Get(m.ExplorePath)
+				all := r.Get(m.ExploreEntries)
+				q := r.Get(m.ExploreQuery)
 				if strings.TrimSpace(q) != "" {
 					shown := filterExploreEntries(all, q)
 					return fmt.Sprintf("%s · %s", dir, showing(len(shown), len(all)))
@@ -280,7 +283,7 @@ func explorerPreviewPane(m *Model) ggui.Widget {
 		header := widget.Column(
 			widget.Row(
 				widget.Expanded(widget.Text(path.Base(e.Path)).Size(13).Weight(ggui.WeightSemibold).NoWrap().Ellipsis()),
-				tip(iconButton(lucide.Copy, tr("Copy path"), func() { m.Copy(e.Path, e.Path) }), tr("Copy path")),
+				tip(iconButton(lucide.Copy, tr("Copy path"), func(u ggui.UI) { m.Copy(u, e.Path, e.Path) }), tr("Copy path")),
 			).Gap(6).Align(widget.AlignCenter),
 			ui.Mono(e.Path).Size(11).Color(colorGray).NoWrap().Ellipsis(),
 			ui.Caption(meta).Size(11).NoWrap().Ellipsis(),
@@ -307,7 +310,7 @@ func explorerPreviewPane(m *Model) ggui.Widget {
 				kvText(tr("Target"), e.Target),
 				kvText(tr("Resolved"), imagefs.ResolveSymlink(e.Path, e.Target)),
 				widget.Row(
-					ui.Button(tr("Follow link"), func() { m.ExploreFollowSymlink(e) }).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.CornerDownRight, 14)),
+					ui.Button(tr("Follow link"), func(u ggui.UI) { m.ExploreFollowSymlink(u, e) }).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.CornerDownRight, 14)),
 				),
 			).Gap(10).Stretch()
 		}
@@ -353,10 +356,10 @@ func explorerLayersView(m *Model) ggui.Widget {
 		loading bool
 		err     string
 	}
-	state := ggui.Derived(func() layerState {
+	state := ggui.Derived(func(r ggui.Read) layerState {
 		return layerState{
-			loading: m.ExploreLoading.Get(),
-			err:     m.ExploreErr.Get(),
+			loading: r.Get(m.ExploreLoading),
+			err:     r.Get(m.ExploreErr),
 		}
 	})
 	return ggui.View(state, func(s layerState) ggui.Widget {
@@ -381,9 +384,9 @@ func explorerLayersView(m *Model) ggui.Widget {
 				if layer.Size > 0 {
 					sizeText = formatBytes(layer.Size)
 				}
-				var act ggui.Widget = widget.Box().Width(74)
+				var act ggui.Widget = widget.EmptyBox().Width(74)
 				if layer.HasFiles {
-					act = ui.Button(tr("Browse"), func() { m.ExploreBrowseLayer(layer.Index) }).Outline().Size(ui.ButtonExtraSmall)
+					act = ui.Button(tr("Browse"), func(u ggui.UI) { m.ExploreBrowseLayer(u, layer.Index) }).Outline().Size(ui.ButtonExtraSmall)
 				}
 				metaParts := []string{}
 				if d := imagefs.ShortDigest(layer.Digest); d != "" && d != "<missing>" {
@@ -404,7 +407,7 @@ func explorerLayersView(m *Model) ggui.Widget {
 					widget.Expanded(widget.Column(col...).Gap(2)),
 					widget.Box(ui.Caption(sizeText).Size(12).NoWrap()).Width(72),
 					act,
-				).Gap(10).Align(widget.AlignCenter)).Pad(8, 10).Radius(6).Border(1, colorBorder)
+				).Gap(10).Align(widget.AlignCenter)).Pad(8, 10).Radius(6).Outline(1, colorBorder)
 			}
 			return widget.Box(widget.Scroll(widget.Column(rows...).Gap(6).Stretch()).FadeEdges(8)).Height(470)
 		})

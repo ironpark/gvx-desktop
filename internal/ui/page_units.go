@@ -29,8 +29,8 @@ type unitListing struct {
 // containers, the cluster's nodes, and the engines the app keeps for
 // those. What runs in the cluster, its pods, is the Kubernetes page's. The chosen row's details come up in a sheet under the list.
 func sandboxesPage(m *Model) ggui.Widget {
-	listing := ggui.Derived(func() unitListing {
-		rows, counts := listUnits(m.unitsQuery())
+	listing := ggui.Derived(func(r ggui.Read) unitListing {
+		rows, counts := listUnits(m.unitsQuery(r))
 		return unitListing{rows: rows, counts: counts}
 	}).WithEqual(nil)
 	rows := ggui.Map(listing, func(l unitListing) []unit { return l.rows }).WithEqual(nil)
@@ -51,8 +51,8 @@ func sandboxesPage(m *Model) ggui.Widget {
 		return out
 	}).WithEqual(nil)
 
-	summary := ggui.Derived(func() string {
-		c := sandboxCounts(m)
+	summary := ggui.Derived(func(r ggui.Read) string {
+		c := sandboxCounts(r, m)
 		if c.total == 0 {
 			return ""
 		}
@@ -60,10 +60,10 @@ func sandboxesPage(m *Model) ggui.Widget {
 	})
 	list := widget.Column(
 		pageTitleBar(tr("Sandboxes"), summary,
-			ui.Button(tr("New sandbox"), func() { m.NewSandbox("") }).Size(ui.ButtonSmall).Icon(glyph(lucide.Plus, 14)),
+			ui.Button(tr("New sandbox"), func(u ggui.UI) { m.NewSandbox(u, "") }).Size(ui.ButtonSmall).Leading(glyph(lucide.Plus, 14)),
 		),
 		unitsBar(m, listing),
-		unitsBulkBar(m, checkedRows, func() { clearSelection(checked) }),
+		unitsBulkBar(m, checkedRows, func(u ggui.UI) { clearSelection(u, checked) }),
 		unitsNotices(m),
 		widget.Expanded(ggui.View(unitsStateOf(m, rows), func(s unitsState) ggui.Widget {
 			switch s {
@@ -71,7 +71,7 @@ func sandboxesPage(m *Model) ggui.Widget {
 				return widget.Center(ui.EmptyState(tr("No sandboxes"), tr("A sandbox runs one OCI image in its own unprivileged process. Create one, or open Docker or Kubernetes.")).
 					Media(glyph(lucide.Box, 32).Color(colorGray)).
 					Action(widget.Row(
-						ui.Button(tr("New sandbox"), func() { m.NewSandbox("") }).Icon(glyph(lucide.Plus, 16)),
+						ui.Button(tr("New sandbox"), func(u ggui.UI) { m.NewSandbox(u, "") }).Leading(glyph(lucide.Plus, 16)),
 						ui.Button("Docker", m.OpenDocker).Outline(),
 					).Gap(8)))
 			case unitsNoDocker:
@@ -82,10 +82,10 @@ func sandboxesPage(m *Model) ggui.Widget {
 			case unitsFiltered:
 				return widget.Center(widget.Column(
 					ui.Caption(tr("No sandboxes match the current filter.")),
-					ui.Button(tr("Clear filter"), func() {
-						m.Query.Set("")
-						m.SandboxStatus.Set("all")
-						m.Scope.Set(ScopeAll)
+					ui.Button(tr("Clear filter"), func(u ggui.UI) {
+						u.Set(m.Query, "")
+						u.Set(m.SandboxStatus, "all")
+						u.Set(m.Scope, ScopeAll)
 					}).Outline().Size(ui.ButtonExtraSmall),
 				).Gap(10).Align(widget.AlignCenter))
 			}
@@ -95,7 +95,7 @@ func sandboxesPage(m *Model) ggui.Widget {
 
 	// The details rise over the list's end, and a row opened while they are
 	// down to their head brings them back up.
-	open := ggui.Derived(func() bool { return m.openUnit() != "" })
+	open := ggui.Derived(func(r ggui.Read) bool { return m.openUnit(r) != "" })
 	return sheetOverlay(m, list, unitSheet(m), open)
 }
 
@@ -112,17 +112,17 @@ const (
 )
 
 func unitsStateOf(m *Model, rows ggui.Readable[[]unit]) ggui.Readable[unitsState] {
-	return ggui.Derived(func() unitsState {
-		if len(rows.Get()) > 0 {
+	return ggui.Derived(func(r ggui.Read) unitsState {
+		if len(r.Get(rows)) > 0 {
 			return unitsListed
 		}
-		switch scope := m.Scope.Get(); {
-		case scope == ScopeDocker && !m.ContainersOpen.Get():
+		switch scope := r.Get(m.Scope); {
+		case scope == ScopeDocker && !r.Get(m.ContainersOpen):
 			return unitsNoDocker
-		case scope == ScopeKubernetes && !m.PodsOpen.Get():
+		case scope == ScopeKubernetes && !r.Get(m.PodsOpen):
 			return unitsNoKubernetes
 		}
-		if len(m.Specs.Get()) == 0 && (!m.ContainersOpen.Get() || len(m.DockerContainers.Get().Items) == 0) {
+		if len(r.Get(m.Specs)) == 0 && (!r.Get(m.ContainersOpen) || len(r.Get(m.DockerContainers).Items) == 0) {
 			return unitsNone
 		}
 		return unitsFiltered
@@ -150,11 +150,11 @@ func unitsNotices(m *Model) ggui.Widget {
 			widget.Expanded(ui.Caption(n.text).Size(12).NoWrap().Ellipsis()),
 		).Gap(8).Align(widget.AlignCenter)).Pad(7, 20), ui.Divider()).Stretch()
 	}
-	docker := ggui.Derived(func() notice {
-		if s := m.Scope.Get(); (s != ScopeAll && s != ScopeDocker) || !m.ContainersOpen.Get() {
+	docker := ggui.Derived(func(r ggui.Read) notice {
+		if s := r.Get(m.Scope); (s != ScopeAll && s != ScopeDocker) || !r.Get(m.ContainersOpen) {
 			return notice{}
 		}
-		l := m.DockerContainers.Get()
+		l := r.Get(m.DockerContainers)
 		switch {
 		case l.Err != "":
 			return notice{title: tr("Could not reach the sandbox engine"), text: l.Err}
@@ -186,14 +186,14 @@ func unitsBar(m *Model, listing ggui.Readable[unitListing]) ggui.Widget {
 	for i, scope := range options {
 		tabs[i] = ui.Tab(scopeTitle(scope), nil).Header(tabHead(scopeTitle(scope), countOf(scope)))
 	}
-	scope := ggui.Bind(func() int { return max(slices.Index(options, m.Scope.Get()), 0) },
-		func(i int) { m.Scope.Set(options[i]) })
+	scope := ggui.Bind(func(r ggui.Read) int { return max(slices.Index(options, r.Get(m.Scope)), 0) },
+		func(u ggui.UI, i int) { u.Set(m.Scope, options[i]) })
 
-	running := ggui.Bind(func() bool { return m.SandboxStatus.Get() == "running" }, func(on bool) {
+	running := ggui.Bind(func(r ggui.Read) bool { return r.Get(m.SandboxStatus) == "running" }, func(u ggui.UI, on bool) {
 		if on {
-			m.SandboxStatus.Set("running")
+			u.Set(m.SandboxStatus, "running")
 		} else {
-			m.SandboxStatus.Set("all")
+			u.Set(m.SandboxStatus, "all")
 		}
 	})
 	runningToggle := compactToggle(running, false, tr("Running only"), tr("Running only"), func(active bool) ggui.Widget {
@@ -223,7 +223,7 @@ func unitsBar(m *Model, listing ggui.Readable[unitListing]) ggui.Widget {
 }
 
 // unitsBulkBar is what is done to the ticked rows together, while any is.
-func unitsBulkBar(m *Model, checked ggui.Readable[[]unit], clear func()) ggui.Widget {
+func unitsBulkBar(m *Model, checked ggui.Readable[[]unit], clear func(ggui.UI)) ggui.Widget {
 	type picked struct {
 		sandboxes  []string
 		containers []dockerapi.Container
@@ -249,32 +249,36 @@ func unitsBulkBar(m *Model, checked ggui.Readable[[]unit], clear func()) ggui.Wi
 	count := ggui.Map(checked, func(rows []unit) int { return len(rows) })
 	busy := ggui.Map(m.BusyOps, func(b map[string]bool) bool { return b["ctr:bulk"] })
 	// Each kind is done with its own, and the ticks go once both are.
-	both := func(sandboxes func(ids []string, done func()), containers func(items []dockerapi.Container, done func())) {
-		p := ggui.Peek(pick)
+	both := func(u ggui.UI, sandboxes func(u ggui.UI, ids []string, done func(ggui.UI)), containers func(u ggui.UI, items []dockerapi.Container, done func(ggui.UI))) {
+		p := u.Peek(pick)
 		if len(p.sandboxes) > 0 {
-			sandboxes(p.sandboxes, clear)
+			sandboxes(u, p.sandboxes, clear)
 		}
 		if len(p.containers) > 0 {
-			containers(p.containers, clear)
+			containers(u, p.containers, clear)
 		}
 	}
 	return ggui.If(ggui.Map(count, func(n int) bool { return n > 0 }), func() ggui.Widget {
 		return widget.Box(bulkActionStrip(count, clear,
-			ui.Button(tr("Start"), func() {
-				both(m.BulkStartSandboxes, func(items []dockerapi.Container, done func()) { m.BulkContainerAction("start", items, done) })
-			}).Outline().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.Play, 13)).
+			ui.Button(tr("Start"), func(u ggui.UI) {
+				both(u, m.BulkStartSandboxes, func(u ggui.UI, items []dockerapi.Container, done func(ggui.UI)) {
+					m.BulkContainerAction(u, "start", items, done)
+				})
+			}).Outline().Size(ui.ButtonExtraSmall).Leading(glyph(lucide.Play, 13)).
 				BindDisabled(ggui.Combine(pick, busy, func(p picked, busy bool) bool { return !p.canStart || busy })),
-			ui.Button(tr("Stop"), func() {
-				both(m.BulkStopSandboxes, func(items []dockerapi.Container, done func()) { m.BulkContainerAction("stop", items, done) })
-			}).Outline().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.Square, 13)).
+			ui.Button(tr("Stop"), func(u ggui.UI) {
+				both(u, m.BulkStopSandboxes, func(u ggui.UI, items []dockerapi.Container, done func(ggui.UI)) {
+					m.BulkContainerAction(u, "stop", items, done)
+				})
+			}).Outline().Size(ui.ButtonExtraSmall).Leading(glyph(lucide.Square, 13)).
 				BindDisabled(ggui.Combine(pick, busy, func(p picked, busy bool) bool { return !p.canStop || busy })),
 			ggui.If(ggui.Map(pick, func(p picked) bool { return len(p.sandboxes) > 0 }), func() ggui.Widget {
-				return ui.Button(tr("Delete…"), func() { m.AskDeleteSandboxes(ggui.Peek(pick).sandboxes, clear) }).
-					Destructive().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.Trash, 13))
+				return ui.Button(tr("Delete…"), func(u ggui.UI) { m.AskDeleteSandboxes(u, u.Peek(pick).sandboxes, clear) }).
+					Destructive().Size(ui.ButtonExtraSmall).Leading(glyph(lucide.Trash, 13))
 			}),
 			ggui.If(ggui.Map(pick, func(p picked) bool { return len(p.containers) > 0 }), func() ggui.Widget {
-				return ui.Button(tr("Remove…"), func() { m.AskRemoveContainers(ggui.Peek(pick).containers, clear) }).
-					Destructive().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.Trash, 13)).BindDisabled(busy)
+				return ui.Button(tr("Remove…"), func(u ggui.UI) { m.AskRemoveContainers(u, u.Peek(pick).containers, clear) }).
+					Destructive().Size(ui.ButtonExtraSmall).Leading(glyph(lucide.Trash, 13)).BindDisabled(busy)
 			}),
 		)).Pad(0, 12, 8, 16)
 	})
@@ -395,7 +399,7 @@ func unitsTable(m *Model, rows ggui.Readable[[]unit], checked *ggui.StateValue[m
 	nav := &rowNav{}
 	step := func(key string) func(int) {
 		return func(by int) {
-			all := ggui.Peek(rows)
+			all := snapshot(rows)
 			at := slices.IndexFunc(all, func(u unit) bool { return u.key() == key })
 			for i := at + by; at >= 0 && i >= 0 && i < len(all); i += by {
 				if all[i].Kind != unitHead {
@@ -407,7 +411,7 @@ func unitsTable(m *Model, rows ggui.Readable[[]unit], checked *ggui.StateValue[m
 	}
 
 	head := func(title, key string, right bool) ggui.Widget {
-		return sortHead(title, key, right, m.UnitSort, func() { m.ToggleUnitSort(key) })
+		return sortHead(title, key, right, m.UnitSort, func(u ggui.UI) { m.ToggleUnitSort(u, key) })
 	}
 	heads := listHeadWidgets(listGutter, unitCols, ticks.Header,
 		head(tr("Name"), UnitSortName, false),
@@ -422,11 +426,12 @@ func unitsTable(m *Model, rows ggui.Readable[[]unit], checked *ggui.StateValue[m
 		dimText(""),
 	)
 
-	list := widget.EachKeyed(rows, unit.key, func(it widget.EachItem[unit]) ggui.Widget {
-		r, u := it.Value, it.Initial()
+	list := widget.EachKeyed(rows, unit.key, func(_ ggui.Build, _ string, it ggui.Source[unit]) ggui.Widget {
+		r, u := it, snapshot(it)
 		key := u.key()
 		if u.Kind == unitHead {
-			return unitHeadRow(m, r, ggui.Map(it.Index, func(i int) bool { return i == 0 }))
+			first := ggui.Map(rows, func(rows []unit) bool { return len(rows) > 0 && rows[0].key() == key })
+			return unitHeadRow(m, r, first)
 		}
 		if u.Kind == unitProject {
 			return unitProjectRow(m, r).Nav(nav, key, step(key))
@@ -442,9 +447,9 @@ func unitsTable(m *Model, rows ggui.Readable[[]unit], checked *ggui.StateValue[m
 			number(ggui.Map(usage(u.Kind, r), func(v usageView) string { return v.NetShort })),
 			quietText(uptimeOf(u.Kind, r)),
 		)
-		row := listRow(u.name(), cells, func() { m.OpenUnit(key) }).
+		row := listRow(u.name(), cells, func(u ggui.UI) { m.OpenUnit(u, key) }).
 			Named(ggui.Map(r, unit.name)).
-			Selected(ggui.Derived(func() bool { return m.openUnit() == key })).
+			Selected(ggui.Derived(func(r ggui.Read) bool { return m.openUnit(r) == key })).
 			Actions(unitActions(m, u.Kind, r)).
 			Nav(nav, key, step(key))
 		if tickable(u) {
@@ -502,7 +507,7 @@ func dockerUptime(c dockerapi.Container) string {
 
 // foldArrow is the arrow that folds what is under a row away: down while
 // it shows, right while it is folded.
-func foldArrow(folded ggui.Readable[bool], name func(folded bool) string, toggle func()) ggui.Widget {
+func foldArrow(folded ggui.Readable[bool], name func(folded bool) string, toggle func(ggui.UI)) ggui.Widget {
 	return ggui.View(folded, func(folded bool) ggui.Widget {
 		g := lucide.ChevronDown
 		if folded {
@@ -549,14 +554,14 @@ func unitIcon(u unit) *icons.Glyph {
 // unitHeadRow is a source's head: its name and how many it has, with the
 // arrow that folds its rows away. A line parts it from the source before.
 func unitHeadRow(m *Model, r ggui.Readable[unit], first ggui.Readable[bool]) ggui.Widget {
-	scope := ggui.Peek(r).Scope
+	scope := snapshot(r).Scope
 	folded := ggui.Map(r, func(u unit) bool { return u.Folded })
 	arrow := foldArrow(folded, func(folded bool) string {
 		if folded {
 			return tr("Unfold %s", scopeTitle(scope))
 		}
 		return tr("Fold %s", scopeTitle(scope))
-	}, func() { m.ToggleSource(scope) })
+	}, func(u ggui.UI) { m.ToggleSource(u, scope) })
 	count := ggui.View(ggui.Map(r, func(u unit) [2]int { return [2]int{u.Running, u.Total} }), func(n [2]int) ggui.Widget {
 		return tip(dimText(itoa(n[1])), tr("%d of %d running", n[0], n[1]))
 	})
@@ -564,11 +569,11 @@ func unitHeadRow(m *Model, r ggui.Readable[unit], first ggui.Readable[bool]) ggu
 		scopeIcon(scope, 15),
 		widget.Text(scopeTitle(scope)).Size(13).Weight(ggui.WeightSemibold).NoWrap(),
 		count,
-	).Gap(8).Align(widget.AlignCenter), func() { m.ToggleSource(scope) }).
+	).Gap(8).Align(widget.AlignCenter), func(u ggui.UI) { m.ToggleSource(u, scope) }).
 		Height(groupHeadH).Lead(arrow)
 	line := ggui.View(first, func(first bool) ggui.Widget {
 		if first {
-			return widget.Box().Height(4)
+			return widget.EmptyBox().Height(4)
 		}
 		return widget.Box(hairline()).Pad(6, 0, 4, 0)
 	})
@@ -579,7 +584,7 @@ func unitHeadRow(m *Model, r ggui.Readable[unit], first ggui.Readable[bool]) ggu
 // its containers come to together, with the arrow that folds them away
 // under it and what is done to them all at its end.
 func unitProjectRow(m *Model, r ggui.Readable[unit]) *listRowWidget {
-	u := ggui.Peek(r)
+	u := snapshot(r)
 	project, key := u.Project, u.key()
 	members := ggui.Map(r, func(u unit) []dockerapi.Container { return u.Members }).
 		WithEqual(func(a, b []dockerapi.Container) bool { return slices.EqualFunc(a, b, dockerapi.Container.Equal) })
@@ -588,7 +593,7 @@ func unitProjectRow(m *Model, r ggui.Readable[unit]) *listRowWidget {
 			return tr("Unfold %s", project)
 		}
 		return tr("Fold %s", project)
-	}, func() { m.ToggleSource(key) })
+	}, func(uc ggui.UI) { m.ToggleSource(uc, key) })
 	usage := ggui.Combine(members, m.ContainerUsage, func(list []dockerapi.Container, all map[string]Usage) usageView {
 		return usageOf(projectUsage(list, all))
 	})
@@ -604,7 +609,7 @@ func unitProjectRow(m *Model, r ggui.Readable[unit]) *listRowWidget {
 	cells := listCells(unitCols,
 		widget.Row(
 			glyph(lucide.Boxes, 14).Color(colorGray),
-			widget.Box().Width(7),
+			widget.EmptyBox().Width(7),
 			widget.Flexible(ui.OverflowTooltip(widget.Text(project).Size(13).Weight(ggui.WeightSemibold).NoWrap().Ellipsis())),
 		).Align(widget.AlignCenter),
 		quietText(ggui.Map(r, unit.source)),
@@ -621,15 +626,15 @@ func unitProjectRow(m *Model, r ggui.Readable[unit]) *listRowWidget {
 		members []dockerapi.Container
 		busy    bool
 	}
-	actions := ggui.View(ggui.Derived(func() state {
-		return state{members.Get(), m.BusyOps.Get()["proj:"+project]}
+	actions := ggui.View(ggui.Derived(func(r ggui.Read) state {
+		return state{r.Get(members), r.Get(m.BusyOps)["proj:"+project]}
 	}).WithEqual(func(a, b state) bool {
 		return a.busy == b.busy && slices.EqualFunc(a.members, b.members, dockerapi.Container.Equal)
 	}), func(s state) ggui.Widget {
 		row := containerRow{Project: project, Head: true, Members: s.members}
 		return widget.Row(projectQuickAction(m, row, s.busy), projectMenu(m, row)).Gap(2)
 	})
-	return listRow(tr("Compose project %s", project), cells, func() { m.ToggleSource(key) }).
+	return listRow(tr("Compose project %s", project), cells, func(uc ggui.UI) { m.ToggleSource(uc, key) }).
 		Lead(arrow).
 		Actions(actions)
 }
@@ -637,26 +642,26 @@ func unitProjectRow(m *Model, r ggui.Readable[unit]) *listRowWidget {
 // unitName is the first cell of a row: its name, set in under what holds
 // it, and what there is to mark about it.
 func unitName(m *Model, r ggui.Readable[unit]) ggui.Widget {
-	u := ggui.Peek(r)
+	u := snapshot(r)
 	name := widget.TextOf(ggui.Map(r, unit.name)).Size(13).Weight(ggui.WeightMedium).NoWrap().Ellipsis()
 	ic := colorGray
 	if u.Kind == unitPod {
 		ic = colorDim
 	}
 	cells := []ggui.Widget{
-		widget.Box().Width(float64(u.Depth) * 18),
+		widget.EmptyBox().Width(float64(u.Depth) * 18),
 		glyph(unitIcon(u), 14).Color(ic),
-		widget.Box().Width(7),
+		widget.EmptyBox().Width(7),
 		widget.Flexible(name),
 	}
 	switch {
 	case u.Kind == unitContainer:
 		// How the engine runs it, where that is not the usual way.
 		ctr := ggui.Map(r, func(u unit) dockerapi.Container { return u.C }).WithEqual(dockerapi.Container.Equal)
-		runtime := ggui.Derived(func() runtimeBadgeView {
-			return containerRuntimeBadgeView(ctr.Get(), m.EngineContainerRuntimes.Get())
+		runtime := ggui.Derived(func(r ggui.Read) runtimeBadgeView {
+			return containerRuntimeBadgeView(r.Get(ctr), r.Get(m.EngineContainerRuntimes))
 		})
-		cells = append(cells, widget.Box().Width(6), ggui.View(runtime, func(v runtimeBadgeView) ggui.Widget { return containerRuntimeBadges(v, true) }))
+		cells = append(cells, widget.EmptyBox().Width(6), ggui.View(runtime, func(v runtimeBadgeView) ggui.Widget { return containerRuntimeBadges(v, true) }))
 	case u.Node:
 		// How many pods are on it, which leads to them: they are the
 		// Kubernetes page's.
@@ -664,12 +669,12 @@ func unitName(m *Model, r ggui.Readable[unit]) ggui.Widget {
 			n    int
 			node string
 		}
-		cells = append(cells, widget.Box().Width(8), ggui.View(ggui.Map(r, func(u unit) pods { return pods{u.Pods, u.NodeName} }), func(p pods) ggui.Widget {
+		cells = append(cells, widget.EmptyBox().Width(8), ggui.View(ggui.Map(r, func(u unit) pods { return pods{u.Pods, u.NodeName} }), func(p pods) ggui.Widget {
 			if p.n == 0 {
 				return ggui.Empty()
 			}
 			// A word, not a button: the cell has room for no more.
-			return tip(widget.Tap(widget.Text(trn(p.n, "%d pod", "%d pods")).Size(12).Color(colorDim).NoWrap(), func() { m.ShowNodePods(p.node) }).
+			return tip(widget.Tap(widget.Text(trn(p.n, "%d pod", "%d pods")).Size(12).Color(colorDim).NoWrap(), func(u ggui.UI) { m.ShowNodePods(u, p.node) }).
 				Cursor(ggui.CursorShapePointer), tr("Show the pods on this node"))
 		}))
 	}
@@ -695,10 +700,10 @@ func unitActions(m *Model, kind unitKind, r ggui.Readable[unit]) ggui.Widget {
 			return widget.Row(podMenu(m, p))
 		})
 	}
-	if id := ggui.Peek(r).Ext; id != "" {
+	if id := snapshot(r).Ext; id != "" {
 		// An extension's sandbox is not the user's to stop or change here:
 		// what is done to it is done to the extension.
-		return widget.Row(tip(iconButton(lucide.Settings, tr("Manage extensions"), func() { m.Go(PageExtensions) }), tr("Manage extensions")))
+		return widget.Row(tip(iconButton(lucide.Settings, tr("Manage extensions"), func(u ggui.UI) { m.Go(u, PageExtensions) }), tr("Manage extensions")))
 	}
 	return ggui.View(ggui.Map(r, func(u unit) Row { return u.Row }).WithEqual(Row.Equal), func(r Row) ggui.Widget {
 		return widget.Row(sandboxQuickAction(m, r), rowMenu(m, r)).Gap(2)
@@ -711,12 +716,12 @@ func sandboxQuickAction(m *Model, r Row) ggui.Widget {
 	id, name := r.Spec.ID, r.Spec.Name
 	switch {
 	case r.State.Status.Active() && r.State.Paused:
-		return tip(iconButton(lucide.Play, tr("Resume %s", name), func() { m.ResumeSandbox(id) }), tr("Resume"))
+		return tip(iconButton(lucide.Play, tr("Resume %s", name), func(u ggui.UI) { m.ResumeSandbox(u, id) }), tr("Resume"))
 	case r.State.Status.Active():
-		return tip(iconButton(lucide.Square, tr("Stop %s", name), func() { m.StopSandbox(id) }).
+		return tip(iconButton(lucide.Square, tr("Stop %s", name), func(u ggui.UI) { m.StopSandbox(u, id) }).
 			Disabled(r.State.Status == sandbox.Stopping), tr("Stop"))
 	}
-	return tip(iconButton(lucide.Play, tr("Start %s", name), func() { m.StartSandbox(id) }), tr("Start"))
+	return tip(iconButton(lucide.Play, tr("Start %s", name), func(u ggui.UI) { m.StartSandbox(u, id) }), tr("Start"))
 }
 
 // ---- Sheet --------------------------------------------------------------
@@ -726,12 +731,12 @@ func sandboxQuickAction(m *Model, r Row) ggui.Widget {
 // keeps the kind it showed.
 func unitSheet(m *Model) ggui.Widget {
 	last := PageSandboxes
-	kind := ggui.Derived(func() string {
-		if !m.SheetOpen.Get() {
+	kind := ggui.Derived(func(r ggui.Read) string {
+		if !r.Get(m.SheetOpen) {
 			return last
 		}
 		last = PageSandboxes
-		if m.Page.Get() == PageContainers {
+		if r.Get(m.Page) == PageContainers {
 			last = PageContainers
 		}
 		return last
@@ -756,12 +761,12 @@ func sheetFrame(m *Model, header, tabs ggui.Widget, under ...ggui.Widget) ggui.W
 }
 
 // sheetFrameWith is sheetFrame for a sheet that closes its own way.
-func sheetFrameWith(m *Model, closeSheet func(), header, tabs ggui.Widget, under ...ggui.Widget) ggui.Widget {
+func sheetFrameWith(m *Model, closeSheet func(ggui.UI), header, tabs ggui.Widget, under ...ggui.Widget) ggui.Widget {
 	size := ggui.View(ggui.Map(m.SheetSize, func(s int) bool { return s == SheetFull }), func(full bool) ggui.Widget {
 		if full {
-			return tip(iconButton(lucide.ChevronDown, tr("Make the details smaller"), func() { m.SheetSize.Set(SheetHalf) }), tr("Smaller"))
+			return tip(iconButton(lucide.ChevronDown, tr("Make the details smaller"), func(u ggui.UI) { u.Set(m.SheetSize, SheetHalf) }), tr("Smaller"))
 		}
-		return tip(iconButton(lucide.ChevronUp, tr("Make the details taller"), func() { m.SheetSize.Set(SheetFull) }), tr("Full height"))
+		return tip(iconButton(lucide.ChevronUp, tr("Make the details taller"), func(u ggui.UI) { u.Set(m.SheetSize, SheetFull) }), tr("Full height"))
 	})
 	controls := widget.Row(
 		size,

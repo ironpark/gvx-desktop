@@ -52,12 +52,12 @@ func TestStartAtLogin(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	m.refreshAutostart()
-	if ggui.Peek(m.Autostart) {
+	ggui.RunAction(func(u ggui.UI) { m.refreshAutostart(u) })
+	if snapshot(m.Autostart) {
 		t.Fatal("on in an empty home")
 	}
-	m.SetAutostart(true)
-	if !ggui.Peek(m.Autostart) {
+	ggui.RunAction(func(u ggui.UI) { m.SetAutostart(u, true) })
+	if !snapshot(m.Autostart) {
 		t.Fatal("off after it was turned on")
 	}
 	exe, _ := os.Executable()
@@ -66,29 +66,31 @@ func TestStartAtLogin(t *testing.T) {
 	if !strings.Contains(data, exe) || !strings.Contains(data, "-"+HiddenFlag) {
 		t.Errorf("registered\n%s\nwhich does not start %s hidden", data, exe)
 	}
-	if got := ggui.Peek(m.Settings).LoginCommand; got != loginCommand() {
+	if got := snapshot(m.Settings).LoginCommand; got != loginCommand() {
 		t.Errorf("remembered %q", got)
 	}
 
 	// Up to date, it is not written again.
 	os.WriteFile(path, []byte("left alone"), 0o644)
-	m.refreshAutostart()
+	ggui.RunAction(func(u ggui.UI) { m.refreshAutostart(u) })
 	if _, data := registration(); data != "left alone" {
 		t.Errorf("an up-to-date registration was written again: %s", data)
 	}
 	// Registered from another place, it is.
-	m.UpdateSettings(func(s *store.Settings) { s.LoginCommand = "/old/place/gvx-desktop -hidden" })
-	m.refreshAutostart()
+	ggui.RunAction(func(u ggui.UI) {
+		m.UpdateSettings(u, func(s *store.Settings) { s.LoginCommand = "/old/place/gvx-desktop -hidden" })
+	})
+	ggui.RunAction(func(u ggui.UI) { m.refreshAutostart(u) })
 	if _, data := registration(); !strings.Contains(data, exe) {
 		t.Errorf("a registration from another place was left: %s", data)
 	}
-	if got := ggui.Peek(m.Settings).LoginCommand; got != loginCommand() || !ggui.Peek(m.Autostart) {
-		t.Errorf("after registering again: remembered %q, on %v", got, ggui.Peek(m.Autostart))
+	if got := snapshot(m.Settings).LoginCommand; got != loginCommand() || !snapshot(m.Autostart) {
+		t.Errorf("after registering again: remembered %q, on %v", got, snapshot(m.Autostart))
 	}
 
-	m.SetAutostart(false)
-	if ggui.Peek(m.Autostart) || ggui.Peek(m.Settings).LoginCommand != "" {
-		t.Errorf("after turning it off: on %v, remembered %q", ggui.Peek(m.Autostart), ggui.Peek(m.Settings).LoginCommand)
+	ggui.RunAction(func(u ggui.UI) { m.SetAutostart(u, false) })
+	if snapshot(m.Autostart) || snapshot(m.Settings).LoginCommand != "" {
+		t.Errorf("after turning it off: on %v, remembered %q", snapshot(m.Autostart), snapshot(m.Settings).LoginCommand)
 	}
 	if found, _ := filepath.Glob(registrations); len(found) != 0 {
 		t.Errorf("left %v", found)
@@ -99,11 +101,11 @@ func TestStartAtLogin(t *testing.T) {
 	}
 	old := filepath.Join(home, ".config", "autostart", "gvx-desktop.desktop")
 	os.WriteFile(old, []byte("[Desktop Entry]\nExec=/old/gvx-desktop -hidden\n"), 0o644)
-	m.refreshAutostart()
+	ggui.RunAction(func(u ggui.UI) { m.refreshAutostart(u) })
 	if _, err := os.Stat(old); err == nil {
 		t.Error("the entry of an older build was left")
 	}
-	if _, data := registration(); !strings.Contains(data, exe) || !ggui.Peek(m.Autostart) {
+	if _, data := registration(); !strings.Contains(data, exe) || !snapshot(m.Autostart) {
 		t.Errorf("the entry of an older build was not replaced: %s", data)
 	}
 }

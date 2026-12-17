@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ironpark/ggui"
 	"github.com/ironpark/gvx-desktop/internal/rungv"
 	"github.com/ironpark/gvx-desktop/internal/sandbox"
 )
@@ -103,27 +104,29 @@ func TestParseOverlayMount(t *testing.T) {
 func TestDraftWarningNamesTheRungvxNeeded(t *testing.T) {
 	m, p, _ := kubeModel(t, true)
 	frames(p)
-	m.Engine.Set(Engine{Path: "/opt/gvx/rungvx", Checked: true, Info: rungv.Info{AvailableBackends: []string{"hvf"}}})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Engine, Engine{Path: "/opt/gvx/rungvx", Checked: true, Info: rungv.Info{AvailableBackends: []string{"hvf"}}})
+	})
 	d := DraftFrom(sandbox.Spec{Name: "dev", Image: "alpine", Umask: "0002"})
-	m.Draft.Set(d)
-	m.RungvFeatures.Set(rungv.Features{})
-	if got := m.DraftWarning.Get(); !strings.Contains(got, "v0.32") {
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Draft, d) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.RungvFeatures, rungv.Features{}) })
+	if got := snapshot(m.DraftWarning); !strings.Contains(got, "v0.32") {
 		t.Errorf("warning on a rungvx without --umask = %q", got)
 	}
-	m.RungvFeatures.Set(rungv.Features{Umask: true})
-	if got := m.DraftWarning.Get(); got != "" {
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.RungvFeatures, rungv.Features{Umask: true}) })
+	if got := snapshot(m.DraftWarning); got != "" {
 		t.Errorf("warning on a rungvx with --umask = %q", got)
 	}
-	m.RungvFeatures.Set(rungv.Features{})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.RungvFeatures, rungv.Features{}) })
 	bad := d
 	bad.Umask = "0999"
-	m.Draft.Set(bad)
-	if got := m.DraftWarning.Get(); got != "" || m.DraftError.Get() == "" {
-		t.Errorf("a draft with an error: warning %q, error %q", got, m.DraftError.Get())
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Draft, bad) })
+	if got := snapshot(m.DraftWarning); got != "" || snapshot(m.DraftError) == "" {
+		t.Errorf("a draft with an error: warning %q, error %q", got, snapshot(m.DraftError))
 	}
-	m.Draft.Set(d)
-	m.Engine.Set(Engine{})
-	if got := m.DraftWarning.Get(); got != "" {
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Draft, d) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Engine, Engine{}) })
+	if got := snapshot(m.DraftWarning); got != "" {
 		t.Errorf("warning before a rungvx answered = %q", got)
 	}
 }

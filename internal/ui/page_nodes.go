@@ -16,25 +16,25 @@ import (
 // nodesSection lists the cluster's nodes on the Kubernetes page, with Add
 // node, and Remove for each agent.
 func nodesSection(m *Model) ggui.Widget {
-	nodes := ggui.Derived(func() []ClusterNode {
-		m.ActiveCluster.Get()
-		return sortNodesBy(clusterNodes(m.activeClusterRows(m.Rows.Get()), m.KubeNodes.Get()), m.NodeSort.Get())
+	nodes := ggui.Derived(func(r ggui.Read) []ClusterNode {
+		r.Get(m.ActiveCluster)
+		return sortNodesBy(clusterNodes(m.activeClusterRows(r, r.Get(m.Rows)), r.Get(m.KubeNodes)), r.Get(m.NodeSort))
 	}).WithEqual(func(a, b []ClusterNode) bool { return slices.EqualFunc(a, b, ClusterNode.Equal) })
 	type addState struct {
 		why    string
 		adding bool
 	}
-	blocked := ggui.Derived(func() addState {
-		rows, adding := m.Rows.Get(), m.AddingNode.Get()
-		m.ActiveCluster.Get()
-		return addState{why: m.addNodeBlocked(rows), adding: adding}
+	blocked := ggui.Derived(func(r ggui.Read) addState {
+		rows, adding := r.Get(m.Rows), r.Get(m.AddingNode)
+		r.Get(m.ActiveCluster)
+		return addState{why: m.addNodeBlocked(r, rows), adding: adding}
 	})
 	add := ggui.View(blocked, func(st addState) ggui.Widget {
 		if st.adding {
 			return ui.ButtonWith(widget.Row(ui.Spinner().Size(12), widget.Text(tr("Adding node…"))).Gap(6).Align(widget.AlignCenter), nil).
 				Outline().Size(ui.ButtonSmall).Name(tr("Add node")).Disabled(true)
 		}
-		b := ui.Button(tr("Add node"), m.AddNode).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.Plus, 13)).Disabled(st.why != "")
+		b := ui.Button(tr("Add node"), m.AddNode).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.Plus, 13)).Disabled(st.why != "")
 		if st.why != "" {
 			return tip(b, st.why)
 		}
@@ -101,7 +101,7 @@ func nodesSection(m *Model) ggui.Widget {
 					return widget.Text("0").Size(13).NoWrap()
 				}
 				// Its pods are a tap away.
-				return tip(quietLink(itoa(c.n), func() { m.ShowNodePods(c.node) }), tr("Show the pods on this node"))
+				return tip(quietLink(itoa(c.n), func(u ggui.UI) { m.ShowNodePods(u, c.node) }), tr("Show the pods on this node"))
 			})
 		}},
 		{title: tr("CPU / Mem"), col: listCol{width: 120}, cell: func(r ggui.Readable[ClusterNode]) ggui.Widget {
@@ -122,24 +122,24 @@ func nodesSection(m *Model) ggui.Widget {
 		return ggui.View(ggui.Map(r, func(n ClusterNode) ClusterNode { return n }).WithEqual(ClusterNode.Equal), func(n ClusterNode) ggui.Widget {
 			id := n.Row.Spec.ID
 			acts := []ggui.Widget{
-				tip(iconButton(lucide.ScrollText, tr("Logs of %s", n.Row.Spec.Name), func() { m.ShowSandbox(id, 0) }), tr("Logs")),
+				tip(iconButton(lucide.ScrollText, tr("Logs of %s", n.Row.Spec.Name), func(u ggui.UI) { m.ShowSandbox(u, id, 0) }), tr("Logs")),
 			}
-			var menuItems []ggui.Widget
+			var menuItems []ui.MenuEntry
 			if n.Registered && n.NodeName != "" {
 				nodeName := n.NodeName
-				menuItems = append(menuItems, ui.MenuItem(tr("View YAML"), func() { m.OpenResourceYAML("Node", "", nodeName) }))
+				menuItems = append(menuItems, ui.MenuItem(tr("View YAML"), func(u ggui.UI) { m.OpenResourceYAML(u, "Node", "", nodeName) }))
 				if n.Unschedulable {
-					menuItems = append(menuItems, ui.MenuItem(tr("Uncordon"), func() { m.SetNodeSchedulable(nodeName, true) }))
+					menuItems = append(menuItems, ui.MenuItem(tr("Uncordon"), func(u ggui.UI) { m.SetNodeSchedulable(u, nodeName, true) }))
 				} else {
-					menuItems = append(menuItems, ui.MenuItem(tr("Cordon"), func() { m.SetNodeSchedulable(nodeName, false) }))
+					menuItems = append(menuItems, ui.MenuItem(tr("Cordon"), func(u ggui.UI) { m.SetNodeSchedulable(u, nodeName, false) }))
 				}
-				menuItems = append(menuItems, ui.MenuItem(tr("Drain…"), func() { m.AskDrainNode(nodeName) }))
+				menuItems = append(menuItems, ui.MenuItem(tr("Drain…"), func(u ggui.UI) { m.AskDrainNode(u, nodeName) }))
 			}
 			if !n.Server {
 				if len(menuItems) > 0 {
 					menuItems = append(menuItems, ui.MenuSeparator())
 				}
-				menuItems = append(menuItems, ui.MenuItem(tr("Remove node"), func() { m.AskRemoveNode(id) }).Destructive())
+				menuItems = append(menuItems, ui.MenuItem(tr("Remove node"), func(u ggui.UI) { m.AskRemoveNode(u, id) }).Destructive())
 			}
 			if len(menuItems) > 0 {
 				acts = append(acts, moreMenu(tr("More actions for %s", n.Row.Spec.Name), menuItems...))
@@ -152,7 +152,7 @@ func nodesSection(m *Model) ggui.Widget {
 			return widget.Column(hairline(), widget.Box(dimText(tr("Set up Kubernetes to add nodes.")).Size(13)).Pad(11, 0)).Stretch()
 		}
 		return sortableFlatTable(nodes, func(n ClusterNode) string { return n.Row.Spec.ID }, name, cols, m.NodeSort, m.ToggleNodeSort, actions,
-			func(n ClusterNode) { m.ShowSandbox(n.Row.Spec.ID, 0) })
+			func(u ggui.UI, n ClusterNode) { m.ShowSandbox(u, n.Row.Spec.ID, 0) })
 	})
 	return widget.Column(
 		sectionHead(tr("Nodes"), count, add),

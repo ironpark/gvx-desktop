@@ -237,17 +237,17 @@ func TestSandboxEngineOpenCloseLifecycle(t *testing.T) {
 		t.Fatal("proxy Local() should start nil before the engine is opened")
 	}
 	// The engine is the only backend there is: the app's own endpoint.
-	if got, want := m.dockerBackendHost(), m.dockerHost(); got != want {
+	if got, want := compute(func(r ggui.Read) string { return m.dockerBackendHost(r) }), compute(func(r ggui.Read) string { return m.dockerHost(r) }); got != want {
 		t.Fatalf("dockerBackendHost() = %q, want %q", got, want)
 	}
 
 	// Opening sets Local immediately (before Open finishes): the handler
 	// answers 503 until then, and nothing else is ever dialed.
-	m.openSandboxEngine()
+	ggui.RunAction(func(u ggui.UI) { m.openSandboxEngine(u) })
 	if m.dockerProxy.Local() == nil {
 		t.Fatal("proxy Local() must be set immediately on opening, before Open finishes")
 	}
-	if st := ggui.Peek(m.SandboxEngineStatus); !st.Opening || st.Ready {
+	if st := snapshot(m.SandboxEngineStatus); !st.Opening || st.Ready {
 		t.Fatalf("status while Open is in flight = %+v", st)
 	}
 	fake.mu.Lock()
@@ -257,7 +257,7 @@ func TestSandboxEngineOpenCloseLifecycle(t *testing.T) {
 	// Wait until openSandboxEngine's UI callback has completed (reflected by
 	// EngineRunning updating to 1).
 	deadline := time.Now().Add(3 * time.Second)
-	for ggui.Peek(m.EngineRunning) != 1 && time.Now().Before(deadline) {
+	for snapshot(m.EngineRunning) != 1 && time.Now().Before(deadline) {
 		p.Frame()
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -265,13 +265,13 @@ func TestSandboxEngineOpenCloseLifecycle(t *testing.T) {
 	if opens != 1 || closes != 0 {
 		t.Fatalf("after opening: opens=%d closes=%d", opens, closes)
 	}
-	if st := ggui.Peek(m.SandboxEngineStatus); !st.Ready || st.Opening || st.Err != "" {
+	if st := snapshot(m.SandboxEngineStatus); !st.Ready || st.Opening || st.Err != "" {
 		t.Fatalf("status after Open = %+v", st)
 	}
 
 	// Changing the Docker API endpoint moves dockerBackendHost with it.
-	m.SetDockerAPI(recipes.DockerAPI{TCP: true, Port: 23759})
-	if got := m.dockerBackendHost(); got != "tcp://127.0.0.1:23759" {
+	ggui.RunAction(func(u ggui.UI) { m.SetDockerAPI(u, recipes.DockerAPI{TCP: true, Port: 23759}) })
+	if got := compute(func(r ggui.Read) string { return m.dockerBackendHost(r) }); got != "tcp://127.0.0.1:23759" {
 		t.Fatalf("after SetDockerAPI: dockerBackendHost() = %q", got)
 	}
 
@@ -320,19 +320,19 @@ func TestSandboxEngineStaleOpenAndStartProxyLocal(t *testing.T) {
 	}
 	m.sandboxEngine = fake
 
-	m.startDockerProxy()
+	ggui.RunAction(func(u ggui.UI) { m.startDockerProxy(u) })
 	if m.dockerProxy.Local() == nil {
 		t.Fatal("startDockerProxy did not set Local immediately")
 	}
 
 	// The first open blocks; a retry overtakes it and finishes.
-	m.openSandboxEngine()
+	ggui.RunAction(func(u ggui.UI) { m.openSandboxEngine(u) })
 	<-gen1Started
-	m.RetrySandboxEngine()
+	ggui.RunAction(func(u ggui.UI) { m.RetrySandboxEngine(u) })
 	deadline := time.Now().Add(3 * time.Second)
-	for !ggui.Peek(m.SandboxEngineStatus).Ready {
+	for !snapshot(m.SandboxEngineStatus).Ready {
 		if time.Now().After(deadline) {
-			t.Fatalf("the retry never became ready: %+v", ggui.Peek(m.SandboxEngineStatus))
+			t.Fatalf("the retry never became ready: %+v", snapshot(m.SandboxEngineStatus))
 		}
 		p.Frame()
 		time.Sleep(10 * time.Millisecond)
@@ -348,7 +348,7 @@ func TestSandboxEngineStaleOpenAndStartProxyLocal(t *testing.T) {
 	if opens != 2 || closes != 0 {
 		t.Fatalf("opens=%d closes=%d (want 2, 0)", opens, closes)
 	}
-	if st := ggui.Peek(m.SandboxEngineStatus); !st.Ready || st.Err != "" {
+	if st := snapshot(m.SandboxEngineStatus); !st.Ready || st.Err != "" {
 		t.Fatalf("the stale open's error replaced the status: %+v", st)
 	}
 	if m.dockerProxy.Local() == nil {
@@ -388,7 +388,7 @@ func TestSandboxEngineOpensWhenRungvBecomesReady(t *testing.T) {
 
 	// Launch detection fails because rungv is missing: engine must not open.
 	done := make(chan bool, 1)
-	m.DetectEngine(func(ok bool) { done <- ok })
+	ggui.RunAction(func(u ggui.UI) { m.DetectEngine(u, func(_ ggui.UI, ok bool) { done <- ok }) })
 	deadline := time.Now().Add(3 * time.Second)
 	var firstOK bool
 	select {
@@ -426,7 +426,7 @@ esac
 	if err := os.WriteFile(rungvScript, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	m.UpdateSettings(func(s *store.Settings) { s.RungvPath = rungvScript })
+	ggui.RunAction(func(u ggui.UI) { m.UpdateSettings(u, func(s *store.Settings) { s.RungvPath = rungvScript }) })
 	deadline = time.Now().Add(5 * time.Second)
 	for {
 		opens, _, _, _ := fake.counts()
@@ -435,7 +435,7 @@ esac
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("sandbox engine did not open after rungv became ready: opens=%d local=%v eng=%+v",
-				opens, m.dockerProxy.Local(), ggui.Peek(m.Engine))
+				opens, m.dockerProxy.Local(), snapshot(m.Engine))
 		}
 		p.Frame()
 		time.Sleep(15 * time.Millisecond)
@@ -457,9 +457,9 @@ func TestSandboxEngineOfflineNeverOpens(t *testing.T) {
 
 	fake := &fakeSandboxEngine{}
 	m.sandboxEngine = fake
-	m.openSandboxEngine()
-	m.RetrySandboxEngine()
-	m.OpenDocker()
+	ggui.RunAction(func(u ggui.UI) { m.openSandboxEngine(u) })
+	ggui.RunAction(func(u ggui.UI) { m.RetrySandboxEngine(u) })
+	ggui.RunAction(func(u ggui.UI) { m.OpenDocker(u) })
 
 	p.Frame()
 	time.Sleep(30 * time.Millisecond)
@@ -494,30 +494,32 @@ func TestSandboxEngineDockerImageUsersAndRemoveRefusal(t *testing.T) {
 	pgRow := DockerImageRow{ID: "sha256:aaaa111122223333", ShortID: "aaaa11112222", Repository: "postgres", Tag: "17-alpine", Size: 100 << 20}
 	unusedRow := DockerImageRow{ID: "sha256:bbbb111122223333", ShortID: "bbbb11112222", Repository: "alpine", Tag: "3.20", Size: 9 << 20}
 
-	if got := dockerImageAllUsers(nil, ggui.Peek(m.Rows), pgRow); !slices.Equal(got, []string{"my-pg"}) {
+	if got := dockerImageAllUsers(nil, snapshot(m.Rows), pgRow); !slices.Equal(got, []string{"my-pg"}) {
 		t.Errorf("image users = %v, want [my-pg]", got)
 	}
 
 	// AskRemoveDockerImage refuses (does not open Confirm dialog) for a sandbox's image.
-	m.AskRemoveDockerImage(pgRow)
+	ggui.RunAction(func(u ggui.UI) { m.AskRemoveDockerImage(u, pgRow) })
 	p.Frame()
-	if ggui.Peek(m.ConfirmOpen) {
+	if snapshot(m.ConfirmOpen) {
 		t.Fatal("AskRemoveDockerImage opened confirm dialog for image used by a user sandbox")
 	}
 
 	// Unused image still opens the Confirm dialog normally.
-	m.AskRemoveDockerImage(unusedRow)
+	ggui.RunAction(func(u ggui.UI) { m.AskRemoveDockerImage(u, unusedRow) })
 	p.Frame()
-	if !ggui.Peek(m.ConfirmOpen) {
+	if !snapshot(m.ConfirmOpen) {
 		t.Fatal("AskRemoveDockerImage did not open confirm dialog for unused image")
 	}
 
 	// Images → Docker Engine tab shows "In use" badge for the sandbox's image.
-	m.ConfirmOpen.Set(false)
-	m.DockerImages.Set(Listing[dockerapi.Image]{Loaded: true, Items: []dockerapi.Image{
-		{ID: pgRow.ID, RepoTags: []string{"postgres:17-alpine"}, Size: pgRow.Size, Created: time.Now().Unix()},
-	}})
-	m.GoImages(ImagesDocker)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ConfirmOpen, false) })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.DockerImages, Listing[dockerapi.Image]{Loaded: true, Items: []dockerapi.Image{
+			{ID: pgRow.ID, RepoTags: []string{"postgres:17-alpine"}, Size: pgRow.Size, Created: time.Now().Unix()},
+		}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.GoImages(u, ImagesDocker) })
 	p.Frame()
 	found := false
 	for _, n := range p.Semantics().All() {
@@ -589,10 +591,10 @@ func TestVolumeUsersAndPruneProtectEngineVolumes(t *testing.T) {
 	if !owned["eng-owned-vol"] {
 		t.Fatalf("expected eng-owned-vol in owned map, got %v", owned)
 	}
-	if got := volumeUsersWithEngine(ggui.Peek(m.Rows), engUsers, "ctr-mounted-vol"); !slices.Equal(got, []string{"web-ctr"}) {
+	if got := volumeUsersWithEngine(snapshot(m.Rows), engUsers, "ctr-mounted-vol"); !slices.Equal(got, []string{"web-ctr"}) {
 		t.Errorf("volumeUsersWithEngine(ctr-mounted-vol) = %v, want [web-ctr]", got)
 	}
-	if got := volumeUsersWithEngine(ggui.Peek(m.Rows), engUsers, "sb-vol"); !slices.Equal(got, []string{"pg-sandbox"}) {
+	if got := volumeUsersWithEngine(snapshot(m.Rows), engUsers, "sb-vol"); !slices.Equal(got, []string{"pg-sandbox"}) {
 		t.Errorf("volumeUsersWithEngine(sb-vol) = %v, want [pg-sandbox]", got)
 	}
 
@@ -611,7 +613,7 @@ func TestVolumeUsersAndPruneProtectEngineVolumes(t *testing.T) {
 		context.Background(),
 		func(context.Context) ([]rungv.Volume, error) { return vols, nil },
 		func(_ context.Context, name string) error { removed = append(removed, name); return nil },
-		ggui.Peek(m.Rows),
+		snapshot(m.Rows),
 	)
 	if err != nil {
 		t.Fatalf("pruneVolumes error: %v", err)
@@ -648,27 +650,27 @@ func TestQuitAndStopAllIncludeEngineContainers(t *testing.T) {
 	if got := m.ActiveCount(); got != 2 {
 		t.Fatalf("ActiveCount() = %d, want 2", got)
 	}
-	if m.PrepareQuit() {
+	if call(func(u ggui.UI) bool { return m.PrepareQuit(u) }) {
 		t.Fatal("PrepareQuit() returned true with 2 running engine containers")
 	}
 	p.Frame()
-	if !ggui.Peek(m.QuitOpen) {
+	if !snapshot(m.QuitOpen) {
 		t.Fatal("QuitOpen was not set")
 	}
-	if got := ggui.Peek(m.TotalRunning); got != 2 {
+	if got := snapshot(m.TotalRunning); got != 2 {
 		t.Fatalf("TotalRunning = %d, want 2", got)
 	}
 
 	// StopAll calls StopRunning (leaving the engine open and proxy Local intact).
-	m.StopAll()
+	ggui.RunAction(func(u ggui.UI) { m.StopAll(u) })
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		_, _, stopRuns, _ := fake.counts()
-		if stopRuns == 1 && ggui.Peek(m.EngineRunning) == 0 {
+		if stopRuns == 1 && snapshot(m.EngineRunning) == 0 {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("StopAll did not stop engine containers: stopRuns=%d running=%d", stopRuns, ggui.Peek(m.EngineRunning))
+			t.Fatalf("StopAll did not stop engine containers: stopRuns=%d running=%d", stopRuns, snapshot(m.EngineRunning))
 		}
 		p.Frame()
 		time.Sleep(10 * time.Millisecond)
@@ -682,7 +684,7 @@ func TestQuitAndStopAllIncludeEngineContainers(t *testing.T) {
 	}
 
 	// With 0 running sandboxes and 0 running containers, PrepareQuit allows closing.
-	if !m.PrepareQuit() {
+	if !call(func(u ggui.UI) bool { return m.PrepareQuit(u) }) {
 		t.Fatal("PrepareQuit() returned false when nothing is running")
 	}
 
@@ -691,7 +693,7 @@ func TestQuitAndStopAllIncludeEngineContainers(t *testing.T) {
 	fake.running = 1
 	fake.mu.Unlock()
 	done := make(chan struct{})
-	m.StopAllAndThen(func() { close(done) })
+	ggui.RunAction(func(u ggui.UI) { m.StopAllAndThen(u, func() { close(done) }) })
 	deadline = time.Now().Add(3 * time.Second)
 	for {
 		select {
@@ -742,14 +744,14 @@ func TestSandboxEngineUIAndGating(t *testing.T) {
 
 	// Containers is open with no sandbox of dockerd running: the engine is
 	// the app's own.
-	if ggui.Peek(m.ContainersAccess) != ContainersOpen {
-		t.Fatalf("ContainersAccess = %v, want ContainersOpen", ggui.Peek(m.ContainersAccess))
+	if snapshot(m.ContainersAccess) != ContainersOpen {
+		t.Fatalf("ContainersAccess = %v, want ContainersOpen", snapshot(m.ContainersAccess))
 	}
 
 	// Settings has neither an engine mode to choose nor folders to share
 	// with a sandbox, whatever a sandbox that runs dockerd is doing.
-	m.States.Set(map[string]sandbox.State{docker.ID: {Status: sandbox.Running}})
-	m.GoSettings(SettingsDocker)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.States, map[string]sandbox.State{docker.ID: {Status: sandbox.Running}}) })
+	ggui.RunAction(func(u ggui.UI) { m.GoSettings(u, SettingsDocker) })
 	p.Frame()
 	for _, gone := range []string{"Add folder", "Engine mode", "Applies only to the Docker Engine sandbox", "Your Docker Engine sandbox is still running", "daemon.json"} {
 		if shows(gone) {
@@ -762,16 +764,18 @@ func TestSandboxEngineUIAndGating(t *testing.T) {
 
 	// Containers page opens, shows containers, and Terminal tab shows the
 	// unsupported message without starting a shell.
-	m.DockerContainers.Set(Listing[dockerapi.Container]{Loaded: true, Items: []dockerapi.Container{
-		{
-			ID: "3f2a9c1b7d4e5f60", Names: []string{"/web"}, Image: "nginx:alpine", State: "running",
-			Mounts: []dockerapi.Mount{{Type: "bind", Source: "/Volumes/work/site", Destination: "/usr/share/nginx/html", RW: true}},
-		},
-	}})
-	m.Go(PageContainers)
-	m.ContainerDetail.Set(containerTerminalTab)
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.DockerContainers, Listing[dockerapi.Container]{Loaded: true, Items: []dockerapi.Container{
+			{
+				ID: "3f2a9c1b7d4e5f60", Names: []string{"/web"}, Image: "nginx:alpine", State: "running",
+				Mounts: []dockerapi.Mount{{Type: "bind", Source: "/Volumes/work/site", Destination: "/usr/share/nginx/html", RW: true}},
+			},
+		}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageContainers) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ContainerDetail, containerTerminalTab) })
 	p.Frame()
-	if ggui.Peek(m.Page) != PageContainers {
+	if snapshot(m.Page) != PageContainers {
 		t.Fatalf("Go(PageContainers) did not open the page")
 	}
 	if !shows("Needs rungvx v0.20 or later") {
@@ -785,9 +789,9 @@ func TestSandboxEngineUIAndGating(t *testing.T) {
 	}
 
 	// Docker page shows the Sandbox Engine management view and builder status.
-	m.Go(PageDocker)
-	m.BuilderState.Set(engine.BuilderState{Status: engine.BuilderIdle})
-	m.BuildxStatus.Set(BuildxStatus{Checked: true, Ready: true, Selected: true})
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageDocker) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.BuilderState, engine.BuilderState{Status: engine.BuilderIdle}) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.BuildxStatus, BuildxStatus{Checked: true, Ready: true, Selected: true}) })
 	p.Frame()
 	if !shows("Sandbox engine") || !shows("Image builder: idle") {
 		t.Errorf("Docker page missing sandbox engine view or builder state:\n%s", p.Semantics())
@@ -795,7 +799,9 @@ func TestSandboxEngineUIAndGating(t *testing.T) {
 
 	// The image explorer opens with the Docker source and does not block
 	// browsing behind an unsupported placeholder.
-	m.ExploreDockerImage(DockerImageRow{ID: "sha256:1234", Repository: "nginx", Tag: "alpine"}, ExploreFiles)
+	ggui.RunAction(func(u ggui.UI) {
+		m.ExploreDockerImage(u, DockerImageRow{ID: "sha256:1234", Repository: "nginx", Tag: "alpine"}, ExploreFiles)
+	})
 	p.Frame()
 	if !shows("Image explorer") || !shows("nginx:alpine") {
 		t.Errorf("Explorer did not open:\n%s", p.Semantics())
@@ -805,10 +811,10 @@ func TestSandboxEngineUIAndGating(t *testing.T) {
 	}
 
 	// Settings → Docker shows builder state (idle / running) and gvx-desktop builder status line.
-	m.ExploreOpen.Set(false)
-	m.GoSettings(SettingsDocker)
-	m.BuilderState.Set(engine.BuilderState{Status: engine.BuilderIdle})
-	m.BuildxStatus.Set(BuildxStatus{Checked: true, Ready: true, Selected: true})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ExploreOpen, false) })
+	ggui.RunAction(func(u ggui.UI) { m.GoSettings(u, SettingsDocker) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.BuilderState, engine.BuilderState{Status: engine.BuilderIdle}) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.BuildxStatus, BuildxStatus{Checked: true, Ready: true, Selected: true}) })
 	p.Frame()
 	if !shows("Image builder: idle") {
 		t.Errorf("Settings missing idle builder state:\n%s", p.Semantics())
@@ -819,8 +825,8 @@ func TestSandboxEngineUIAndGating(t *testing.T) {
 	if !shows("docker build uses the gvx-desktop builder for the gvx context.") {
 		t.Errorf("Settings missing selected buildx status:\n%s", p.Semantics())
 	}
-	m.BuilderState.Set(engine.BuilderState{Status: engine.BuilderRunning})
-	m.BuildxStatus.Set(BuildxStatus{Checked: true, NoBuildx: true})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.BuilderState, engine.BuilderState{Status: engine.BuilderRunning}) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.BuildxStatus, BuildxStatus{Checked: true, NoBuildx: true}) })
 	p.Frame()
 	if !shows("Image builder: running") {
 		t.Errorf("Settings missing running builder state:\n%s", p.Semantics())

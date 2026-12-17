@@ -178,7 +178,7 @@ func TestEditorV021LiveActionAndSaveDraft(t *testing.T) {
 		m = NewModel(st, dir)
 		m.Offline = true
 		m.Attach(p)
-		m.States.Set(map[string]sandbox.State{base.ID: v21State})
+		ggui.RunAction(func(u ggui.UI) { u.Set(m.States, map[string]sandbox.State{base.ID: v21State}) })
 	})
 	defer p.Close()
 	p.Frame()
@@ -192,7 +192,7 @@ func TestEditorV021LiveActionAndSaveDraft(t *testing.T) {
 		return nil
 	}
 
-	m.EditSandbox(base.ID)
+	ggui.RunAction(func(u ggui.UI) { m.EditSandbox(u, base.ID) })
 	p.Frame()
 
 	shows := func(substr string) bool {
@@ -210,28 +210,30 @@ func TestEditorV021LiveActionAndSaveDraft(t *testing.T) {
 	}
 
 	// Switching network to "none" hides NAT-only bandwidth & policy controls.
-	m.Draft.Update(func(d Draft) Draft { d.Network = "none"; return d })
+	ggui.RunAction(func(u ggui.UI) { u.Update(m.Draft, func(d Draft) Draft { d.Network = "none"; return d }) })
 	p.Frame()
 	if shows("Upload limit (TX)") || shows("NAT firewall policy") {
 		t.Errorf("editor with network=none should hide NAT bandwidth/policy fields")
 	}
 
 	// Switch back to NAT and apply v0.21 live changes.
-	m.Draft.Update(func(d Draft) Draft {
-		d.Network = "nat"
-		d.Ports = "127.0.0.1:8080:80\n127.0.0.1:8443:443"
-		d.Binds = "/tmp/new:/new"
-		d.NetTX = "100m"
-		d.NetRX = "500m"
-		d.NATPolicyFile = "~/nat-policy.yaml"
-		return d
+	ggui.RunAction(func(u ggui.UI) {
+		u.Update(m.Draft, func(d Draft) Draft {
+			d.Network = "nat"
+			d.Ports = "127.0.0.1:8080:80\n127.0.0.1:8443:443"
+			d.Binds = "/tmp/new:/new"
+			d.NetTX = "100m"
+			d.NetRX = "500m"
+			d.NATPolicyFile = "~/nat-policy.yaml"
+			return d
+		})
 	})
 	p.Frame()
 	if !shows("Save and apply") {
 		t.Errorf("expected Save and apply button for v0.21 live diff")
 	}
 
-	if !m.SaveDraft(true) {
+	if !call(func(u ggui.UI) bool { return m.SaveDraft(u, true) }) {
 		t.Fatal("SaveDraft(true) failed")
 	}
 	settle(t, p, func() bool {
@@ -286,14 +288,14 @@ func TestLabsAndSettingsV021Notes(t *testing.T) {
 
 	// Docker page: v0.20 vs v0.21 capabilities note.
 	const v21SandboxNote = "Supports docker run, exec, cp, pause, top, update, stats (with BLOCK I/O), diff, export, commit, build (BuildKit and Compose), push, offline save, networks, and host Unix socket bind mounts (including /var/run/docker.sock)."
-	m.RungvFeatures.Set(rungv.Features{Control: true})
-	m.NotesOpen.Set([]string{"Capabilities"})
-	m.Go(PageDocker)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.RungvFeatures, rungv.Features{Control: true}) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.NotesOpen, []string{"Capabilities"}) })
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageDocker) })
 	p.Frame()
 	if shows(v21SandboxNote) {
 		t.Error("v0.20 features should not show v0.21 sandbox engine capabilities note")
 	}
-	m.RungvFeatures.Set(rungv.Features{Control: true, KeepBlobs: true})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.RungvFeatures, rungv.Features{Control: true, KeepBlobs: true}) })
 	p.Frame()
 	if !shows(v21SandboxNote) {
 		t.Errorf("v0.21 features missing Docker sandbox engine capabilities note:\n%s", p.Semantics())
@@ -302,7 +304,7 @@ func TestLabsAndSettingsV021Notes(t *testing.T) {
 	// Settings page (#231/#232): Docker settings expose LAN port publishing
 	// and SSH agent forwarding switches, and nothing of folders shared with
 	// an engine's sandbox.
-	m.GoSettings(SettingsDocker)
+	ggui.RunAction(func(u ggui.UI) { m.GoSettings(u, SettingsDocker) })
 	p.Frame()
 	if !shows("Publish container ports on local network (0.0.0.0)") {
 		t.Errorf("Settings missing LAN port publishing switch")
@@ -338,10 +340,10 @@ func TestDockerExposeLANAndSSHAgentSettingsAndWiring(t *testing.T) {
 	p.Frame()
 
 	// Defaults are opt-in (false).
-	if ggui.Peek(m.DockerExposeLAN) || m.dockerExposeLAN.Load() {
+	if snapshot(m.DockerExposeLAN) || m.dockerExposeLAN.Load() {
 		t.Fatal("DockerExposeLAN should default to false")
 	}
-	if ggui.Peek(m.DockerSSHAgent) || m.dockerSSHAgent.Load() || m.sandboxSSHAuthSock() != "" {
+	if snapshot(m.DockerSSHAgent) || m.dockerSSHAgent.Load() || m.sandboxSSHAuthSock() != "" {
 		t.Fatal("DockerSSHAgent should default to false")
 	}
 
@@ -356,11 +358,11 @@ func TestDockerExposeLANAndSSHAgentSettingsAndWiring(t *testing.T) {
 	}
 
 	// Enable LAN publishing -> persists and reaches the engine's callback.
-	m.States.Set(map[string]sandbox.State{dockerSpec.ID: {Status: sandbox.Running}})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.States, map[string]sandbox.State{dockerSpec.ID: {Status: sandbox.Running}}) })
 	p.Frame()
-	m.SetDockerExposeLAN(true)
+	ggui.RunAction(func(u ggui.UI) { m.SetDockerExposeLAN(u, true) })
 	p.Frame()
-	if !ggui.Peek(m.DockerExposeLAN) || !m.dockerExposeLAN.Load() {
+	if !snapshot(m.DockerExposeLAN) || !m.dockerExposeLAN.Load() {
 		t.Fatal("DockerExposeLAN was not enabled")
 	}
 	savedSet, err := st.Settings()
@@ -369,17 +371,17 @@ func TestDockerExposeLANAndSSHAgentSettingsAndWiring(t *testing.T) {
 	}
 	unchanged("LAN publishing on")
 
-	m.SetDockerExposeLAN(false)
+	ggui.RunAction(func(u ggui.UI) { m.SetDockerExposeLAN(u, false) })
 	p.Frame()
-	if ggui.Peek(m.DockerExposeLAN) || m.dockerExposeLAN.Load() {
+	if snapshot(m.DockerExposeLAN) || m.dockerExposeLAN.Load() {
 		t.Fatal("DockerExposeLAN was not disabled")
 	}
 
 	// SSH agent forwarding with SSH_AUTH_SOCK empty -> persists setting, warns, forwards nothing.
 	t.Setenv("SSH_AUTH_SOCK", "")
-	m.SetDockerSSHAgent(true)
+	ggui.RunAction(func(u ggui.UI) { m.SetDockerSSHAgent(u, true) })
 	p.Frame()
-	if !ggui.Peek(m.DockerSSHAgent) || !m.dockerSSHAgent.Load() {
+	if !snapshot(m.DockerSSHAgent) || !m.dockerSSHAgent.Load() {
 		t.Fatal("DockerSSHAgent was not enabled")
 	}
 	if m.sandboxSSHAuthSock() != "" {
@@ -399,7 +401,7 @@ func TestDockerExposeLANAndSSHAgentSettingsAndWiring(t *testing.T) {
 	// Set SSH_AUTH_SOCK and enable -> exposed via engine.Config's SSHAuthSock callback.
 	sock1 := "/tmp/agent-1.sock"
 	t.Setenv("SSH_AUTH_SOCK", sock1)
-	m.SetDockerSSHAgent(true)
+	ggui.RunAction(func(u ggui.UI) { m.SetDockerSSHAgent(u, true) })
 	p.Frame()
 	if got := m.sandboxSSHAuthSock(); got != sock1 {
 		t.Errorf("sandboxSSHAuthSock() = %q, want %q", got, sock1)
@@ -413,7 +415,7 @@ func TestDockerExposeLANAndSSHAgentSettingsAndWiring(t *testing.T) {
 	}
 
 	// Turn SSH agent off -> the engine callback returns "".
-	m.SetDockerSSHAgent(false)
+	ggui.RunAction(func(u ggui.UI) { m.SetDockerSSHAgent(u, false) })
 	p.Frame()
 	if got := m.sandboxSSHAuthSock(); got != "" {
 		t.Errorf("sandboxSSHAuthSock() when off = %q, want empty", got)
@@ -421,9 +423,9 @@ func TestDockerExposeLANAndSSHAgentSettingsAndWiring(t *testing.T) {
 	unchanged("SSH agent on and off")
 
 	// The Docker Engine recipe makes no sandbox any more.
-	m.SetDockerExposeLAN(true)
-	m.SetDockerSSHAgent(true)
-	m.CreateFromRecipe(recipes.Docker)
+	ggui.RunAction(func(u ggui.UI) { m.SetDockerExposeLAN(u, true) })
+	ggui.RunAction(func(u ggui.UI) { m.SetDockerSSHAgent(u, true) })
+	ggui.RunAction(func(u ggui.UI) { m.CreateFromRecipe(u, recipes.Docker) })
 	p.Frame()
 	unchanged("CreateFromRecipe(Docker)")
 
@@ -443,10 +445,10 @@ func TestDockerExposeLANAndSSHAgentSettingsAndWiring(t *testing.T) {
 		m2.Attach(p2)
 	})
 	p2.Frame()
-	if !ggui.Peek(m2.DockerExposeLAN) || !m2.dockerExposeLAN.Load() {
+	if !snapshot(m2.DockerExposeLAN) || !m2.dockerExposeLAN.Load() {
 		t.Error("reloaded Model did not hydrate DockerExposeLAN")
 	}
-	if !ggui.Peek(m2.DockerSSHAgent) || !m2.dockerSSHAgent.Load() || m2.sandboxSSHAuthSock() != sock2 {
+	if !snapshot(m2.DockerSSHAgent) || !m2.dockerSSHAgent.Load() || m2.sandboxSSHAuthSock() != sock2 {
 		t.Errorf("reloaded Model did not hydrate DockerSSHAgent: sock=%q", m2.sandboxSSHAuthSock())
 	}
 	p2.Close()
@@ -469,8 +471,8 @@ func TestDockerExposeLANAndSSHAgentSettingsAndWiring(t *testing.T) {
 	}
 	for i := range 20 {
 		on := i%2 == 0
-		m.SetDockerExposeLAN(on)
-		m.SetDockerSSHAgent(on)
+		ggui.RunAction(func(u ggui.UI) { m.SetDockerExposeLAN(u, on) })
+		ggui.RunAction(func(u ggui.UI) { m.SetDockerSSHAgent(u, on) })
 	}
 	close(stop)
 	wg.Wait()
@@ -569,12 +571,12 @@ func TestDraftAutoPublishAndDynamicPortAddrs(t *testing.T) {
 		}
 		return false
 	}
-	m.EditSandbox(base.ID)
+	ggui.RunAction(func(u ggui.UI) { m.EditSandbox(u, base.ID) })
 	p.Frame()
 	if !shows("Auto-publish bind address") || !shows("Allowed live port addresses") {
 		t.Errorf("editor NAT view missing Auto-publish / DynamicPortAddrs fields")
 	}
-	m.Draft.Update(func(x Draft) Draft { x.Network = "none"; return x })
+	ggui.RunAction(func(u ggui.UI) { u.Update(m.Draft, func(x Draft) Draft { x.Network = "none"; return x }) })
 	p.Frame()
 	if shows("Auto-publish bind address") || shows("Allowed live port addresses") {
 		t.Errorf("editor network=none should hide Auto-publish / DynamicPortAddrs fields")

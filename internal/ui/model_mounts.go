@@ -196,30 +196,30 @@ func (f MountForm) Problem() string {
 }
 
 // AddMount opens the form on a new mount of kind t.
-func (m *Model) AddMount(t sandbox.MountType) {
-	m.MountForm.Set(MountForm{Open: true, Type: t})
+func (m *Model) AddMount(u ggui.UI, t sandbox.MountType) {
+	u.Set(m.MountForm, MountForm{Open: true, Type: t})
 }
 
 // EditMount opens the form on a mount the draft has.
-func (m *Model) EditMount(row MountRow) {
+func (m *Model) EditMount(u ggui.UI, row MountRow) {
 	f := mountFormOf(row.Mount)
 	f.Open, f.Edit, f.From, f.Index = true, true, row.Type, row.Index
-	m.MountForm.Set(f)
+	u.Set(m.MountForm, f)
 }
 
 // CloseMountForm closes the form, keeping nothing of it.
-func (m *Model) CloseMountForm() { m.MountForm.Set(MountForm{}) }
+func (m *Model) CloseMountForm(u ggui.UI) { u.Set(m.MountForm, MountForm{}) }
 
 // SaveMount writes the form's mount to the draft: over the line it
 // changes, or as a new last line of its kind.
-func (m *Model) SaveMount() {
-	f := ggui.Peek(m.MountForm)
+func (m *Model) SaveMount(u ggui.UI) {
+	f := u.Peek(m.MountForm)
 	if !f.Open || f.Problem() != "" {
 		return
 	}
 	mt := f.Mount()
-	m.EditorTouched.Set(true)
-	m.Draft.Update(func(d Draft) Draft {
+	u.Set(m.EditorTouched, true)
+	u.Update(m.Draft, func(d Draft) Draft {
 		if f.Edit {
 			if f.From == mt.Type {
 				setMountLine(d.mountText(f.From), f.Index, mountLine(mt))
@@ -231,18 +231,18 @@ func (m *Model) SaveMount() {
 		*text = strings.TrimPrefix(strings.TrimRight(*text, "\n")+"\n"+mountLine(mt), "\n")
 		return d
 	})
-	m.CloseMountForm()
+	m.CloseMountForm(u)
 }
 
 // RemoveMount takes a mount's line out of the draft.
-func (m *Model) RemoveMount(row MountRow) {
-	m.EditorTouched.Set(true)
-	m.Draft.Update(func(d Draft) Draft {
+func (m *Model) RemoveMount(u ggui.UI, row MountRow) {
+	u.Set(m.EditorTouched, true)
+	u.Update(m.Draft, func(d Draft) Draft {
 		setMountLine(d.mountText(row.Type), row.Index, "")
 		return d
 	})
-	if f := ggui.Peek(m.MountForm); f.Edit {
-		m.CloseMountForm() // the line it changes may be another now
+	if f := u.Peek(m.MountForm); f.Edit {
+		m.CloseMountForm(u) // the line it changes may be another now
 	}
 }
 

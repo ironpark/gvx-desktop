@@ -75,9 +75,9 @@ func projectQuickAction(m *Model, row containerRow, busy bool) ggui.Widget {
 		}
 	}
 	if active {
-		return tip(iconButton(lucide.Square, tr("Stop %s", row.Project), func() { m.ProjectAction("stop", row.Project, row.Members) }).Disabled(busy), tr("Stop all"))
+		return tip(iconButton(lucide.Square, tr("Stop %s", row.Project), func(u ggui.UI) { m.ProjectAction(u, "stop", row.Project, row.Members) }).Disabled(busy), tr("Stop all"))
 	}
-	return tip(iconButton(lucide.Play, tr("Start %s", row.Project), func() { m.ProjectAction("start", row.Project, row.Members) }).Disabled(busy), tr("Start all"))
+	return tip(iconButton(lucide.Play, tr("Start %s", row.Project), func(u ggui.UI) { m.ProjectAction(u, "start", row.Project, row.Members) }).Disabled(busy), tr("Start all"))
 }
 
 // projectMenu is what can be done to a project's containers together.
@@ -85,12 +85,12 @@ func projectMenu(m *Model, row containerRow) ggui.Widget {
 	p, members := row.Project, row.Members
 	busy := m.isBusy("proj:" + p)
 	return moreMenu(tr("More actions for %s", p),
-		ui.MenuItem(tr("Start all"), func() { m.ProjectAction("start", p, members) }).Disabled(busy || len(projectTargets("start", members)) == 0),
-		ui.MenuItem(tr("Stop all"), func() { m.ProjectAction("stop", p, members) }).Disabled(busy || len(projectTargets("stop", members)) == 0),
-		ui.MenuItem(tr("Restart all"), func() { m.ProjectAction("restart", p, members) }).Disabled(busy),
-		ui.MenuItem(tr("Copy project name"), func() { m.Copy(p, p) }),
+		ui.MenuItem(tr("Start all"), func(u ggui.UI) { m.ProjectAction(u, "start", p, members) }).Disabled(busy || len(projectTargets("start", members)) == 0),
+		ui.MenuItem(tr("Stop all"), func(u ggui.UI) { m.ProjectAction(u, "stop", p, members) }).Disabled(busy || len(projectTargets("stop", members)) == 0),
+		ui.MenuItem(tr("Restart all"), func(u ggui.UI) { m.ProjectAction(u, "restart", p, members) }).Disabled(busy),
+		ui.MenuItem(tr("Copy project name"), func(u ggui.UI) { m.Copy(u, p, p) }),
 		ui.MenuSeparator(),
-		ui.MenuItem(tr("Remove all…"), func() { m.AskRemoveProject(p, members) }).Destructive().Disabled(busy),
+		ui.MenuItem(tr("Remove all…"), func(u ggui.UI) { m.AskRemoveProject(u, p, members) }).Destructive().Disabled(busy),
 	)
 }
 
@@ -203,43 +203,43 @@ func containerPauseAction(c dockerapi.Container, canControl bool) string {
 // stops a running one.
 func containerQuickAction(m *Model, c dockerapi.Container, busy bool) ggui.Widget {
 	if c.State == "paused" {
-		if m.canControlContainer(c.ID) {
-			return tip(iconButton(lucide.Play, tr("Resume"), func() { m.DockerAction("unpause", c) }).Disabled(busy), tr("Resume"))
+		if compute(func(r ggui.Read) bool { return m.canControlContainer(r, c.ID) }) {
+			return tip(iconButton(lucide.Play, tr("Resume"), func(u ggui.UI) { m.DockerAction(u, "unpause", c) }).Disabled(busy), tr("Resume"))
 		}
-		return tip(iconButton(lucide.Square, tr("Stop %s", c.Name()), func() { m.DockerAction("stop", c) }).Disabled(busy), tr("Stop"))
+		return tip(iconButton(lucide.Square, tr("Stop %s", c.Name()), func(u ggui.UI) { m.DockerAction(u, "stop", c) }).Disabled(busy), tr("Stop"))
 	}
 	if c.State == "running" || c.State == "restarting" {
-		return tip(iconButton(lucide.Square, tr("Stop %s", c.Name()), func() { m.DockerAction("stop", c) }).Disabled(busy), tr("Stop"))
+		return tip(iconButton(lucide.Square, tr("Stop %s", c.Name()), func(u ggui.UI) { m.DockerAction(u, "stop", c) }).Disabled(busy), tr("Stop"))
 	}
-	return tip(iconButton(lucide.Play, tr("Start %s", c.Name()), func() { m.DockerAction("start", c) }).Disabled(busy), tr("Start"))
+	return tip(iconButton(lucide.Play, tr("Start %s", c.Name()), func(u ggui.UI) { m.DockerAction(u, "start", c) }).Disabled(busy), tr("Start"))
 }
 
 // containerMenu is the rest of what can be done to a container.
 func containerMenu(m *Model, c dockerapi.Container) ggui.Widget {
 	name := c.Name()
 	busy := m.isBusy("ctr:" + c.ID)
-	entries := []ggui.Widget{
-		ui.MenuItem(tr("Logs"), func() { m.ShowContainerLogs(c.ID) }),
+	entries := []ui.MenuEntry{
+		ui.MenuItem(tr("Logs"), func(u ggui.UI) { m.ShowContainerLogs(u, c.ID) }),
 	}
-	switch containerPauseAction(c, m.canControlContainer(c.ID)) {
+	switch containerPauseAction(c, compute(func(r ggui.Read) bool { return m.canControlContainer(r, c.ID) })) {
 	case "pause":
-		entries = append(entries, ui.MenuItem(tr("Pause"), func() { m.DockerAction("pause", c) }).Disabled(busy))
+		entries = append(entries, ui.MenuItem(tr("Pause"), func(u ggui.UI) { m.DockerAction(u, "pause", c) }).Disabled(busy))
 	case "unpause":
-		entries = append(entries, ui.MenuItem(tr("Resume"), func() { m.DockerAction("unpause", c) }).Disabled(busy))
+		entries = append(entries, ui.MenuItem(tr("Resume"), func(u ggui.UI) { m.DockerAction(u, "unpause", c) }).Disabled(busy))
 	}
 	if c.State == "running" {
-		entries = append(entries, ui.MenuItem(tr("Restart"), func() { m.DockerAction("restart", c) }).Disabled(busy))
+		entries = append(entries, ui.MenuItem(tr("Restart"), func(u ggui.UI) { m.DockerAction(u, "restart", c) }).Disabled(busy))
 	}
 	entries = append(entries,
-		ui.MenuItem(tr("Copy ID"), func() { m.Copy(c.ID, c.ShortID()) }),
-		ui.MenuItem(tr("Copy docker logs command"), func() { m.Copy("docker logs -f "+name, "docker logs") }),
+		ui.MenuItem(tr("Copy ID"), func(u ggui.UI) { m.Copy(u, c.ID, c.ShortID()) }),
+		ui.MenuItem(tr("Copy docker logs command"), func(u ggui.UI) { m.Copy(u, "docker logs -f "+name, "docker logs") }),
 	)
 	if m.peekEngineFeatures().Control {
-		entries = append(entries, ui.MenuItem(tr("Copy docker exec command"), func() { m.Copy("docker exec -it "+name+" sh", "docker exec") }))
+		entries = append(entries, ui.MenuItem(tr("Copy docker exec command"), func(u ggui.UI) { m.Copy(u, "docker exec -it "+name+" sh", "docker exec") }))
 	}
 	entries = append(entries,
 		ui.MenuSeparator(),
-		ui.MenuItem(tr("Remove…"), func() { m.AskRemoveContainer(c) }).Destructive().Disabled(busy),
+		ui.MenuItem(tr("Remove…"), func(u ggui.UI) { m.AskRemoveContainer(u, c) }).Destructive().Disabled(busy),
 	)
 	return moreMenu(tr("More actions for %s", name), entries...)
 }
@@ -260,11 +260,11 @@ func containerDetail(m *Model) ggui.Widget {
 			busy bool
 			rt   runtimeBadgeView
 		}
-		hdr := ggui.Derived(func() hdrState {
-			c := m.Container.Get()
-			ctrl := m.engineFeatures().Control
-			rt := containerRuntimeBadgeView(c, m.EngineContainerRuntimes.Get())
-			return hdrState{c: c, ctrl: ctrl, busy: m.BusyOps.Get()["ctr:"+c.ID], rt: rt}
+		hdr := ggui.Derived(func(r ggui.Read) hdrState {
+			c := r.Get(m.Container)
+			ctrl := m.engineFeatures(r).Control
+			rt := containerRuntimeBadgeView(c, r.Get(m.EngineContainerRuntimes))
+			return hdrState{c: c, ctrl: ctrl, busy: r.Get(m.BusyOps)["ctr:"+c.ID], rt: rt}
 		})
 		header := ggui.View(hdr, func(h hdrState) ggui.Widget { return containerHeader(m, h.c, h.busy, h.rt) })
 		type connState struct {
@@ -272,11 +272,11 @@ func containerDetail(m *Model) ggui.Widget {
 			lan  bool
 			ctrl bool
 		}
-		conn := ggui.Derived(func() connState {
+		conn := ggui.Derived(func(r ggui.Read) connState {
 			return connState{
-				c:    m.Container.Get(),
-				lan:  m.Settings.Get().DockerExposeLAN,
-				ctrl: m.engineFeatures().Control,
+				c:    r.Get(m.Container),
+				lan:  r.Get(m.Settings).DockerExposeLAN,
+				ctrl: m.engineFeatures(r).Control,
 			}
 		})
 		tabs := ui.Tabs(m.ContainerDetail,
@@ -334,20 +334,20 @@ func containerHeader(m *Model, c dockerapi.Container, busy bool, rt runtimeBadge
 	var actions []ggui.Widget
 	switch {
 	case c.State == "paused":
-		if m.canControlContainer(c.ID) {
-			actions = append(actions, ui.Button(tr("Resume"), func() { m.DockerAction("unpause", c) }).Icon(glyph(lucide.Play, 14)).Disabled(busy))
+		if compute(func(r ggui.Read) bool { return m.canControlContainer(r, c.ID) }) {
+			actions = append(actions, ui.Button(tr("Resume"), func(u ggui.UI) { m.DockerAction(u, "unpause", c) }).Leading(glyph(lucide.Play, 14)).Disabled(busy))
 		}
-		actions = append(actions, ui.Button(tr("Stop"), func() { m.DockerAction("stop", c) }).Outline().Icon(glyph(lucide.Square, 14)).Disabled(busy))
+		actions = append(actions, ui.Button(tr("Stop"), func(u ggui.UI) { m.DockerAction(u, "stop", c) }).Outline().Leading(glyph(lucide.Square, 14)).Disabled(busy))
 	case c.State == "running" || c.State == "restarting":
-		if containerPauseAction(c, m.canControlContainer(c.ID)) == "pause" {
-			actions = append(actions, ui.Button(tr("Pause"), func() { m.DockerAction("pause", c) }).Outline().Icon(glyph(lucide.Pause, 14)).Disabled(busy))
+		if containerPauseAction(c, compute(func(r ggui.Read) bool { return m.canControlContainer(r, c.ID) })) == "pause" {
+			actions = append(actions, ui.Button(tr("Pause"), func(u ggui.UI) { m.DockerAction(u, "pause", c) }).Outline().Leading(glyph(lucide.Pause, 14)).Disabled(busy))
 		}
 		actions = append(actions,
-			ui.Button(tr("Stop"), func() { m.DockerAction("stop", c) }).Outline().Icon(glyph(lucide.Square, 14)).Disabled(busy),
-			ui.Button(tr("Restart"), func() { m.DockerAction("restart", c) }).Outline().Icon(glyph(lucide.RotateCcw, 14)).Disabled(busy),
+			ui.Button(tr("Stop"), func(u ggui.UI) { m.DockerAction(u, "stop", c) }).Outline().Leading(glyph(lucide.Square, 14)).Disabled(busy),
+			ui.Button(tr("Restart"), func(u ggui.UI) { m.DockerAction(u, "restart", c) }).Outline().Leading(glyph(lucide.RotateCcw, 14)).Disabled(busy),
 		)
 	default:
-		actions = append(actions, ui.Button(tr("Start"), func() { m.DockerAction("start", c) }).Icon(glyph(lucide.Play, 14)).Disabled(busy))
+		actions = append(actions, ui.Button(tr("Start"), func(u ggui.UI) { m.DockerAction(u, "start", c) }).Leading(glyph(lucide.Play, 14)).Disabled(busy))
 	}
 	actions = append(actions, containerMenu(m, c))
 	meta := ui.CaptionOf(ggui.Map(m.Now, func(now time.Time) string {
@@ -387,9 +387,9 @@ func containerLogsView(m *Model) ggui.Widget {
 // runs one.
 func containerTerminal(m *Model) ggui.Widget {
 	return terminalTab(m, m.containerShell(), tr("A shell in the container, as docker exec -it runs one."),
-		tip(iconButton(lucide.Copy, tr("Copy docker exec command"), func() {
-			if name := ggui.Peek(m.Container).Name(); name != "" {
-				m.Copy("docker exec -it "+name+" sh", "docker exec")
+		tip(iconButton(lucide.Copy, tr("Copy docker exec command"), func(u ggui.UI) {
+			if name := u.Peek(m.Container).Name(); name != "" {
+				m.Copy(u, "docker exec -it "+name+" sh", "docker exec")
 			}
 		}), tr("Copy")))
 }
@@ -472,15 +472,15 @@ func containerConnect(m *Model, c dockerapi.Container, exposeLAN, canExec bool) 
 		open := c.State == "running"
 		mark := glyph(lucide.Plug, 14).Color(colorGray)
 		text := ui.Mono(label).Size(12)
-		var act ggui.Widget = tip(iconButton(lucide.Copy, tr("Copy address"), func() { m.Copy(host, host) }), tr("Copy address"))
+		var act ggui.Widget = tip(iconButton(lucide.Copy, tr("Copy address"), func(u ggui.UI) { m.Copy(u, host, host) }), tr("Copy address"))
 		if p.Type == "tcp" {
 			url := "http://" + host
 			if open {
 				mark = glyph(lucide.Plug, 14).Color(colorGreen)
 			}
 			act = widget.Row(
-				ui.Button(tr("Open"), func() { m.Open(url) }).Outline().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.ExternalLink, 12)).Disabled(!open),
-				tip(iconButton(lucide.Copy, tr("Copy address"), func() { m.Copy(url, url) }), tr("Copy address")),
+				ui.Button(tr("Open"), func(u ggui.UI) { m.Open(u, url) }).Outline().Size(ui.ButtonExtraSmall).Leading(glyph(lucide.ExternalLink, 12)).Disabled(!open),
+				tip(iconButton(lucide.Copy, tr("Copy address"), func(u ggui.UI) { m.Copy(u, url, url) }), tr("Copy address")),
 			).Gap(4)
 		}
 		parts = append(parts, widget.Row(mark, widget.Expanded(text), act).Gap(10).Align(widget.AlignCenter))
@@ -546,10 +546,10 @@ func containerNetworks(m *Model, c dockerapi.Container) []ggui.Widget {
 			addr = ""
 		}
 		if addr != "" {
-			row = append(row, ui.Mono(addr).Size(12).NoWrap(), tip(iconButton(lucide.Copy, tr("Copy address"), func() { m.Copy(addr, addr) }), tr("Copy address")))
+			row = append(row, ui.Mono(addr).Size(12).NoWrap(), tip(iconButton(lucide.Copy, tr("Copy address"), func(u ggui.UI) { m.Copy(u, addr, addr) }), tr("Copy address")))
 		}
 		name := n.Name
-		row = append(row, tip(iconButton(lucide.ArrowRight, tr("Show %s", name), func() { m.ShowNetwork(name) }), tr("Show network")))
+		row = append(row, tip(iconButton(lucide.ArrowRight, tr("Show %s", name), func(u ggui.UI) { m.ShowNetwork(u, name) }), tr("Show network")))
 		parts = append(parts, widget.Row(row...).Gap(10).Align(widget.AlignCenter))
 	}
 	return parts

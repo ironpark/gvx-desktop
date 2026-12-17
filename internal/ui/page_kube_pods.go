@@ -17,19 +17,19 @@ import (
 // that is opened in the sheet under them.
 func podsView(m *Model) ggui.Widget {
 	visible := ggui.Derived(m.visiblePods).WithEqual(nil)
-	st := ggui.Derived(func() kubeEmptyState {
-		all := m.Pods.Get().Items
+	st := ggui.Derived(func(r ggui.Read) kubeEmptyState {
+		all := r.Get(m.Pods).Items
 		return kubeEmptyState{
-			visible:  len(visible.Get()),
-			hidden:   len(all) - len(userPods(all, m.SystemPods.Get())),
-			filtered: strings.TrimSpace(m.PodQuery.Get()) != "" || m.KubeNamespace.Get() != "" || m.PodNode.Get() != "" || m.PodOwner.Get() != (WorkloadRef{}),
+			visible:  len(r.Get(visible)),
+			hidden:   len(all) - len(userPods(all, r.Get(m.SystemPods))),
+			filtered: strings.TrimSpace(r.Get(m.PodQuery)) != "" || r.Get(m.KubeNamespace) != "" || r.Get(m.PodNode) != "" || r.Get(m.PodOwner) != (WorkloadRef{}),
 		}
 	})
-	note := kubeEmpty(m, st, func() {
-		m.PodQuery.Set("")
-		m.KubeNamespace.Set("")
-		m.PodNode.Set("")
-		m.PodOwner.Set(WorkloadRef{})
+	note := kubeEmpty(m, st, func(u ggui.UI) {
+		u.Set(m.PodQuery, "")
+		u.Set(m.KubeNamespace, "")
+		u.Set(m.PodNode, "")
+		u.Set(m.PodOwner, WorkloadRef{})
 	}, func() kubeEmptyWords {
 		return kubeEmptyWords{
 			icon:    lucide.Hexagon,
@@ -115,25 +115,25 @@ func podsTable(m *Model, rows ggui.Readable[[]kubeapi.Pod]) ggui.Widget {
 	lc = append(lc, listCol{width: 68})
 	heads = append(heads, dimText(""))
 	// The pod the sheet shows, "" while it is down.
-	open := ggui.Derived(func() string {
-		if !m.podOpen() {
+	open := ggui.Derived(func(r ggui.Read) string {
+		if !m.podOpen(r) {
 			return ""
 		}
-		return m.Pod.Get().Key()
+		return r.Get(m.Pod).Key()
 	})
-	list := widget.EachKeyed(rows, P.Key, func(it widget.EachItem[P]) ggui.Widget {
-		key := it.Initial().Key()
+	list := widget.EachKeyed(rows, P.Key, func(_ ggui.Build, _ string, it ggui.Source[P]) ggui.Widget {
+		key := snapshot(it).Key()
 		cells := make([]ggui.Widget, len(cols))
 		for i, c := range cols {
-			cells[i] = c.cell(it.Value)
+			cells[i] = c.cell(it)
 		}
-		return listRow(it.Initial().Name(), listCells(lc, cells...), func() { m.OpenPod(key) }).
-			Named(ggui.Map(it.Value, P.Name)).
+		return listRow(snapshot(it).Name(), listCells(lc, cells...), func(u ggui.UI) { m.OpenPod(u, key) }).
+			Named(ggui.Map(it, P.Name)).
 			Gutter(flatGutter).
 			Selected(ggui.Map(open, func(k string) bool { return k == key })).
-			Actions(ggui.View(ggui.Map(it.Value, func(p P) P { return p }).WithEqual(P.Equal), func(p P) ggui.Widget {
+			Actions(ggui.View(ggui.Map(it, func(p P) P { return p }).WithEqual(P.Equal), func(p P) ggui.Widget {
 				return widget.Row(
-					tip(iconButton(lucide.ScrollText, tr("Logs of %s", p.Name()), func() { m.ShowPodLogs(p) }), tr("Logs")),
+					tip(iconButton(lucide.ScrollText, tr("Logs of %s", p.Name()), func(u ggui.UI) { m.ShowPodLogs(u, p) }), tr("Logs")),
 					podMenu(m, p),
 				).Gap(2)
 			}))
@@ -144,21 +144,21 @@ func podsTable(m *Model, rows ggui.Readable[[]kubeapi.Pod]) ggui.Widget {
 // podsScope says what narrows the Pods view besides its filter: the
 // workload or the node whose pods alone show, each with a way back to all.
 func podsScope(m *Model) ggui.Widget {
-	chip := func(label string, clear func()) ggui.Widget {
+	chip := func(label string, clear func(ggui.UI)) ggui.Widget {
 		return tip(ui.Button(label, clear).Outline().Size(ui.ButtonExtraSmall).
-			Icon(glyph(lucide.X, 12)).Name(tr("Show all pods")), tr("Show all pods"))
+			Leading(glyph(lucide.X, 12)).Name(tr("Show all pods")), tr("Show all pods"))
 	}
 	owner := ggui.View(m.PodOwner, func(ref WorkloadRef) ggui.Widget {
 		if ref == (WorkloadRef{}) {
 			return ggui.Empty()
 		}
-		return chip(ref.Kind+" "+ref.Name, func() { m.PodOwner.Set(WorkloadRef{}) })
+		return chip(ref.Kind+" "+ref.Name, func(u ggui.UI) { u.Set(m.PodOwner, WorkloadRef{}) })
 	})
 	node := ggui.View(m.PodNode, func(name string) ggui.Widget {
 		if name == "" {
 			return ggui.Empty()
 		}
-		return chip(tr("Node")+" "+name, func() { m.PodNode.Set("") })
+		return chip(tr("Node")+" "+name, func(u ggui.UI) { u.Set(m.PodNode, "") })
 	})
 	return widget.Row(owner, node).Gap(6).Align(widget.AlignCenter)
 }

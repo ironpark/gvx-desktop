@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/icons/lucide"
 	"github.com/ironpark/ggui/icons/lucide/all"
+	"github.com/ironpark/ggui/layout"
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/chart"
@@ -25,11 +26,11 @@ import (
 
 var extMarkdownOpenURL = platform.OpenURL
 
-func handleExtMarkdownLink(dest string, change bool, onChange func(string)) {
-	handleExtMarkdownLinkWithPerm(dest, true, change, onChange)
+func handleExtMarkdownLink(u ggui.UI, dest string, change bool, onChange func(ggui.UI, string)) {
+	handleExtMarkdownLinkWithPerm(u, dest, true, change, onChange)
 }
 
-func handleExtMarkdownLinkWithPerm(dest string, allowOpenURL, change bool, onChange func(string)) {
+func handleExtMarkdownLinkWithPerm(u ggui.UI, dest string, allowOpenURL, change bool, onChange func(ggui.UI, string)) {
 	if (len(dest) >= 8 && strings.EqualFold(dest[:8], "https://")) || (len(dest) >= 7 && strings.EqualFold(dest[:7], "http://")) {
 		if allowOpenURL && ext.ValidateOpenURL(dest) == nil {
 			_ = extMarkdownOpenURL(dest)
@@ -37,7 +38,7 @@ func handleExtMarkdownLinkWithPerm(dest string, allowOpenURL, change bool, onCha
 		return
 	}
 	if change && onChange != nil {
-		onChange(dest)
+		onChange(u, dest)
 	}
 }
 
@@ -47,7 +48,7 @@ const (
 )
 
 // RenderUIBlock renders a validated declarative uiblock tree into native ggui widgets.
-func RenderUIBlock(extID, viewID string, root *uiblock.Node, onEvent func(uiblock.Event)) ggui.Widget {
+func RenderUIBlock(extID, viewID string, root *uiblock.Node, onEvent func(ggui.UI, uiblock.Event)) ggui.Widget {
 	form := newBlockForm()
 	form.redraw()
 	w := renderUIBlockTree(extID, viewID, root, root, form, onEvent)
@@ -59,7 +60,7 @@ func RenderUIBlock(extID, viewID string, root *uiblock.Node, onEvent func(uibloc
 // for persistent form/local state. Callers sharing one form across a lifted
 // toolbar and body should call form.redraw() once before rendering both and
 // form.pruneDialogs() once after rendering the body.
-func renderUIBlockTree(extID, viewID string, root, target *uiblock.Node, form *blockForm, onEvent func(uiblock.Event)) (w ggui.Widget) {
+func renderUIBlockTree(extID, viewID string, root, target *uiblock.Node, form *blockForm, onEvent func(ggui.UI, uiblock.Event)) (w ggui.Widget) {
 	defer func() {
 		if r := recover(); r != nil {
 			w = ui.Alert(tr("UI render error"), fmt.Sprint(r)).Destructive().Icon(icons.Alert)
@@ -214,7 +215,7 @@ type extTreeView struct {
 	viewID    string
 	form      *blockForm
 	menus     map[string]*uiblock.Node
-	onEvent   func(uiblock.Event)
+	onEvent   func(ggui.UI, uiblock.Event)
 	inToolbar bool
 	lifted    bool
 }
@@ -261,11 +262,11 @@ func (v *extTreeView) indexMenus(root *uiblock.Node) {
 	walk(root)
 }
 
-func (v *extTreeView) send(nodeID, kind, value string) {
+func (v *extTreeView) send(u ggui.UI, nodeID, kind, value string) {
 	if v.onEvent == nil {
 		return
 	}
-	v.onEvent(uiblock.Event{
+	v.onEvent(u, uiblock.Event{
 		Block:  v.viewID,
 		Node:   nodeID,
 		Kind:   kind,
@@ -281,7 +282,7 @@ func (v *extTreeView) node(n *uiblock.Node, inLine bool) ggui.Widget {
 func (v *extTreeView) nodeWith(n *uiblock.Node, inLine, bare bool) (out ggui.Widget) {
 	defer func() {
 		if recover() != nil {
-			out = widget.Box()
+			out = widget.EmptyBox()
 		}
 	}()
 	if n == nil {
@@ -290,11 +291,11 @@ func (v *extTreeView) nodeWith(n *uiblock.Node, inLine, bare bool) (out ggui.Wid
 	if v.menus == nil {
 		v.indexMenus(n)
 	}
-	tap := func() {}
+	tap := func(ggui.UI) {}
 	isTap := !bare && n.Tap
 	if isTap {
 		id := n.ID
-		tap = func() { v.send(id, uiblock.EventTap, "") }
+		tap = func(u ggui.UI) { v.send(u, id, uiblock.EventTap, "") }
 	}
 	switch n.Kind {
 	case uiblock.KindColumn, uiblock.KindRow, uiblock.KindStack, uiblock.KindCard, uiblock.KindScroll,
@@ -318,7 +319,9 @@ func (v *extTreeView) nodeWith(n *uiblock.Node, inLine, bare bool) (out ggui.Wid
 		}
 		out = v.menuNode(n, bare)
 	case uiblock.KindMenuItem:
-		return v.menuItemWidget(n, "")
+		// An entry of a menu is drawn by its menu: a tree is not read with
+		// one anywhere else.
+		return ggui.Empty()
 	case uiblock.KindCheckbox:
 		out = v.checkboxNode(n, bare)
 	case uiblock.KindDialog:
@@ -354,7 +357,7 @@ func (v *extTreeView) nodeWith(n *uiblock.Node, inLine, bare bool) (out ggui.Wid
 	case uiblock.KindInput:
 		id := n.ID
 		ph := cmpTone(n.Placeholder, n.Text)
-		f := ui.TextField(v.form.input(id, n.Value)).Key(v.keyPrefix() + id).Placeholder(ph).Name(cmpTone(ph, tr("Input")))
+		f := ui.TextField(call(func(u ggui.UI) ggui.Binding[string] { return v.form.input(u, id, n.Value) })).Key(v.keyPrefix() + id).Placeholder(ph).Name(cmpTone(ph, tr("Input")))
 		if n.Variant == "password" {
 			f = f.Password()
 		}
@@ -362,13 +365,13 @@ func (v *extTreeView) nodeWith(n *uiblock.Node, inLine, bare bool) (out ggui.Wid
 			justSubmitted := false
 			f = f.OnSubmit(func(s string) {
 				justSubmitted = true
-				v.send(id, uiblock.EventSubmit, s)
+				ggui.RunAction(func(u ggui.UI) { v.send(u, id, uiblock.EventSubmit, s) })
 			}).OnCommit(func(s string) {
 				if justSubmitted {
 					justSubmitted = false
 					return
 				}
-				v.send(id, uiblock.EventChange, s)
+				ggui.RunAction(func(u ggui.UI) { v.send(u, id, uiblock.EventChange, s) })
 			})
 		}
 		out = f.Disabled(n.Disabled)
@@ -382,38 +385,38 @@ func (v *extTreeView) nodeWith(n *uiblock.Node, inLine, bare bool) (out ggui.Wid
 			lines = 3
 		}
 		ph := cmpTone(n.Placeholder, n.Text)
-		f := ui.TextField(v.form.input(id, n.Value)).Key(v.keyPrefix() + id).Lines(lines).Placeholder(ph).Name(cmpTone(ph, tr("Input")))
+		f := ui.TextField(call(func(u ggui.UI) ggui.Binding[string] { return v.form.input(u, id, n.Value) })).Key(v.keyPrefix() + id).Lines(lines).Placeholder(ph).Name(cmpTone(ph, tr("Input")))
 		if n.Change {
 			justSubmitted := false
 			f = f.OnSubmit(func(s string) {
 				justSubmitted = true
-				v.send(id, uiblock.EventSubmit, s)
+				ggui.RunAction(func(u ggui.UI) { v.send(u, id, uiblock.EventSubmit, s) })
 			}).OnCommit(func(s string) {
 				if justSubmitted {
 					justSubmitted = false
 					return
 				}
-				v.send(id, uiblock.EventChange, s)
+				ggui.RunAction(func(u ggui.UI) { v.send(u, id, uiblock.EventChange, s) })
 			})
 		}
 		out = f.Disabled(n.Disabled)
 	case uiblock.KindToggle:
 		id := n.ID
-		field := v.form.field(id, strconv.FormatBool(n.Checked))
-		sw := ui.Switch(ggui.Bind(func() bool { return field.Get() == "true" }, func(on bool) {
-			field.Set(strconv.FormatBool(on))
+		field := call(func(u ggui.UI) *ggui.StateValue[string] { return v.form.field(u, id, strconv.FormatBool(n.Checked)) })
+		sw := ui.Switch(ggui.Bind(func(r ggui.Read) bool { return r.Get(field) == "true" }, func(u ggui.UI, on bool) {
+			u.Set(field, strconv.FormatBool(on))
 			if n.Change {
-				v.send(id, uiblock.EventChange, strconv.FormatBool(on))
+				v.send(u, id, uiblock.EventChange, strconv.FormatBool(on))
 			}
 		}), n.Text).Name(n.Text)
 		out = sw.Disabled(n.Disabled)
 	case uiblock.KindSelect:
 		id := n.ID
-		field := v.form.field(id, n.Value)
-		sel := ui.Select(ggui.Bind(field.Get, func(x string) {
-			field.Set(x)
+		field := call(func(u ggui.UI) *ggui.StateValue[string] { return v.form.field(u, id, n.Value) })
+		sel := ui.Select(ggui.Bind(get(field), func(u ggui.UI, x string) {
+			u.Set(field, x)
 			if n.Change {
-				v.send(id, uiblock.EventChange, x)
+				v.send(u, id, uiblock.EventChange, x)
 			}
 		})).Options(n.Options).Name(tr("Choose")).Disabled(n.Disabled)
 		if v.inToolbar || inLine {
@@ -423,7 +426,7 @@ func (v *extTreeView) nodeWith(n *uiblock.Node, inLine, bare bool) (out ggui.Wid
 		}
 	case uiblock.KindTabs:
 		id := n.ID
-		field := v.form.field(id, n.Value)
+		field := call(func(u ggui.UI) *ggui.StateValue[string] { return v.form.field(u, id, n.Value) })
 		opts := slices.Clone(n.Options)
 		small := n.Size == "small" || (v.inToolbar && n.Size != "large")
 		pad := 3.0
@@ -434,16 +437,15 @@ func (v *extTreeView) nodeWith(n *uiblock.Node, inLine, bare bool) (out ggui.Wid
 			btns := make([]ggui.Widget, 0, len(opts))
 			for _, opt := range opts {
 				o := opt
-				b := ui.Button(o, func() {
+				b := ui.Button(o, func(u ggui.UI) {
 					if n.Disabled {
 						return
 					}
-					field.Set(o)
+					u.Set(field, o)
 					if n.Change {
-						v.send(id, uiblock.EventChange, o)
+						v.send(u, id, uiblock.EventChange, o)
 					}
-				}).Disabled(n.Disabled).Name(o)
-				b.Role = ggui.RoleTab
+				}).Disabled(n.Disabled).Name(o).Role(ggui.RoleTab).Selected(o == active)
 				if small {
 					b = b.Size(ui.ButtonSmall)
 				}
@@ -454,8 +456,8 @@ func (v *extTreeView) nodeWith(n *uiblock.Node, inLine, bare bool) (out ggui.Wid
 				}
 				btns = append(btns, b)
 			}
-			return widget.Box(looseHeight{widget.Scroll(widget.Row(btns...).Gap(4).Align(widget.AlignCenter)).Horizontal().Shrink().Bar(color.Transparent)}).
-				Fill(uitheme.Card).Border(1, colorBorder).Radius(8).Pad(pad)
+			return widget.Box(looseHeight(widget.HugX(widget.Scroll(widget.Row(btns...).Gap(4).Align(widget.AlignCenter)).Horizontal().Bar(color.Transparent)))).
+				Fill(uitheme.Card).Outline(1, colorBorder).Radius(8).Pad(pad)
 		})
 	case uiblock.KindMarkdown:
 		md := ui.Markdown(uiblock.Printable(n.Text)).Selectable(true)
@@ -463,8 +465,10 @@ func (v *extTreeView) nodeWith(n *uiblock.Node, inLine, bare bool) (out ggui.Wid
 		change := n.Change && !n.Disabled
 		allowURL := v.form.canOpenURL()
 		md = md.OnLink(func(dest string) {
-			handleExtMarkdownLinkWithPerm(dest, allowURL, change, func(val string) {
-				v.send(id, uiblock.EventChange, val)
+			ggui.RunAction(func(u ggui.UI) {
+				handleExtMarkdownLinkWithPerm(u, dest, allowURL, change, func(u ggui.UI, val string) {
+					v.send(u, id, uiblock.EventChange, val)
+				})
 			})
 		})
 		out = md
@@ -500,20 +504,29 @@ func (v *extTreeView) nodeWith(n *uiblock.Node, inLine, bare bool) (out ggui.Wid
 	return v.withContextMenu(out, n, "", "")
 }
 
-type looseHeight struct{ child ggui.Widget }
+type looseHeightNode struct{ child ggui.ChildSlot }
 
-func (w looseHeight) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+// looseHeight lays child out as tall as it likes, whatever height it is
+// given itself.
+func looseHeight(child ggui.Widget) ggui.Widget {
+	return ggui.Custom(func(m *ggui.Mount) *looseHeightNode { return &looseHeightNode{child: m.Slot(child)} })
+}
+
+// Layout implements ggui.CustomNode.
+func (w *looseHeightNode) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+	lc.Present()
 	inner := c
 	inner.MinH = 0
 	inner.MaxH = ggui.Unbounded
-	return c.Constrain(w.child.Layout(inner, env))
+	size := lc.Measure(w.child, inner)
+	lc.Place(w.child, ggui.Point{})
+	return c.Constrain(size)
 }
 
-func (w looseHeight) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Paint(w.child, r)
-}
+// Paint implements ggui.CustomNode.
+func (w *looseHeightNode) Paint(pc *ggui.Paint) { pc.Child(w.child) }
 
-func tappableWhen(w ggui.Widget, n *uiblock.Node, active bool, tap func()) ggui.Widget {
+func tappableWhen(w ggui.Widget, n *uiblock.Node, active bool, tap func(ggui.UI)) ggui.Widget {
 	if !active {
 		return w
 	}
@@ -528,28 +541,42 @@ func cmpTone(a, b string) string {
 }
 
 type extWashed struct {
-	child  ggui.Widget
+	child  ggui.ChildSlot
 	color  color.Color
 	radius float64
 	tint   color.Color
 }
 
-func (w *extWashed) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+// newExtWashed is child over a wash of col, its corners rounded by radius,
+// or all the way round where radius is none.
+func newExtWashed(child ggui.Widget, col color.Color, radius float64) ggui.Widget {
+	return ggui.Custom(func(m *ggui.Mount) *extWashed {
+		return &extWashed{child: m.Slot(child), color: col, radius: radius}
+	})
+}
+
+// Layout implements ggui.CustomNode.
+func (w *extWashed) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+	lc.Present()
 	w.tint = color.Transparent
-	if col := ggui.ResolveColor(w.color, env); col != nil {
+	if col := ggui.ResolveColor(w.color, lc.Env()); col != nil {
 		r, g, b, _ := col.RGBA()
 		w.tint = color.NRGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: 0x2B}
 	}
-	return w.child.Layout(c, env)
+	size := lc.Measure(w.child, c)
+	lc.Place(w.child, ggui.Point{})
+	return size
 }
 
-func (w *extWashed) Paint(dst *ggui.Canvas, r ggui.Rect) {
+// Paint implements ggui.CustomNode.
+func (w *extWashed) Paint(pc *ggui.Paint) {
+	r := pc.Rect()
 	rad := w.radius
 	if rad <= 0 {
 		rad = r.Size.H / 2
 	}
-	dst.FillRoundRect(r, rad, w.tint)
-	dst.Paint(w.child, r)
+	pc.Canvas().FillRoundRect(r, rad, w.tint)
+	pc.Child(w.child)
 }
 
 func extChip(text string) ggui.Widget {
@@ -559,7 +586,7 @@ func extChip(text string) ggui.Widget {
 
 // extListRow is a child of a list that can be tapped: the whole row is the
 // button, and the one chosen keeps the fill a row under the pointer has.
-func extListRow(content ggui.Widget, name string, chosen bool, onTap func()) ggui.Widget {
+func extListRow(content ggui.Widget, name string, chosen bool, onTap func(ggui.UI)) ggui.Widget {
 	b := ui.ButtonWith(content, onTap).Ghost().Pad(6, 8).Radius(8).Name(name)
 	if !chosen {
 		return widget.Box(b).Pad(1, 0)
@@ -591,17 +618,17 @@ func (v *extTreeView) emptyNode(n *uiblock.Node) ggui.Widget {
 }
 
 func extBorderlessMenu(m *ui.MenuWidget) ggui.Widget {
-	return uitheme.Override(func(t *uitheme.Theme) {
+	return uitheme.Override(func(t *uitheme.Tokens) {
 		t.Border = color.Transparent
 		t.Bg = color.Transparent
 	}, m)
 }
 
 func extIconMenu(m *ui.MenuWidget, pad float64) ggui.Widget {
-	return uitheme.Override(func(t *uitheme.Theme) {
+	return uitheme.Override(func(t *uitheme.Tokens) {
 		t.Border = color.Transparent
 		t.Bg = color.Transparent
-		t.Space = pad
+		t.Space = layout.Px(pad)
 	}, m)
 }
 
@@ -684,9 +711,9 @@ func (v *extTreeView) pillNode(n *uiblock.Node) ggui.Widget {
 		fill, fg := solidToneColors(n.Tone)
 		return widget.Box(content(fg)).Pad(2, 8).Radius(999).Fill(fill).Clip().MaxWidth(200)
 	case "outline":
-		return widget.Box(content(c)).Pad(2, 8).Radius(999).Border(1, c).Clip().MaxWidth(200)
+		return widget.Box(content(c)).Pad(2, 8).Radius(999).Outline(1, c).Clip().MaxWidth(200)
 	default:
-		return widget.Box(&extWashed{child: widget.Box(content(c)).Pad(2, 8).Clip(), color: c}).MaxWidth(200)
+		return widget.Box(newExtWashed(widget.Box(content(c)).Pad(2, 8).Clip(), c, 0)).MaxWidth(200)
 	}
 }
 
@@ -702,7 +729,7 @@ func (v *extTreeView) chipNode(n *uiblock.Node) ggui.Widget {
 	case "soft":
 		c := toneColor(cmpTone(n.Tone, "muted"))
 		lbl := widget.Text(n.Text).Size(11.5).Color(c).NoWrap().Ellipsis()
-		return widget.Box(&extWashed{child: widget.Box(withIcon(c, lbl)).Pad(2, 8).Clip(), color: c}).MaxWidth(200)
+		return widget.Box(newExtWashed(widget.Box(withIcon(c, lbl)).Pad(2, 8).Clip(), c, 0)).MaxWidth(200)
 	case "solid":
 		fill, fg := solidToneColors(n.Tone)
 		lbl := widget.Text(n.Text).Size(11.5).Weight(ggui.WeightMedium).Color(fg).NoWrap().Ellipsis()
@@ -714,7 +741,7 @@ func (v *extTreeView) chipNode(n *uiblock.Node) ggui.Widget {
 		}
 		fg := toneColor(cmpTone(n.Tone, "muted"))
 		lbl := widget.Text(n.Text).Size(11.5).Color(fg).NoWrap().Ellipsis()
-		return widget.Box(withIcon(fg, lbl)).Pad(2, 8).Radius(999).Border(1, border).Clip().MaxWidth(200)
+		return widget.Box(withIcon(fg, lbl)).Pad(2, 8).Radius(999).Outline(1, border).Clip().MaxWidth(200)
 	default:
 		lbl := widget.Text(n.Text).Size(10.5).Font(ggui.DefaultMonoFont()).Color(colorGray).NoWrap().Ellipsis()
 		return widget.Box(withIcon(colorGray, lbl)).Pad(1, 5).Radius(4).Fill(uitheme.Muted).Clip().MaxWidth(140)
@@ -750,7 +777,7 @@ func renderExtBadge(b *uiblock.Badge) ggui.Widget {
 		if b.Tone != "" {
 			border = c
 		}
-		return widget.Box(content(c, ggui.WeightRegular)).Pad(1, 5).Radius(4).Border(1, border).Clip()
+		return widget.Box(content(c, ggui.WeightRegular)).Pad(1, 5).Radius(4).Outline(1, border).Clip()
 	default:
 		fg := toneColor(cmpTone(b.Tone, "muted"))
 		return widget.Box(content(fg, ggui.WeightRegular)).Pad(1, 5).Radius(4).Fill(uitheme.Muted).Clip()
@@ -806,7 +833,7 @@ func shadeColor(c color.Color, factor float64) color.Color {
 	return color.NRGBA{R: scale(n.R), G: scale(n.G), B: scale(n.B), A: n.A}
 }
 
-func (v *extTreeView) buttonNode(n *uiblock.Node, tap func(), bare bool) ggui.Widget {
+func (v *extTreeView) buttonNode(n *uiblock.Node, tap func(ggui.UI), bare bool) ggui.Widget {
 	text := n.Text
 	iconName := n.Icon
 	badges := n.Badges
@@ -834,7 +861,7 @@ func (v *extTreeView) buttonNode(n *uiblock.Node, tap func(), bare bool) ggui.Wi
 			b = b.Size(ui.ButtonLarge)
 		}
 	case iconOnly:
-		b = ui.ButtonWith(widget.Box(), tap).Icon(extIcon(iconName))
+		b = ui.ButtonWith(widget.EmptyBox(), tap).Leading(extIcon(iconName))
 		switch btnSize {
 		case "small":
 			b = b.Size(ui.ButtonIconSmall)
@@ -846,7 +873,7 @@ func (v *extTreeView) buttonNode(n *uiblock.Node, tap func(), bare bool) ggui.Wi
 	default:
 		b = ui.Button(text, tap)
 		if iconName != "" {
-			b = b.Icon(extIcon(iconName))
+			b = b.Leading(extIcon(iconName))
 		}
 		switch btnSize {
 		case "small":
@@ -931,8 +958,8 @@ func (v *extTreeView) menuNode(n *uiblock.Node, bare bool) ggui.Widget {
 	return v.maybeDragDrop(out, n, bare)
 }
 
-func (v *extTreeView) buildMenuItems(children []*uiblock.Node, contextArg string, depth int) []ggui.Widget {
-	out := make([]ggui.Widget, 0, len(children))
+func (v *extTreeView) buildMenuItems(children []*uiblock.Node, contextArg string, depth int) []ui.MenuEntry {
+	out := make([]ui.MenuEntry, 0, len(children))
 	for _, c := range children {
 		if c == nil {
 			continue
@@ -944,9 +971,9 @@ func (v *extTreeView) buildMenuItems(children []*uiblock.Node, contextArg string
 			if depth >= 2 {
 				continue
 			}
-			sub := ui.MenuSub(c.Text, v.buildMenuItems(c.Children, contextArg, depth+1)...).Disabled(c.Disabled)
+			sub := ui.Submenu(c.Text, v.buildMenuItems(c.Children, contextArg, depth+1)...).Disabled(c.Disabled)
 			if c.Icon != "" {
-				sub = sub.Icon(extIcon(c.Icon).Size(13).Color(toneColor(cmpTone(c.Tone, "muted"))))
+				sub = sub.Leading(extIcon(c.Icon).Size(13).Color(toneColor(cmpTone(c.Tone, "muted"))))
 			}
 			out = append(out, sub)
 		case uiblock.KindMenuItem:
@@ -956,11 +983,11 @@ func (v *extTreeView) buildMenuItems(children []*uiblock.Node, contextArg string
 	return out
 }
 
-func (v *extTreeView) menuItemWidget(c *uiblock.Node, contextArg string) ggui.Widget {
+func (v *extTreeView) menuItemWidget(c *uiblock.Node, contextArg string) ui.MenuEntry {
 	id := c.ID
-	onTap := func() {}
+	onTap := func(ggui.UI) {}
 	if c.Tap && !c.Disabled {
-		onTap = func() { v.send(id, uiblock.EventTap, contextArg) }
+		onTap = func(u ggui.UI) { v.send(u, id, uiblock.EventTap, contextArg) }
 	}
 	it := ui.MenuItem(c.Text, onTap).Checked(c.Checked).Disabled(c.Disabled)
 	if c.Tone == "danger" {
@@ -971,7 +998,7 @@ func (v *extTreeView) menuItemWidget(c *uiblock.Node, contextArg string) ggui.Wi
 		if c.Tone == "danger" {
 			col = colorRed
 		}
-		it = it.Icon(extIcon(c.Icon).Size(13).Color(col))
+		it = it.Leading(extIcon(c.Icon).Size(13).Color(col))
 	}
 	return it
 }
@@ -989,7 +1016,7 @@ func (v *extTreeView) withContextMenu(w ggui.Widget, n *uiblock.Node, argOverrid
 	if arg == "" {
 		arg = n.ContextArg
 	}
-	cm := ui.ContextMenuFunc(w, func() []ggui.Widget {
+	cm := ui.ContextMenuFunc(w, func() []ui.MenuEntry {
 		return v.buildMenuItems(menuNode.Children, arg, 0)
 	})
 	label := labelOverride
@@ -1012,10 +1039,10 @@ func (v *extTreeView) checkboxNode(n *uiblock.Node, bare bool) ggui.Widget {
 			initial = "off"
 		}
 	}
-	field := v.form.field(id, initial)
+	field := call(func(u ggui.UI) *ggui.StateValue[string] { return v.form.field(u, id, initial) })
 	on := ggui.Bind(
-		func() bool { return field.Get() == "on" },
-		func(next bool) {
+		func(r ggui.Read) bool { return r.Get(field) == "on" },
+		func(u ggui.UI, next bool) {
 			if n.Disabled {
 				return
 			}
@@ -1023,11 +1050,11 @@ func (v *extTreeView) checkboxNode(n *uiblock.Node, bare bool) ggui.Widget {
 			if next {
 				val = "on"
 			}
-			field.Set(val)
+			u.Set(field, val)
 			if n.Change {
-				v.send(id, uiblock.EventChange, val)
+				v.send(u, id, uiblock.EventChange, val)
 			} else if n.Checks {
-				v.send(id, uiblock.EventCheck, val)
+				v.send(u, id, uiblock.EventCheck, val)
 			}
 		},
 	)
@@ -1043,9 +1070,9 @@ func (v *extTreeView) checkboxNode(n *uiblock.Node, bare bool) ggui.Widget {
 }
 
 func extQuietBox(box ggui.Widget) ggui.Widget {
-	return uitheme.Override(func(t *uitheme.Theme) {
+	return uitheme.Override(func(t *uitheme.Tokens) {
 		t.Primary, t.PrimaryFg = t.Accent, t.Fg
-		t.ControlSize = min(t.ControlSize, 14)
+		t.ControlSize = layout.Px(min(t.ControlSize.Value(), 14))
 	}, box)
 }
 
@@ -1079,26 +1106,27 @@ func (v *extTreeView) dialogNode(n *uiblock.Node) ggui.Widget {
 
 	open := v.form.dialogOpen(id)
 	dismissed := false
-	sendDismiss := func() {
+	sendDismiss := func(u ggui.UI) {
 		if dismissed {
 			return
 		}
 		dismissed = true
 		if n.Change {
-			v.send(id, uiblock.EventChange, "dismiss")
+			v.send(u, id, uiblock.EventChange, "dismiss")
 		}
 	}
-	dlg := ui.Dialog(open, body).Width(extDialogWidth(n)).Name(cmpTone(n.Text, tr("Dialog"))).OnClose(sendDismiss)
-	if n.Variant != "danger" && n.Text != "" {
-		dlg = dlg.Title(n.Text)
+	title := ""
+	if n.Variant != "danger" {
+		title = n.Text
 	}
+	dlg := ui.Dialog(title, body).Width(extDialogWidth(n)).Name(cmpTone(n.Text, tr("Dialog"))).OnDismiss(act(sendDismiss))
 	if v.extID != "" {
 		dlg = dlg.Footer(widget.Row(
 			extIcon("package").Size(12).Color(colorGray),
 			widget.Text(tr("%s asks", v.extID)).Size(11).Color(colorGray).NoWrap(),
 		).Gap(5).Align(widget.AlignCenter))
 	}
-	return dlg
+	return presented(open, dlg)
 }
 
 // extDialogWidth is how wide an extension's dialog is drawn: one that asks
@@ -1112,14 +1140,14 @@ func extDialogWidth(n *uiblock.Node) float64 {
 
 func (v *extTreeView) collapsibleNode(n *uiblock.Node, bare bool) ggui.Widget {
 	id := n.ID
-	st := v.form.local(id, strconv.FormatBool(n.Checked))
+	st := call(func(u ggui.UI) *ggui.StateValue[string] { return v.form.local(u, id, strconv.FormatBool(n.Checked)) })
 	open := ggui.Bind(
-		func() bool { return st.Get() == "true" },
-		func(next bool) {
+		func(r ggui.Read) bool { return r.Get(st) == "true" },
+		func(u ggui.UI, next bool) {
 			val := strconv.FormatBool(next)
-			st.Set(val)
+			u.Set(st, val)
 			if n.Change {
-				v.send(id, uiblock.EventChange, val)
+				v.send(u, id, uiblock.EventChange, val)
 			}
 		},
 	)
@@ -1177,12 +1205,12 @@ func (v *extTreeView) breadcrumbNode(n *uiblock.Node) ggui.Widget {
 	id := n.ID
 	crumbs := make([]ui.BreadcrumbEntry, len(opts))
 	for i, seg := range opts {
-		var onTap func()
+		var onTap func(ggui.UI)
 		if n.Change && !n.Disabled && i < len(opts)-1 {
 			idx := i
-			onTap = func() { v.send(id, uiblock.EventChange, strconv.Itoa(idx)) }
+			onTap = func(u ggui.UI) { v.send(u, id, uiblock.EventChange, strconv.Itoa(idx)) }
 		}
-		crumbs[i] = ui.Crumb(seg, onTap)
+		crumbs[i] = ui.Crumb(seg, func() { ggui.RunAction(onTap) })
 	}
 	bc := ui.Breadcrumb(crumbs...)
 	if n.Text != "" {
@@ -1210,16 +1238,16 @@ func (v *extTreeView) treeItemNode(n *uiblock.Node, depth int, bare bool) ggui.W
 	id := n.ID
 	hasKids := len(n.Children) > 0
 	expandable := hasKids || n.Change
-	st := v.form.local(id, strconv.FormatBool(n.Checked))
-	toggle := func() {
+	st := call(func(u ggui.UI) *ggui.StateValue[string] { return v.form.local(u, id, strconv.FormatBool(n.Checked)) })
+	toggle := func(u ggui.UI) {
 		if n.Disabled || !expandable {
 			return
 		}
-		next := ggui.Peek(st) != "true"
+		next := u.Peek(st) != "true"
 		val := strconv.FormatBool(next)
-		st.Set(val)
+		u.Set(st, val)
 		if n.Change {
-			v.send(id, uiblock.EventChange, val)
+			v.send(u, id, uiblock.EventChange, val)
 		}
 	}
 
@@ -1230,9 +1258,9 @@ func (v *extTreeView) treeItemNode(n *uiblock.Node, depth int, bare bool) ggui.W
 		var cells []ggui.Widget
 		for range depth {
 			guide := widget.Row(
-				widget.Box().Width(7),
-				widget.Box().Width(1).Height(22).Fill(colorBorder),
-				widget.Box().Width(8),
+				widget.EmptyBox().Width(7),
+				widget.EmptyBox().Width(1).Height(22).Fill(colorBorder),
+				widget.EmptyBox().Width(8),
 			)
 			cells = append(cells, guide)
 		}
@@ -1247,14 +1275,14 @@ func (v *extTreeView) treeItemNode(n *uiblock.Node, depth int, bare bool) ggui.W
 			cells = append(cells, ui.ButtonWith(extIcon(chev).Size(12).Color(colorGray), toggle).
 				Ghost().Pad(2).Radius(4).Disabled(n.Disabled).Name(chevName))
 		} else {
-			cells = append(cells, widget.Box().Width(16))
+			cells = append(cells, widget.EmptyBox().Width(16))
 		}
 
 		if chk := n.Check; chk != "" {
-			chkState := v.form.local(id+"\x00check", chk)
+			chkState := call(func(u ggui.UI) *ggui.StateValue[string] { return v.form.local(u, id+"\x00check", chk) })
 			on := ggui.Bind(
-				func() bool { return chkState.Get() != "off" },
-				func(next bool) {
+				func(r ggui.Read) bool { return r.Get(chkState) != "off" },
+				func(u ggui.UI, next bool) {
 					if n.Disabled || bare {
 						return
 					}
@@ -1262,9 +1290,9 @@ func (v *extTreeView) treeItemNode(n *uiblock.Node, depth int, bare bool) ggui.W
 					if next {
 						val = "on"
 					}
-					chkState.Set(val)
+					u.Set(chkState, val)
 					if n.Checks {
-						v.send(id, uiblock.EventCheck, val)
+						v.send(u, id, uiblock.EventCheck, val)
 					}
 				},
 			)
@@ -1312,7 +1340,7 @@ func (v *extTreeView) treeItemNode(n *uiblock.Node, depth int, bare bool) ggui.W
 		var rowContent ggui.Widget = widget.Expanded(widget.Padding(body, 4, 6))
 		switch {
 		case !bare && n.Tap && !n.Disabled:
-			rowContent = widget.Expanded(ui.ButtonWith(body, func() { v.send(id, uiblock.EventTap, "") }).
+			rowContent = widget.Expanded(ui.ButtonWith(body, func(u ggui.UI) { v.send(u, id, uiblock.EventTap, "") }).
 				Ghost().Pad(4, 6).Radius(6).Name(n.Text))
 		case expandable && !n.Disabled:
 			rowContent = widget.Expanded(ui.ButtonWith(body, toggle).
@@ -1368,17 +1396,17 @@ func (v *extTreeView) treeItemDragDrop(w ggui.Widget, n *uiblock.Node) ggui.Widg
 		over := ggui.State(false)
 		framed := ggui.View(over, func(hot bool) ggui.Widget {
 			if hot {
-				return widget.Box(inner).Fill(uitheme.Muted).Border(1.5, colorBlue).Radius(6)
+				return widget.Box(inner).Fill(uitheme.Muted).Outline(1.5, colorBlue).Radius(6)
 			}
 			return inner
 		})
 		w = widget.DropZone(framed, func(d widget.Dropped[extBlockDrag]) {
-			over.Set(false)
+			ggui.RunAction(func(u ggui.UI) { u.Set(over, false) })
 			if !accepts(d.Value) {
 				return
 			}
-			v.send(id, uiblock.EventDrop, d.Value.Value)
-		}).Accept(accepts).OnHover(over.Set)
+			ggui.RunAction(func(u ggui.UI) { v.send(u, id, uiblock.EventDrop, d.Value.Value) })
+		}).Accept(accepts).OnHover(act1(set(over)))
 	}
 	if drag != "" && !n.Disabled {
 		w = widget.DragSource(w, extBlockDrag{ExtID: v.extID, ViewID: v.viewID, Node: id, Value: drag, Group: n.DragGroup})
@@ -1420,7 +1448,7 @@ func (v *extTreeView) container(n *uiblock.Node, bare bool) ggui.Widget {
 				if i+j < len(children) && children[i+j] != nil {
 					rowKids = append(rowKids, widget.Expanded(v.node(children[i+j], false)))
 				} else {
-					rowKids = append(rowKids, widget.Expanded(widget.Box()))
+					rowKids = append(rowKids, widget.Expanded(widget.EmptyBox()))
 				}
 			}
 			rows = append(rows, widget.Row(rowKids...).Gap(gap).Align(widget.AlignStart))
@@ -1437,17 +1465,19 @@ func (v *extTreeView) container(n *uiblock.Node, bare bool) ggui.Widget {
 		if initial < 0.1 || initial > 0.9 {
 			initial = 0.5
 		}
-		st := v.form.local(id, strconv.FormatFloat(initial, 'f', 4, 64))
+		st := call(func(u ggui.UI) *ggui.StateValue[string] {
+			return v.form.local(u, id, strconv.FormatFloat(initial, 'f', 4, 64))
+		})
 		ratio := ggui.Bind(
-			func() float64 {
-				f, err := strconv.ParseFloat(st.Get(), 64)
+			func(r ggui.Read) float64 {
+				f, err := strconv.ParseFloat(r.Get(st), 64)
 				if err != nil || f < 0.1 || f > 0.9 {
 					return initial
 				}
 				return f
 			},
-			func(f float64) {
-				st.Set(strconv.FormatFloat(clampFloat(f, 0.1, 0.9), 'f', 4, 64))
+			func(u ggui.UI, f float64) {
+				u.Set(st, strconv.FormatFloat(clampFloat(f, 0.1, 0.9), 'f', 4, 64))
 			},
 		)
 		first := v.node(children[0], false)
@@ -1463,7 +1493,7 @@ func (v *extTreeView) container(n *uiblock.Node, bare bool) ggui.Widget {
 				Disabled(n.Disabled).Name(dividerName)
 			vert := ui.Resizable(ratio, vFirst, vSecond).Vertical().WithHandle().MinSizes(60, 60).
 				Disabled(n.Disabled).Name(dividerName)
-			out = &autoSplit{horiz: horiz, vert: vert}
+			out = newAutoSplit(horiz, vert)
 		} else if n.Direction == "vertical" {
 			out = ui.Resizable(ratio, vFirst, vSecond).Vertical().WithHandle().MinSizes(60, 60).
 				Disabled(n.Disabled).Name(dividerName)
@@ -1513,7 +1543,7 @@ func (v *extTreeView) container(n *uiblock.Node, bare bool) ggui.Widget {
 		if kind == uiblock.KindList && c.Tap {
 			id := c.ID
 			inner := appendBadges(v.nodeWith(c, false, true), c.Badges)
-			w = extListRow(inner, strings.Join(extNodeTexts(c), " "), c.Checked, func() { v.send(id, uiblock.EventTap, "") })
+			w = extListRow(inner, strings.Join(extNodeTexts(c), " "), c.Checked, func(u ggui.UI) { v.send(u, id, uiblock.EventTap, "") })
 			w = v.dragDrop(w, c)
 			w = v.withContextMenu(w, c, "", "")
 		} else {
@@ -1582,28 +1612,28 @@ func (v *extTreeView) container(n *uiblock.Node, bare bool) ggui.Widget {
 		case "ghost":
 			out = widget.Box(inner).Radius(8).Pad(12, 14)
 		case "outline":
-			out = widget.Box(inner).Border(1, border).Radius(8).Pad(12, 14)
+			out = widget.Box(inner).Outline(1, border).Radius(8).Pad(12, 14)
 		case "secondary":
-			out = widget.Box(inner).Fill(uitheme.Muted).Border(1, border).Radius(8).Pad(12, 14)
+			out = widget.Box(inner).Fill(uitheme.Muted).Outline(1, border).Radius(8).Pad(12, 14)
 		case "danger":
-			out = widget.Box(inner).Fill(uitheme.Destructive.Alpha(0.12)).Border(1, colorRed).Radius(8).Pad(12, 14)
+			out = widget.Box(inner).Fill(uitheme.Destructive.Alpha(0.12)).Outline(1, colorRed).Radius(8).Pad(12, 14)
 		case "warning":
-			out = &extWashed{child: widget.Box(inner).Border(1, colorAmber).Radius(8).Pad(12, 14), color: colorAmber, radius: 8}
+			out = newExtWashed(widget.Box(inner).Outline(1, colorAmber).Radius(8).Pad(12, 14), colorAmber, 8)
 		case "primary":
-			out = widget.Box(inner).Fill(uitheme.Muted).Border(1, colorBlue).Radius(8).Pad(12, 14)
+			out = widget.Box(inner).Fill(uitheme.Muted).Outline(1, colorBlue).Radius(8).Pad(12, 14)
 		case "soft":
 			radius = 10
 			if n.Tone != "" {
-				out = &extWashed{child: widget.Box(inner).Pad(12, 14), color: toneColor(n.Tone), radius: 10}
+				out = newExtWashed(widget.Box(inner).Pad(12, 14), toneColor(n.Tone), 10)
 			} else {
 				out = widget.Box(inner).Fill(uitheme.Muted).Radius(10).Pad(12, 14)
 			}
 		default:
-			out = widget.Box(inner).Fill(uitheme.Card).Border(1, border).Radius(8).Pad(12, 14)
+			out = widget.Box(inner).Fill(uitheme.Card).Outline(1, border).Radius(8).Pad(12, 14)
 		}
 		if !bare && n.Tap {
 			id := n.ID
-			out = ui.ButtonWith(out, func() { v.send(id, uiblock.EventTap, "") }).
+			out = ui.ButtonWith(out, func(u ggui.UI) { v.send(u, id, uiblock.EventTap, "") }).
 				Ghost().Pad(0).Radius(radius).Name(strings.Join(extNodeTexts(n), " "))
 		}
 		return wrapDialogs(out)
@@ -1621,14 +1651,14 @@ func (v *extTreeView) container(n *uiblock.Node, bare bool) ggui.Widget {
 			}
 			body = widget.Column(kids...).Gap(gap).Stretch()
 		}
-		sc := widget.Scroll(body).Shrink().Bar(uitheme.MutedFg.Alpha(0.45))
+		sc := widget.Scroll(body).Bar(uitheme.MutedFg.Alpha(0.45))
 		if n.Variant == "follow" {
 			sc = sc.FollowEnd()
 		}
-		var out ggui.Widget = sc
+		// As long as what it holds, while that fits.
+		var out ggui.Widget = widget.HugY(sc)
 		if horiz {
-			sc = sc.Horizontal()
-			out = looseHeight{sc}
+			out = looseHeight(widget.HugX(sc.Horizontal()))
 		}
 		if h := n.MaxHeight; h > 0 {
 			out = widget.Box(out).MaxHeight(h)
@@ -1679,7 +1709,7 @@ func (v *extTreeView) tableNode(n *uiblock.Node, bare bool) ggui.Widget {
 			cols := make([]ggui.Widget, numCols)
 			rowKids := c.Children
 			for j := range numCols {
-				var cell ggui.Widget = widget.Box()
+				var cell ggui.Widget = widget.EmptyBox()
 				if j < len(rowKids) && rowKids[j] != nil {
 					cell = v.node(rowKids[j], true)
 				}
@@ -1689,7 +1719,7 @@ func (v *extTreeView) tableNode(n *uiblock.Node, bare bool) ggui.Widget {
 			var wrapped ggui.Widget
 			if c.Tap {
 				id := c.ID
-				wrapped = ui.ButtonWith(rowW, func() { v.send(id, uiblock.EventTap, "") }).Ghost().Pad(6, 10).Radius(0).Name(strings.Join(extNodeTexts(c), " "))
+				wrapped = ui.ButtonWith(rowW, func(u ggui.UI) { v.send(u, id, uiblock.EventTap, "") }).Ghost().Pad(6, 10).Radius(0).Name(strings.Join(extNodeTexts(c), " "))
 			} else {
 				wrapped = widget.Box(rowW).Pad(6, 10)
 			}
@@ -1698,29 +1728,41 @@ func (v *extTreeView) tableNode(n *uiblock.Node, bare bool) ggui.Widget {
 		}
 		trows = append(trows, widget.Box(v.node(c, false)).Pad(6, 10))
 	}
-	return v.maybeDragDrop(widget.Box(widget.Column(trows...).Stretch()).Border(1, colorBorder).Radius(8), n, bare)
+	return v.maybeDragDrop(widget.Box(widget.Column(trows...).Stretch()).Outline(1, colorBorder).Radius(8), n, bare)
 }
 
 type autoSplit struct {
-	horiz, vert ggui.Widget
+	horiz, vert ggui.ChildSlot
 	useHoriz    bool
 }
 
-func (a *autoSplit) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	a.useHoriz = !math.IsInf(c.MaxW, 0) && c.MaxW >= autoSplitBreakpoint
-	if a.useHoriz {
-		return a.horiz.Layout(c, env)
-	}
-	return a.vert.Layout(c, env)
+// newAutoSplit is horiz where there is the width for it, and vert where
+// there is not.
+func newAutoSplit(horiz, vert ggui.Widget) ggui.Widget {
+	return ggui.Custom(func(m *ggui.Mount) *autoSplit {
+		return &autoSplit{horiz: m.Slot(horiz), vert: m.Slot(vert)}
+	})
 }
 
-func (a *autoSplit) Paint(dst *ggui.Canvas, r ggui.Rect) {
+// shown is the one of the two the last layout chose.
+func (a *autoSplit) shown() ggui.ChildSlot {
 	if a.useHoriz {
-		dst.Paint(a.horiz, r)
-		return
+		return a.horiz
 	}
-	dst.Paint(a.vert, r)
+	return a.vert
 }
+
+// Layout implements ggui.CustomNode. Only the one shown is laid out.
+func (a *autoSplit) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+	lc.Present()
+	a.useHoriz = !math.IsInf(c.MaxW, 0) && c.MaxW >= autoSplitBreakpoint
+	size := lc.Measure(a.shown(), c)
+	lc.Place(a.shown(), ggui.Point{})
+	return size
+}
+
+// Paint implements ggui.CustomNode.
+func (a *autoSplit) Paint(pc *ggui.Paint) { pc.Child(a.shown()) }
 
 func tableColumnWeights(numCols int, rows []*uiblock.Node) []float64 {
 	if numCols <= 0 {
@@ -1796,30 +1838,30 @@ func (v *extTreeView) dragDrop(w ggui.Widget, n *uiblock.Node) ggui.Widget {
 		framed := ggui.View(over, func(hot bool) ggui.Widget {
 			switch {
 			case hot && isCard:
-				bar := widget.Box().Height(2).Fill(colorBlue).Radius(1)
-				card := widget.Box(inner).Fill(uitheme.Muted).Border(1.5, colorBlue).Radius(8).Pad(8, 10)
+				bar := widget.EmptyBox().Height(2).Fill(colorBlue).Radius(1)
+				card := widget.Box(inner).Fill(uitheme.Muted).Outline(1.5, colorBlue).Radius(8).Pad(8, 10)
 				return widget.Column(bar, card).Gap(4).Stretch()
 			case isCard:
-				return widget.Box(inner).Fill(uitheme.Card).Border(1, colorBorder).Radius(8).Pad(8, 10)
+				return widget.Box(inner).Fill(uitheme.Card).Outline(1, colorBorder).Radius(8).Pad(8, 10)
 			case hot && isLane:
-				return widget.Box(inner).Fill(uitheme.Muted).Border(1.5, colorBlue).Radius(8).Pad(8)
+				return widget.Box(inner).Fill(uitheme.Muted).Outline(1.5, colorBlue).Radius(8).Pad(8)
 			case isLane:
-				return widget.Box(inner).Fill(uitheme.Card).Border(1, colorBorder).Radius(8).Pad(8)
+				return widget.Box(inner).Fill(uitheme.Card).Outline(1, colorBorder).Radius(8).Pad(8)
 			case hot:
-				return widget.Box(inner).Border(1.5, colorBlue).Radius(6)
+				return widget.Box(inner).Outline(1.5, colorBlue).Radius(6)
 			default:
 				return inner
 			}
 		})
 		w = widget.DropZone(framed, func(d widget.Dropped[extBlockDrag]) {
-			over.Set(false)
+			ggui.RunAction(func(u ggui.UI) { u.Set(over, false) })
 			if !accepts(d.Value) {
 				return
 			}
-			v.send(id, uiblock.EventDrop, d.Value.Value)
-		}).Accept(accepts).OnHover(over.Set)
+			ggui.RunAction(func(u ggui.UI) { v.send(u, id, uiblock.EventDrop, d.Value.Value) })
+		}).Accept(accepts).OnHover(act1(set(over)))
 	} else if isCard {
-		w = widget.Box(w).Fill(uitheme.Card).Border(1, colorBorder).Radius(8).Pad(8, 10)
+		w = widget.Box(w).Fill(uitheme.Card).Outline(1, colorBorder).Radius(8).Pad(8, 10)
 	}
 	if drag != "" && !n.Disabled {
 		w = widget.DragSource(w, extBlockDrag{ExtID: v.extID, ViewID: v.viewID, Node: id, Value: drag, Group: n.DragGroup})
@@ -1839,7 +1881,7 @@ func (v *extTreeView) tappableBoxWhen(w ggui.Widget, n *uiblock.Node, active boo
 		return w
 	}
 	id := n.ID
-	return extListRow(w, strings.Join(extNodeTexts(n), " "), n.Checked, func() { v.send(id, uiblock.EventTap, "") })
+	return extListRow(w, strings.Join(extNodeTexts(n), " "), n.Checked, func(u ggui.UI) { v.send(u, id, uiblock.EventTap, "") })
 }
 
 func extNodeTexts(n *uiblock.Node) []string {
@@ -1904,21 +1946,20 @@ func extChartNode(n *uiblock.Node) ggui.Widget {
 		}
 	}
 	name := cmpTone(n.Text, tr("Chart"))
-	var c *chart.Widget
+	var c ggui.Widget
 	switch n.Chart {
 	case "bar":
-		c = chart.Bar(data, config).Height(160).Legend(len(config) > 1)
+		c = chart.Bar(data, config).Height(160).Legend(len(config) > 1).Animation(chartAnimation).Name(name)
 	case "sparkline":
 		c = chart.Line(data, config).Height(36).Axes(false, false).Grid(false).Legend(false).Dots(false).
-			Curve(chart.CurveLinear).TooltipCursor(false).StrokeWidth(1.5)
+			Curve(chart.CurveLinear).TooltipCursor(false).StrokeWidth(1.5).Animation(chartAnimation).Name(name)
 	case "donut":
-		c = chart.Pie(data, config).Height(190).InnerRadius(0.55).OuterRadius(0.85).Legend(true).AnimationDelay(0)
+		c = chart.Pie(data, config).Height(190).InnerRadius(0.55).OuterRadius(0.85).Legend(true).AnimationDelay(0).Animation(chartAnimation).Name(name)
 	case "pie":
-		c = chart.Pie(data, config).Height(190).InnerRadius(0).OuterRadius(0.85).Legend(true).AnimationDelay(0)
+		c = chart.Pie(data, config).Height(190).InnerRadius(0).OuterRadius(0.85).Legend(true).AnimationDelay(0).Animation(chartAnimation).Name(name)
 	default:
-		c = chart.Line(data, config).Height(160).Legend(len(config) > 1).Dots(false).Curve(chart.CurveMonotone)
+		c = chart.Line(data, config).Height(160).Legend(len(config) > 1).Dots(false).Curve(chart.CurveMonotone).Animation(chartAnimation).Name(name)
 	}
-	c = c.Animation(chartAnimation).Name(name)
 	if n.Text == "" {
 		return c
 	}
@@ -1953,55 +1994,61 @@ func (v *extTreeView) graphNode(n *uiblock.Node) ggui.Widget {
 	}
 
 	tick := ggui.State(0)
-	bump := func() { tick.Update(func(x int) int { return x + 1 }) }
+	bump := func(u ggui.UI) { u.Update(tick, func(x int) int { return x + 1 }) }
 
-	var onSelect func(string)
+	var onSelect func(ggui.UI, string)
 	if n.Change && !n.Disabled {
-		onSelect = func(nodeID string) {
-			v.send(id, uiblock.EventChange, nodeID)
+		onSelect = func(u ggui.UI, nodeID string) {
+			v.send(u, id, uiblock.EventChange, nodeID)
 		}
 	}
 
-	canvas := &extGraphCanvas{
-		state:      st,
-		nodes:      nodes,
-		edges:      edges,
-		selectedID: n.Value,
-		height:     height,
-		onSelect:   onSelect,
-		tick:       tick,
-		name:       cmpTone(n.Text, tr("Graph")),
-	}
-	canvas.Role = ggui.RoleGroup
-	canvas.SetName(canvas.name)
-	canvas.SetKey("graph:" + v.extID + ":" + v.viewID + ":" + id)
-	canvas.SetInert(n.Disabled)
+	selectedID, disabled := n.Value, n.Disabled
+	name := cmpTone(n.Text, tr("Graph"))
+	key := "graph:" + v.extID + ":" + v.viewID + ":" + id
+	canvas := ggui.Custom(func(*ggui.Mount) *extGraphCanvas {
+		canvas := &extGraphCanvas{
+			state:      st,
+			nodes:      nodes,
+			edges:      edges,
+			selectedID: selectedID,
+			height:     height,
+			onSelect:   onSelect,
+			tick:       tick,
+			name:       name,
+		}
+		canvas.Role = ggui.RoleGroup
+		canvas.SetName(canvas.name)
+		canvas.SetKey(key)
+		canvas.SetInert(disabled)
+		return canvas
+	})
 
 	controls := widget.Align(
 		widget.Padding(
 			widget.Box(widget.Row(
 				ui.Tooltip(
-					ui.ButtonWith(widget.Text("+").Size(13).Weight(ggui.WeightMedium).Color(uitheme.Fg).NoWrap(), func() {
+					ui.ButtonWith(widget.Text("+").Size(13).Weight(ggui.WeightMedium).Color(uitheme.Fg).NoWrap(), func(u ggui.UI) {
 						st.zoom = clampFloat(st.zoom*1.25, 0.35, 3.0)
-						bump()
+						bump(u)
 					}).Ghost().Pad(2, 6).Radius(5).Name(tr("Zoom in")),
 					tr("Zoom in"),
 				),
 				ui.Tooltip(
-					ui.ButtonWith(widget.Text("−").Size(13).Weight(ggui.WeightMedium).Color(uitheme.Fg).NoWrap(), func() {
+					ui.ButtonWith(widget.Text("−").Size(13).Weight(ggui.WeightMedium).Color(uitheme.Fg).NoWrap(), func(u ggui.UI) {
 						st.zoom = clampFloat(st.zoom/1.25, 0.35, 3.0)
-						bump()
+						bump(u)
 					}).Ghost().Pad(2, 6).Radius(5).Name(tr("Zoom out")),
 					tr("Zoom out"),
 				),
 				ui.Tooltip(
-					ui.ButtonWith(extIcon("refresh-cw").Size(12).Color(colorGray), func() {
+					ui.ButtonWith(extIcon("refresh-cw").Size(12).Color(colorGray), func(u ggui.UI) {
 						st.reset()
-						bump()
+						bump(u)
 					}).Ghost().Pad(4).Radius(5).Name(tr("Reset")),
 					tr("Reset"),
 				),
-			).Gap(2).Align(widget.AlignCenter)).Fill(uitheme.Bg).Border(1, colorBorder).Radius(7).Pad(2),
+			).Gap(2).Align(widget.AlignCenter)).Fill(uitheme.Bg).Outline(1, colorBorder).Radius(7).Pad(2),
 			8,
 		),
 	).At(1, 0)
@@ -2023,7 +2070,7 @@ type extGraphCanvas struct {
 	edges      []*uiblock.GraphEdge
 	selectedID string
 	height     float64
-	onSelect   func(string)
+	onSelect   func(ggui.UI, string)
 	tick       *ggui.StateValue[int]
 	name       string
 
@@ -2031,6 +2078,7 @@ type extGraphCanvas struct {
 	theme *uitheme.Theme
 	font  *ggui.Font
 	rect  ggui.Rect
+	input *extGraphInput // the canvas as the frame hears from it
 
 	colBg       color.Color
 	colSurface0 color.Color
@@ -2046,13 +2094,17 @@ type extGraphCanvas struct {
 	lastPos  ggui.Point
 }
 
-func (g *extGraphCanvas) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+// Layout implements ggui.CustomNode.
+func (g *extGraphCanvas) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+	lc.Present()
+	env := lc.Env()
 	g.Sync()
 	if g.tick != nil {
-		_ = g.tick.Get()
+		_ = lc.Get(g.tick)
 	}
 	g.env = env
-	g.theme = uitheme.Of(env)
+	th := uitheme.Of(env)
+	g.theme = &th
 	g.font = env.ResolveText(ggui.TextStyle{Size: 11}).Font
 	g.colBg = resolveOr(uitheme.Card, env, g.theme.Card)
 	g.colSurface0 = resolveOr(uitheme.Bg, env, g.theme.Bg)
@@ -2085,6 +2137,9 @@ func (g *extGraphCanvas) CaptureDrag() bool      { return !g.IsInert() }
 func (g *extGraphCanvas) CaptureTouchDrag() bool { return !g.IsInert() }
 
 func (g *extGraphCanvas) Adopt(prev any) {
+	if in, ok := prev.(*extGraphInput); ok {
+		prev = in.extGraphCanvas
+	}
 	g.Interactive.Adopt(prev)
 	if p, ok := prev.(*extGraphCanvas); ok {
 		g.dragging = p.dragging
@@ -2157,7 +2212,9 @@ func (g *extGraphCanvas) hitTestNode(r ggui.Rect, p ggui.Point) string {
 	return ""
 }
 
-func (g *extGraphCanvas) Paint(dst *ggui.Canvas, r ggui.Rect) {
+// Paint implements ggui.CustomNode.
+func (g *extGraphCanvas) Paint(pc *ggui.Paint) {
+	dst, r := pc.Canvas(), pc.Rect()
 	g.rect = r
 	const radius = 8.0
 	dst.FillRoundRect(r, radius, g.colBg)
@@ -2166,7 +2223,10 @@ func (g *extGraphCanvas) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if g.state.hoveredID != "" {
 		cursor = ggui.CursorShapePointer
 	}
-	g.Hit(dst, r, g, cursor)
+	if g.input == nil {
+		g.input = &extGraphInput{g}
+	}
+	g.Hit(dst, r, g.input, cursor)
 
 	dst.Node(r, g.Describe(), func(dst *ggui.Canvas) {
 		dst.ClipRoundRect(r, radius, func(dst *ggui.Canvas) {
@@ -2365,7 +2425,18 @@ func (g *extGraphCanvas) HandleKey(ev ggui.KeyEvent) {
 	g.Keyboard(ev, nil)
 }
 
-func (g *extGraphCanvas) HandlePointer(ev ggui.PointerEvent) bool {
+// extGraphInput is an extGraphCanvas as the frame hears from it. The pointer
+// comes with no ggui.UI, and choosing a node wants one: what the canvas makes
+// of the pointer is an action of its own.
+type extGraphInput struct{ *extGraphCanvas }
+
+// HandlePointer implements ggui.PointerHandler.
+func (in *extGraphInput) HandlePointer(ev ggui.PointerEvent) (handled bool) {
+	ggui.InvokeAction(in.env, func(u ggui.UI) { handled = in.extGraphCanvas.HandlePointer(u, ev) })
+	return handled
+}
+
+func (g *extGraphCanvas) HandlePointer(u ggui.UI, ev ggui.PointerEvent) bool {
 	if g.IsInert() {
 		return false
 	}
@@ -2411,7 +2482,7 @@ func (g *extGraphCanvas) HandlePointer(ev ggui.PointerEvent) bool {
 		g.moved = false
 		if wasDragging && !wasMoved && ev.Button == ggui.MouseButtonLeft {
 			if hit := g.hitTestNode(g.rect, ev.Pos); hit != "" && g.onSelect != nil {
-				g.onSelect(hit)
+				g.onSelect(u, hit)
 			}
 		}
 		return g.Pointer(ev, nil)
@@ -2494,11 +2565,11 @@ func (v *extTreeView) dagNode(n *uiblock.Node, bare bool) ggui.Widget {
 		return ggui.Empty()
 	}
 	id := n.ID
-	ds := v.form.dagState(id, rows)
-	sel := v.form.local(id+"\x00sel", n.Value)
+	ds := call(func(u ggui.UI) *dagViewState { return v.form.dagState(u, id, rows) })
+	sel := call(func(u ggui.UI) *ggui.StateValue[string] { return v.form.local(u, id+"\x00sel", n.Value) })
 
-	list := widget.Each(ds.entries, func(item widget.EachItem[dagRowEntry]) ggui.Widget {
-		e := item.Initial()
+	list := widget.VirtualList(ds.entries, func(e dagRowEntry) int { return e.at }, func(_ ggui.Build, _ int, item ggui.Source[dagRowEntry]) ggui.Widget {
+		e := snapshot(item)
 		if e.row == nil {
 			return ggui.Empty()
 		}
@@ -2541,7 +2612,7 @@ func (v *extTreeView) dagRowWidget(n *uiblock.Node, r *uiblock.Row, g dagGraphRo
 		lines = append(lines, widget.Row(bottom...).Gap(6).Align(widget.AlignCenter))
 	}
 	textCol := widget.Column(lines...).Gap(2).Stretch()
-	content := widget.Row(&dagGraphCell{row: g, lanes: lanes, strong: r.Strong}, widget.Expanded(textCol)).Gap(6).Align(widget.AlignCenter)
+	content := widget.Row(newDagGraphCell(g, lanes, r.Strong), widget.Expanded(textCol)).Gap(6).Align(widget.AlignCenter)
 
 	chosen := ggui.Map(sel, func(cur string) bool { return cur != "" && cur == rowID })
 	rowBox := ggui.View(chosen, func(on bool) ggui.Widget {
@@ -2554,13 +2625,13 @@ func (v *extTreeView) dagRowWidget(n *uiblock.Node, r *uiblock.Row, g dagGraphRo
 
 	nodeID := n.ID
 	rowName := cmpTone(r.Text, rowID)
-	tap := ui.ButtonWith(rowBox, func() {
+	tap := ui.ButtonWith(rowBox, func(u ggui.UI) {
 		if bare || n.Disabled {
 			return
 		}
-		sel.Set(rowID)
+		u.Set(sel, rowID)
 		if n.Change {
-			v.send(nodeID, uiblock.EventChange, rowID)
+			v.send(u, nodeID, uiblock.EventChange, rowID)
 		}
 	}).Ghost().Pad(0).Radius(0).Name(rowName)
 

@@ -71,8 +71,8 @@ func (u AppUpdate) Offered(s store.Settings) bool { return u.Available() && u.Ta
 // active, m.UpdateCtrl stays nil and the app uses the GitHub Releases API +
 // .sha256 fallback seamlessly.
 func (m *Model) initAppUpdater(dataDir string) {
-	in := ggui.Peek(m.AppUpdate).Install
-	set := ggui.Peek(m.Settings)
+	in := snapshot(m.AppUpdate).Install
+	set := snapshot(m.Settings)
 	u, err := appupdate.NewUpdater(dataDir, AppVersion, in,
 		appupdate.WithInitialSettings(!set.NoAppUpdateCheck, set.SkipAppVersion),
 	)
@@ -92,9 +92,11 @@ func (m *Model) attachAppUpdater(u *updater.Updater) {
 		RelaunchArgs:         func() []string { return relaunchArgs(os.Args[1:]) },
 		AutoOpenOnBackground: &autoOpen,
 		Translate:            tr,
-		OnLink:               m.Open,
+		OnLink:               act1(m.Open),
 		ResolveExternal:      m.resolveExternalUpdate,
-		BeforeInstall:        m.beforeAppUpdateInstall,
+		BeforeInstall: func(rel *updater.Release, proceed func()) {
+			ggui.RunAction(func(u ggui.UI) { m.beforeAppUpdateInstall(u, rel, proceed) })
+		},
 	}
 	if m.host != nil {
 		cfg.Post = m.host.Post
@@ -108,16 +110,16 @@ func (m *Model) attachAppUpdater(u *updater.Updater) {
 		progress float64
 		errText  string
 	}
-	snap := ggui.Derived(func() ctrlSnap {
+	snap := ggui.Derived(func(r ggui.Read) ctrlSnap {
 		return ctrlSnap{
-			phase:    ctrl.Phase.Get(),
-			release:  ctrl.Release.Get(),
-			progress: ctrl.Progress.Get(),
-			errText:  ctrl.ErrText.Get(),
+			phase:    r.Get(ctrl.Phase),
+			release:  r.Get(ctrl.Release),
+			progress: r.Get(ctrl.Progress),
+			errText:  r.Get(ctrl.ErrText),
 		}
 	})
 	var prevPhase updater.Phase
-	ggui.Watch(snap, func(s ctrlSnap) {
+	m.watch(snap, func(uc ggui.UI, s ctrlSnap) ggui.Cleanup {
 		prev := prevPhase
 		prevPhase = s.phase
 
@@ -126,24 +128,24 @@ func (m *Model) attachAppUpdater(u *updater.Updater) {
 			if prev == updater.PhaseAvailable {
 				if skipped := appupdate.Plain(u.SkippedVersion()); skipped != "" {
 					tag := "v" + skipped
-					if ggui.Peek(m.Settings).SkipAppVersion != tag {
-						m.post(func() {
-							m.UpdateSettings(func(set *store.Settings) { set.SkipAppVersion = tag })
+					if uc.Peek(m.Settings).SkipAppVersion != tag {
+						m.post(func(u ggui.UI) {
+							m.UpdateSettings(u, func(set *store.Settings) { set.SkipAppVersion = tag })
 						})
 					}
 				}
 			}
-			m.AppUpdate.Update(func(au AppUpdate) AppUpdate {
+			uc.Update(m.AppUpdate, func(au AppUpdate) AppUpdate {
 				au.Checking, au.Downloading = false, false
 				return au
 			})
 		case updater.PhaseChecking:
-			m.AppUpdate.Update(func(au AppUpdate) AppUpdate {
+			uc.Update(m.AppUpdate, func(au AppUpdate) AppUpdate {
 				au.Checking, au.Downloading, au.Err = true, false, ""
 				return au
 			})
 		case updater.PhaseUpToDate:
-			m.AppUpdate.Update(func(au AppUpdate) AppUpdate {
+			uc.Update(m.AppUpdate, func(au AppUpdate) AppUpdate {
 				au.Checking, au.Downloading, au.Ready, au.Err = false, false, false, ""
 				if au.Tag == "" && appupdate.Comparable(AppVersion) {
 					au.Tag = "v" + appupdate.Plain(AppVersion)
@@ -152,21 +154,21 @@ func (m *Model) attachAppUpdater(u *updater.Updater) {
 			})
 		case updater.PhaseAvailable:
 			if s.release == nil {
-				return
+				return nil
 			}
 			ver := s.release.DisplayVersion()
 			tag := "v" + appupdate.Plain(ver)
 			page := releasePageFor(s.release)
-			m.AppUpdate.Update(func(au AppUpdate) AppUpdate {
+			uc.Update(m.AppUpdate, func(au AppUpdate) AppUpdate {
 				au.Checking, au.Downloading, au.Ready, au.Err = false, false, false, ""
 				au.Tag = tag
 				au.Page = page
 				au.Command = au.Install.CommandForVersion(ver)
 				return au
 			})
-			if ggui.Peek(ctrl.ManualCheck) && ggui.Peek(m.Settings).SkipAppVersion == tag {
-				m.post(func() {
-					m.UpdateSettings(func(set *store.Settings) { set.SkipAppVersion = "" })
+			if uc.Peek(ctrl.ManualCheck) && uc.Peek(m.Settings).SkipAppVersion == tag {
+				m.post(func(u ggui.UI) {
+					m.UpdateSettings(u, func(set *store.Settings) { set.SkipAppVersion = "" })
 				})
 			}
 		case updater.PhaseDownloading:
@@ -176,13 +178,13 @@ func (m *Model) attachAppUpdater(u *updater.Updater) {
 			} else if pct > 100 {
 				pct = 100
 			}
-			m.AppUpdate.Update(func(au AppUpdate) AppUpdate {
+			uc.Update(m.AppUpdate, func(au AppUpdate) AppUpdate {
 				au.Checking, au.Downloading, au.Ready, au.Err = false, true, false, ""
 				au.Percent = pct
 				return au
 			})
 		case updater.PhaseReadyToInstall, updater.PhaseInstalling:
-			m.AppUpdate.Update(func(au AppUpdate) AppUpdate {
+			uc.Update(m.AppUpdate, func(au AppUpdate) AppUpdate {
 				au.Checking, au.Downloading, au.Ready, au.Err = false, false, true, ""
 				au.Percent = 100
 				return au
@@ -190,36 +192,38 @@ func (m *Model) attachAppUpdater(u *updater.Updater) {
 		case updater.PhaseError:
 			// During the transition before a release publishes appcast.xml,
 			// fall back transparently to GitHub Releases API + .sha256.
-			if appupdate.IsFeedNotFound(errors.New(s.errText)) && ggui.Peek(ctrl.ManualCheck) {
-				m.AppUpdate.Update(func(au AppUpdate) AppUpdate {
+			if appupdate.IsFeedNotFound(errors.New(s.errText)) && uc.Peek(ctrl.ManualCheck) {
+				uc.Update(m.AppUpdate, func(au AppUpdate) AppUpdate {
 					au.Checking, au.Downloading, au.Err = false, false, ""
 					return au
 				})
-				m.post(func() {
+				m.post(func(u ggui.UI) {
 					ctrl.Dismiss()
-					m.checkAppUpdateLegacy(false)
+					m.checkAppUpdateLegacy(u, false)
 				})
-				return
+				return nil
 			}
-			m.AppUpdate.Update(func(au AppUpdate) AppUpdate {
+			uc.Update(m.AppUpdate, func(au AppUpdate) AppUpdate {
 				au.Checking, au.Downloading = false, false
 				au.Err = s.errText
 				return au
 			})
 		}
+		return nil
 	})
 
-	ggui.Watch(ctrl.AutoCheck, func(enabled bool) {
-		if ggui.Peek(m.Settings).NoAppUpdateCheck == enabled {
-			m.post(func() {
-				m.UpdateSettings(func(set *store.Settings) { set.NoAppUpdateCheck = !enabled })
+	m.watch(ctrl.AutoCheck, func(u ggui.UI, enabled bool) ggui.Cleanup {
+		if u.Peek(m.Settings).NoAppUpdateCheck == enabled {
+			m.post(func(u ggui.UI) {
+				m.UpdateSettings(u, func(set *store.Settings) { set.NoAppUpdateCheck = !enabled })
 			})
 		}
+		return nil
 	})
 
-	ggui.Watch(m.Settings, func(set store.Settings) {
+	m.watch(m.Settings, func(uc ggui.UI, set store.Settings) ggui.Cleanup {
 		wantAuto := !set.NoAppUpdateCheck
-		if ggui.Peek(ctrl.AutoCheck) != wantAuto {
+		if uc.Peek(ctrl.AutoCheck) != wantAuto {
 			ctrl.ToggleAutoCheck(wantAuto)
 		}
 		wantSkip := appupdate.Plain(set.SkipAppVersion)
@@ -230,11 +234,12 @@ func (m *Model) attachAppUpdater(u *updater.Updater) {
 				_ = u.SkipVersion(wantSkip)
 			}
 		}
+		return nil
 	})
 }
 
 func (m *Model) resolveExternalUpdate(rel *updater.Release) *updater.ExternalUpdate {
-	in := ggui.Peek(m.AppUpdate).Install
+	in := snapshot(m.AppUpdate).Install
 	if in.Method.SelfUpdates() {
 		return nil
 	}
@@ -258,33 +263,33 @@ func (m *Model) resolveExternalUpdate(rel *updater.Release) *updater.ExternalUpd
 		Message:     appUpdateText(au),
 		Command:     cmd,
 		ActionLabel: appUpdateVerb(au),
-		OnAction: func() {
+		OnAction: act(func(u ggui.UI) {
 			if cmd != "" {
-				m.Copy(cmd, appCommandHint(in.Method))
+				m.Copy(u, cmd, appCommandHint(in.Method))
 				return
 			}
-			m.Open(page)
-		},
+			m.Open(u, page)
+		}),
 	}
 }
 
-func (m *Model) beforeAppUpdateInstall(rel *updater.Release, proceed func()) {
+func (m *Model) beforeAppUpdateInstall(u ggui.UI, rel *updater.Release, proceed func()) {
 	name := ""
 	if rel != nil {
 		name = appupdate.Plain(rel.DisplayVersion())
 	}
 	if name == "" {
-		name = ggui.Peek(m.AppUpdate).Name()
+		name = u.Peek(m.AppUpdate).Name()
 	}
-	if n := max(m.ActiveCount(), ggui.Peek(m.TotalRunning)); n > 0 {
+	if n := max(m.ActiveCount(), u.Peek(m.TotalRunning)); n > 0 {
 		if m.UpdateCtrl != nil {
-			m.UpdateCtrl.Open.Set(false)
+			u.Set(m.UpdateCtrl.Open, false)
 		}
 		text := trn(n, "%d sandbox is running and will be stopped: sandboxes live only while the app runs.",
 			"%d sandboxes are running and will be stopped: sandboxes live only while the app runs.") + " " +
 			tr("GVX Desktop quits, puts %s in place, and opens again.", name)
-		m.Confirm(tr("Restart to update?"), text, tr("Restart to update"), func() {
-			m.StopAllForUpdate(proceed)
+		m.Confirm(u, tr("Restart to update?"), text, tr("Restart to update"), func(u ggui.UI) {
+			m.StopAllForUpdate(u, proceed)
 		})
 		return
 	}
@@ -306,13 +311,13 @@ func releasePageFor(rel *updater.Release) string {
 // startAppUpdates removes what an earlier update left, and looks for a
 // newer app a while after the app starts, and again once a day, while the
 // settings let it.
-func (m *Model) startAppUpdates() {
+func (m *Model) startAppUpdates(u ggui.UI) {
 	if m.Offline {
 		return
 	}
 	stop := make(chan struct{})
-	ggui.OnCleanup(func() { close(stop) })
-	go cleanupAppUpdate(ggui.Peek(m.AppUpdate).Install)
+	m.onCleanup(func() { close(stop) })
+	go cleanupAppUpdate(u.Peek(m.AppUpdate).Install)
 	go func() {
 		delay := time.NewTimer(appCheckDelay)
 		select {
@@ -346,29 +351,29 @@ func cleanupAppUpdate(in appupdate.Install) {
 
 // checkAppUpdateDaily looks for a newer app when it has not looked for a
 // day, and the settings let it.
-func (m *Model) checkAppUpdateDaily() {
-	if ggui.Peek(m.Settings).NoAppUpdateCheck || !appupdate.Comparable(AppVersion) {
+func (m *Model) checkAppUpdateDaily(u ggui.UI) {
+	if u.Peek(m.Settings).NoAppUpdateCheck || !appupdate.Comparable(AppVersion) {
 		return
 	}
 	if !m.appChecked.IsZero() && time.Now().Round(0).Sub(m.appChecked) < appCheckEvery {
 		return
 	}
-	m.CheckAppUpdate(true)
+	m.CheckAppUpdate(u, true)
 }
 
 // CheckAppUpdate checks for the app's newest release. When the Sparkle 2
 // ggui/updater controller is active, manual checks open updater.Dialog and
 // quiet checks run silently in the background (falling back to the GitHub
 // Releases API if appcast.xml returns HTTP 404).
-func (m *Model) CheckAppUpdate(quiet bool) {
+func (m *Model) CheckAppUpdate(u ggui.UI, quiet bool) {
 	if m.Offline {
 		return
 	}
 	if m.UpdateCtrl != nil {
-		switch ggui.Peek(m.UpdateCtrl.Phase) {
+		switch u.Peek(m.UpdateCtrl.Phase) {
 		case updater.PhaseChecking, updater.PhaseDownloading, updater.PhaseInstalling:
 			if !quiet {
-				m.UpdateCtrl.Open.Set(true)
+				u.Set(m.UpdateCtrl.Open, true)
 			}
 			return
 		}
@@ -380,7 +385,7 @@ func (m *Model) CheckAppUpdate(quiet bool) {
 		m.checkAppUpdateSilentWithFallback()
 		return
 	}
-	m.checkAppUpdateLegacy(quiet)
+	m.checkAppUpdateLegacy(u, quiet)
 }
 
 func (m *Model) checkAppUpdateSilentWithFallback() {
@@ -393,15 +398,15 @@ func (m *Model) checkAppUpdateSilentWithFallback() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		rel, ok, err := u.CheckWithOptions(ctx, updater.CheckOptions{Manual: false})
-		m.post(func() {
+		m.post(func(u ggui.UI) {
 			if err != nil {
 				if appupdate.IsFeedNotFound(err) {
-					m.checkAppUpdateLegacy(true)
+					m.checkAppUpdateLegacy(u, true)
 				}
 				return
 			}
 			if !ok || rel == nil {
-				m.AppUpdate.Update(func(au AppUpdate) AppUpdate {
+				u.Update(m.AppUpdate, func(au AppUpdate) AppUpdate {
 					au.Checking, au.Err = false, ""
 					if au.Tag == "" && appupdate.Comparable(AppVersion) {
 						au.Tag = "v" + appupdate.Plain(AppVersion)
@@ -410,17 +415,17 @@ func (m *Model) checkAppUpdateSilentWithFallback() {
 				})
 				return
 			}
-			switch ggui.Peek(ctrl.Phase) {
+			switch u.Peek(ctrl.Phase) {
 			case updater.PhaseChecking, updater.PhaseDownloading, updater.PhaseReadyToInstall, updater.PhaseInstalling:
 				return
 			}
-			ctrl.ManualCheck.Set(false)
-			ctrl.Release.Set(rel)
-			ctrl.Downloaded.Set(nil)
-			ctrl.Progress.Set(0)
-			ctrl.ProgressText.Set("")
-			ctrl.ErrText.Set("")
-			ctrl.Phase.Set(updater.PhaseAvailable)
+			u.Set(ctrl.ManualCheck, false)
+			u.Set(ctrl.Release, rel)
+			u.Set(ctrl.Downloaded, nil)
+			u.Set(ctrl.Progress, 0)
+			u.Set(ctrl.ProgressText, "")
+			u.Set(ctrl.ErrText, "")
+			u.Set(ctrl.Phase, updater.PhaseAvailable)
 		})
 	}()
 }
@@ -432,22 +437,22 @@ var fetchLatestRelease = appupdate.Latest
 // checkAppUpdateLegacy asks GitHub for the app's newest release via the
 // Releases API. Used when PublicKey is not configured, on development builds,
 // or before the first release publishes appcast.xml.
-func (m *Model) checkAppUpdateLegacy(quiet bool) {
-	if u := ggui.Peek(m.AppUpdate); u.Checking || u.Downloading || m.Offline {
+func (m *Model) checkAppUpdateLegacy(uc ggui.UI, quiet bool) {
+	if u := uc.Peek(m.AppUpdate); u.Checking || u.Downloading || m.Offline {
 		return
 	}
 	m.appChecked = time.Now().Round(0) // the wall clock alone
-	m.AppUpdate.Update(func(u AppUpdate) AppUpdate { u.Checking = true; return u })
+	uc.Update(m.AppUpdate, func(u AppUpdate) AppUpdate { u.Checking = true; return u })
 	var rel appupdate.Release
 	m.async(func(ctx context.Context) error {
 		var err error
 		rel, err = fetchLatestRelease(ctx)
 		return err
-	}, func(err error) {
+	}, func(uc ggui.UI, err error) {
 		if err != nil {
-			m.AppUpdate.Update(func(u AppUpdate) AppUpdate { u.Checking, u.Err = false, err.Error(); return u })
+			uc.Update(m.AppUpdate, func(u AppUpdate) AppUpdate { u.Checking, u.Err = false, err.Error(); return u })
 			if !quiet {
-				m.toastError(tr("Could not check for updates"), err)
+				m.toastError(uc, tr("Could not check for updates"), err)
 			}
 			return
 		}
@@ -457,7 +462,7 @@ func (m *Model) checkAppUpdateLegacy(quiet bool) {
 			m.appStaged = nil
 			go s.Discard()
 		}
-		m.AppUpdate.Update(func(u AppUpdate) AppUpdate {
+		uc.Update(m.AppUpdate, func(u AppUpdate) AppUpdate {
 			u.Checking, u.Err = false, ""
 			u.Tag, u.Page = rel.Tag, rel.Page
 			u.Command = u.Install.Command(rel)
@@ -467,18 +472,18 @@ func (m *Model) checkAppUpdateLegacy(quiet bool) {
 		if quiet {
 			return
 		}
-		u := ggui.Peek(m.AppUpdate)
+		u := uc.Peek(m.AppUpdate)
 		switch {
 		case !appupdate.Comparable(AppVersion):
-			m.toastOK(tr("GVX Desktop %s is the newest release", u.Name()), tr("This build (%s) is not a release, and does not update itself.", AppVersion))
+			m.toastOK(uc, tr("GVX Desktop %s is the newest release", u.Name()), tr("This build (%s) is not a release, and does not update itself.", AppVersion))
 		case u.Available():
-			if ggui.Peek(m.Settings).SkipAppVersion == u.Tag {
-				m.UpdateSettings(func(s *store.Settings) { s.SkipAppVersion = "" })
+			if uc.Peek(m.Settings).SkipAppVersion == u.Tag {
+				m.UpdateSettings(uc, func(s *store.Settings) { s.SkipAppVersion = "" })
 			}
-			m.Toasts.Push(ui.Toast(tr("GVX Desktop %s is available", u.Name()), tr("This is version %s.", AppVersion)).Success().
+			m.Toasts.Push(uc, ui.Toast(tr("GVX Desktop %s is available", u.Name()), tr("This is version %s.", AppVersion)).Success().
 				Duration(10*time.Second).Action(appUpdateVerb(u), m.UpdateApp))
 		default:
-			m.toastOK(tr("GVX Desktop is up to date"), tr("%s is the newest version.", AppVersion))
+			m.toastOK(uc, tr("GVX Desktop is up to date"), tr("%s is the newest version.", AppVersion))
 		}
 	})
 }
@@ -487,40 +492,40 @@ func (m *Model) checkAppUpdateLegacy(quiet bool) {
 // updater dialog / downloads the new version, or once that is done asks to
 // restart into it; copies the command a package manager updates it with; or
 // opens the release page.
-func (m *Model) UpdateApp() {
-	u := ggui.Peek(m.AppUpdate)
+func (m *Model) UpdateApp(uc ggui.UI) {
+	u := uc.Peek(m.AppUpdate)
 	if u.Checking || u.Downloading || !u.Available() {
 		return
 	}
-	if m.UpdateCtrl != nil && ggui.Peek(m.UpdateCtrl.Release) != nil && u.Install.Method.SelfUpdates() {
-		switch ggui.Peek(m.UpdateCtrl.Phase) {
+	if m.UpdateCtrl != nil && uc.Peek(m.UpdateCtrl.Release) != nil && u.Install.Method.SelfUpdates() {
+		switch uc.Peek(m.UpdateCtrl.Phase) {
 		case updater.PhaseReadyToInstall:
 			m.UpdateCtrl.Install()
 		default:
-			m.UpdateCtrl.Open.Set(true)
+			uc.Set(m.UpdateCtrl.Open, true)
 		}
 		return
 	}
 	switch {
 	case u.Install.Method.SelfUpdates() && u.Ready:
-		m.AskRestartToUpdate()
+		m.AskRestartToUpdate(uc)
 	case u.Install.Method.SelfUpdates():
-		m.downloadAppUpdate()
+		m.downloadAppUpdate(uc)
 	case u.Command != "":
-		m.Copy(u.Command, appCommandHint(u.Install.Method))
+		m.Copy(uc, u.Command, appCommandHint(u.Install.Method))
 	default:
-		m.Open(u.page())
+		m.Open(uc, u.page())
 	}
 }
 
 // downloadAppUpdate downloads the newest release beside the app, checked
 // against its checksum, for a restart to put in place.
-func (m *Model) downloadAppUpdate() {
-	u := ggui.Peek(m.AppUpdate)
+func (m *Model) downloadAppUpdate(uc ggui.UI) {
+	u := uc.Peek(m.AppUpdate)
 	rel, in, name := m.appRelease, u.Install, u.Name()
-	m.AppUpdate.Update(func(u AppUpdate) AppUpdate { u.Downloading, u.Percent, u.Ready = true, 0, false; return u })
+	uc.Update(m.AppUpdate, func(u AppUpdate) AppUpdate { u.Downloading, u.Percent, u.Ready = true, 0, false; return u })
 	title := tr("Downloading GVX Desktop %s", name)
-	toast := m.Toasts.Push(ui.Toast(title, tr("It goes in place when the app restarts.")).Loading())
+	toast := m.Toasts.Push(uc, ui.Toast(title, tr("It goes in place when the app restarts.")).Loading())
 	var staged *appupdate.Staged
 	work := func(ctx context.Context) error {
 		shown := -1
@@ -531,70 +536,70 @@ func (m *Model) downloadAppUpdate() {
 			}
 			if p := int(done * 100 / total); p != shown {
 				shown = p
-				m.post(func() {
-					m.AppUpdate.Update(func(u AppUpdate) AppUpdate { u.Percent = p; return u })
-					m.Toasts.Update(toast, ui.Toast(title, tr("%d%% downloaded. It goes in place when the app restarts.", p)).Loading())
+				m.post(func(uc ggui.UI) {
+					uc.Update(m.AppUpdate, func(u AppUpdate) AppUpdate { u.Percent = p; return u })
+					m.Toasts.Update(uc, toast, ui.Toast(title, tr("%d%% downloaded. It goes in place when the app restarts.", p)).Loading())
 				})
 			}
 		})
 		return err
 	}
-	done := func(err error) {
-		m.AppUpdate.Update(func(u AppUpdate) AppUpdate { u.Downloading, u.Percent, u.Ready = false, 0, err == nil; return u })
+	done := func(uc ggui.UI, err error) {
+		uc.Update(m.AppUpdate, func(u AppUpdate) AppUpdate { u.Downloading, u.Percent, u.Ready = false, 0, err == nil; return u })
 		if err != nil {
-			m.Toasts.Update(toast, ui.Toast(tr("Could not update GVX Desktop"), err.Error()).Error().Duration(10*time.Second))
+			m.Toasts.Update(uc, toast, ui.Toast(tr("Could not update GVX Desktop"), err.Error()).Error().Duration(10*time.Second))
 			return
 		}
 		m.appStaged = staged
-		m.Toasts.Update(toast, ui.Toast(tr("GVX Desktop %s is ready", name), tr("Restart the app to finish the update.")).Success().
+		m.Toasts.Update(uc, toast, ui.Toast(tr("GVX Desktop %s is ready", name), tr("Restart the app to finish the update.")).Success().
 			Duration(12*time.Second).Action(tr("Restart"), m.AskRestartToUpdate))
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), appDownloadTimeout)
 		defer cancel()
 		err := work(ctx)
-		m.post(func() { done(err) })
+		m.post(func(u ggui.UI) { done(u, err) })
 	}()
 }
 
 // AskRestartToUpdate asks before the app quits to put the downloaded
 // update in place, saying what that does to the sandboxes running.
-func (m *Model) AskRestartToUpdate() {
-	u := ggui.Peek(m.AppUpdate)
+func (m *Model) AskRestartToUpdate(uc ggui.UI) {
+	u := uc.Peek(m.AppUpdate)
 	if !u.Ready {
 		return
 	}
-	if m.UpdateCtrl != nil && ggui.Peek(m.UpdateCtrl.Downloaded) != nil {
+	if m.UpdateCtrl != nil && uc.Peek(m.UpdateCtrl.Downloaded) != nil {
 		m.UpdateCtrl.Install()
 		return
 	}
 	text := tr("GVX Desktop quits, puts %s in place, and opens again.", u.Name())
-	if n := max(m.ActiveCount(), ggui.Peek(m.TotalRunning)); n > 0 {
+	if n := max(m.ActiveCount(), uc.Peek(m.TotalRunning)); n > 0 {
 		text = trn(n, "%d sandbox is running and will be stopped: sandboxes live only while the app runs.",
 			"%d sandboxes are running and will be stopped: sandboxes live only while the app runs.") + " " + text
-		m.Confirm(tr("Restart to update?"), text, tr("Restart to update"), m.restartToUpdate)
+		m.Confirm(uc, tr("Restart to update?"), text, tr("Restart to update"), m.restartToUpdate)
 		return
 	}
-	m.Offer(tr("Restart to update?"), text, tr("Restart to update"), m.restartToUpdate)
+	m.Offer(uc, tr("Restart to update?"), text, tr("Restart to update"), m.restartToUpdate)
 }
 
 // restartToUpdate readies the update to go in, and quits as the quit
 // dialog does, stopping the sandboxes first; main finishes the update
 // once the app has ended, with FinishUpdate.
-func (m *Model) restartToUpdate() {
+func (m *Model) restartToUpdate(ggui.UI) {
 	s := m.appStaged
 	if s == nil {
 		return
 	}
 	args := relaunchArgs(os.Args[1:])
-	m.async(func(context.Context) error { return s.Prepare(args) }, func(err error) {
+	m.async(func(context.Context) error { return s.Prepare(args) }, func(u ggui.UI, err error) {
 		if err != nil {
-			m.toastError(tr("Could not put the update in place"), err)
+			m.toastError(u, tr("Could not put the update in place"), err)
 			return
 		}
 		m.appStaged, m.appRestart = nil, s
 		if m.ActiveCount() > 0 {
-			m.StopAllAndThen(func() { quitApp() })
+			m.StopAllAndThen(u, func() { quitApp() })
 			return
 		}
 		quitApp()
@@ -616,16 +621,16 @@ func (m *Model) FinishUpdate() error {
 
 // SkipAppVersion stops the app from telling of its newest release, until
 // a newer one comes or the user checks for updates.
-func (m *Model) SkipAppVersion() {
-	u := ggui.Peek(m.AppUpdate)
+func (m *Model) SkipAppVersion(uc ggui.UI) {
+	u := uc.Peek(m.AppUpdate)
 	if u.Tag == "" {
 		return
 	}
-	m.UpdateSettings(func(s *store.Settings) { s.SkipAppVersion = u.Tag })
+	m.UpdateSettings(uc, func(s *store.Settings) { s.SkipAppVersion = u.Tag })
 	if m.UpdateCtrl != nil {
 		m.UpdateCtrl.Skip()
 	}
-	m.Toasts.Push(ui.Toast(tr("Skipped GVX Desktop %s", u.Name()), tr("Check for updates in Settings to see it again.")).Info())
+	m.Toasts.Push(uc, ui.Toast(tr("Skipped GVX Desktop %s", u.Name()), tr("Check for updates in Settings to see it again.")).Info())
 }
 
 // relaunchArgs are the arguments the updated app starts with: this run's,

@@ -102,9 +102,9 @@ func agentsOfServer(specs []sandbox.Spec, server sandbox.Spec) []string {
 
 // forAgents calls fn with each of the agents of server's cluster and its
 // state, as the server is paused, resumed, started or stopped.
-func (m *Model) forAgents(server sandbox.Spec, fn func(id string, st sandbox.State)) {
-	for _, a := range agentsOfServer(ggui.Peek(m.Specs), server) {
-		fn(a, m.sup.State(a))
+func (m *Model) forAgents(u ggui.UI, server sandbox.Spec, fn func(_ ggui.UI, id string, st sandbox.State)) {
+	for _, a := range agentsOfServer(u.Peek(m.Specs), server) {
+		fn(u, a, m.sup.State(a))
 	}
 }
 
@@ -136,8 +136,8 @@ func AddNodeBlocked(rows []Row) string {
 // addNodeBlocked is AddNodeBlocked for the cluster the page shows. The
 // nodes' network has one server's address: the cluster named k3s is the
 // one that takes more nodes.
-func (m *Model) addNodeBlocked(rows []Row) string {
-	if server, ok := m.activeClusterRow(rows); ok && recipes.ClusterNameOf(server.Spec) != recipes.DefaultClusterName {
+func (m *Model) addNodeBlocked(r ggui.Read, rows []Row) string {
+	if server, ok := m.activeClusterRow(r, rows); ok && recipes.ClusterNameOf(server.Spec) != recipes.DefaultClusterName {
 		return tr("Only the cluster named %s takes more nodes.", recipes.DefaultClusterName)
 	}
 	return AddNodeBlocked(rows)
@@ -146,17 +146,17 @@ func (m *Model) addNodeBlocked(rows []Row) string {
 // AddNode adds an agent to the cluster and starts it. The first one moves
 // the server onto the nodes' network, which restarts it: the user is asked
 // first.
-func (m *Model) AddNode() {
-	if ggui.Peek(m.AddingNode) {
+func (m *Model) AddNode(u ggui.UI) {
+	if u.Peek(m.AddingNode) {
 		return
 	}
-	rows := ggui.Peek(m.Rows)
-	if why := m.addNodeBlocked(rows); why != "" {
-		m.toastError(tr("Could not add a node"), errors.New(why))
+	rows := u.Peek(m.Rows)
+	if why := compute(func(r ggui.Read) string { return m.addNodeBlocked(r, rows) }); why != "" {
+		m.toastError(u, tr("Could not add a node"), errors.New(why))
 		return
 	}
 	var server Row
-	if s, ok := recipes.ClusterServerSpec(ggui.Peek(m.Specs), recipes.DefaultClusterName); ok {
+	if s, ok := recipes.ClusterServerSpec(u.Peek(m.Specs), recipes.DefaultClusterName); ok {
 		for _, r := range rows {
 			if r.Spec.ID == s.ID {
 				server = r
@@ -164,22 +164,22 @@ func (m *Model) AddNode() {
 		}
 	}
 	if _, on := recipes.NodeAddr(server.Spec); on {
-		m.addAgent(server.Spec.ID)
+		m.addAgent(u, server.Spec.ID)
 		return
 	}
-	m.Offer(tr("Add a node?"),
+	m.Offer(u, tr("Add a node?"),
 		tr("The cluster's server restarts to join the network its nodes share, and its pods restart with it. Then the new node joins."),
-		tr("Restart and add"), func() {
-			if ggui.Peek(m.AddingNode) {
+		tr("Restart and add"), func(u ggui.UI) {
+			if u.Peek(m.AddingNode) {
 				return
 			}
-			m.AddingNode.Set(true)
+			u.Set(m.AddingNode, true)
 			moved := recipes.WithNodeNetwork(server.Spec)
-			m.replaceSpec(moved)
-			timeout := time.Duration(ggui.Peek(m.Settings).StopTimeout) * time.Second
-			m.async(func(context.Context) error { return m.sup.Stop(moved.ID, timeout) }, func(error) {
-				m.StartSandbox(moved.ID)
-				m.addAgent(moved.ID)
+			m.replaceSpec(u, moved)
+			timeout := time.Duration(u.Peek(m.Settings).StopTimeout) * time.Second
+			m.async(func(context.Context) error { return m.sup.Stop(moved.ID, timeout) }, func(u ggui.UI, _ error) {
+				m.StartSandbox(u, moved.ID)
+				m.addAgent(u, moved.ID)
 			})
 		})
 }
@@ -190,32 +190,32 @@ const nodeTokenWait = 4 * time.Minute
 
 // addAgent reads the join token from the running server serverID, as soon
 // as it is up, then saves and starts a new agent.
-func (m *Model) addAgent(serverID string) {
-	m.AddingNode.Set(true)
-	toast := m.Toasts.Push(ui.Toast(tr("Adding a node"), tr("Waiting for the cluster's server…")).Loading())
+func (m *Model) addAgent(u ggui.UI, serverID string) {
+	u.Set(m.AddingNode, true)
+	toast := m.Toasts.Push(u, ui.Toast(tr("Adding a node"), tr("Waiting for the cluster's server…")).Loading())
 	var token string
 	m.async(func(ctx context.Context) (err error) {
 		token, err = m.serverToken(ctx, serverID)
 		return err
-	}, func(err error) {
-		m.AddingNode.Set(false)
+	}, func(u ggui.UI, err error) {
+		u.Set(m.AddingNode, false)
 		if err != nil {
-			m.Toasts.Update(toast, ui.Toast(tr("Could not add a node"), err.Error()).Error())
+			m.Toasts.Update(u, toast, ui.Toast(tr("Could not add a node"), err.Error()).Error())
 			return
 		}
-		specs := ggui.Peek(m.Specs)
+		specs := u.Peek(m.Specs)
 		server, ok := m.spec(serverID)
 		n := recipes.NextAgent(specs)
 		if !ok || n == 0 {
-			m.Toasts.Update(toast, ui.Toast(tr("Could not add a node"), AddNodeBlocked(ggui.Peek(m.Rows))).Error())
+			m.Toasts.Update(u, toast, ui.Toast(tr("Could not add a node"), AddNodeBlocked(u.Peek(m.Rows))).Error())
 			return
 		}
 		agent := recipes.KubernetesAgentNode(server, n, token)
 		agent.Name = uniqueName(specs, agent.Name)
 		agent.Hostname = agent.Name
-		m.saveSpecs(append(slices.Clone(specs), agent))
-		m.StartSandbox(agent.ID)
-		m.Toasts.Update(toast, ui.Toast(tr("Added %s", agent.Name), tr("It joins the cluster in a minute or so.")).Success())
+		m.saveSpecs(u, append(slices.Clone(specs), agent))
+		m.StartSandbox(u, agent.ID)
+		m.Toasts.Update(u, toast, ui.Toast(tr("Added %s", agent.Name), tr("It joins the cluster in a minute or so.")).Success())
 	})
 }
 
@@ -241,9 +241,9 @@ func (m *Model) serverToken(ctx context.Context, serverID string) (string, error
 // rejoinAgents starts the cluster's agents once its server serverID, whose
 // data was made anew, is up: with the token it has now, which is not the
 // one they were made with and would be turned away with.
-func (m *Model) rejoinAgents(serverID string) {
+func (m *Model) rejoinAgents(u ggui.UI, serverID string) {
 	server, ok := m.spec(serverID)
-	if !ok || len(agentsOfServer(ggui.Peek(m.Specs), server)) == 0 {
+	if !ok || len(agentsOfServer(u.Peek(m.Specs), server)) == 0 {
 		return
 	}
 	cluster := recipes.ClusterNameOf(server)
@@ -251,14 +251,14 @@ func (m *Model) rejoinAgents(serverID string) {
 	m.async(func(ctx context.Context) (err error) {
 		token, err = m.serverToken(ctx, serverID)
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
 			if server, ok := m.spec(serverID); ok {
-				m.toastError(tr("Could not start %s", server.Name), err)
+				m.toastError(u, tr("Could not start %s", server.Name), err)
 			}
 			return
 		}
-		specs := slices.Clone(ggui.Peek(m.Specs))
+		specs := slices.Clone(u.Peek(m.Specs))
 		var agents []string
 		for i, s := range specs {
 			if s.Recipe == recipes.KubernetesAgent && recipes.ClusterNameOf(s) == cluster {
@@ -266,44 +266,44 @@ func (m *Model) rejoinAgents(serverID string) {
 				agents = append(agents, s.ID)
 			}
 		}
-		m.saveSpecs(specs)
+		m.saveSpecs(u, specs)
 		for _, a := range agents {
-			m.StartSandbox(a)
+			m.StartSandbox(u, a)
 		}
 	})
 }
 
 // replaceSpec saves spec in place of the spec with its ID.
-func (m *Model) replaceSpec(spec sandbox.Spec) {
-	specs := slices.Clone(ggui.Peek(m.Specs))
+func (m *Model) replaceSpec(u ggui.UI, spec sandbox.Spec) {
+	specs := slices.Clone(u.Peek(m.Specs))
 	for i, s := range specs {
 		if s.ID == spec.ID {
 			specs[i] = spec
 		}
 	}
-	m.saveSpecs(specs)
+	m.saveSpecs(u, specs)
 }
 
 // AskRemoveNode confirms and removes an agent: its sandbox stops, its node
 // leaves the cluster, and its sandbox and volume are deleted.
-func (m *Model) AskRemoveNode(id string) {
+func (m *Model) AskRemoveNode(u ggui.UI, id string) {
 	spec, ok := m.spec(id)
 	if !ok || spec.Recipe != recipes.KubernetesAgent {
 		return
 	}
-	m.Confirm(tr("Remove %s?", spec.Name),
+	m.Confirm(u, tr("Remove %s?", spec.Name),
 		tr("Its pods are made again on the other nodes, if a controller keeps them. Its sandbox and its volume are deleted."),
-		tr("Remove node"), func() { m.removeAgents([]sandbox.Spec{spec}, true) })
+		tr("Remove node"), func(u ggui.UI) { m.removeAgents(u, []sandbox.Spec{spec}, true) })
 }
 
 // removeAgents stops the agents, deletes their nodes from the cluster when
 // deleteNodes says to and its API server answers, and deletes their
 // sandboxes and volumes.
-func (m *Model) removeAgents(agents []sandbox.Spec, deleteNodes bool) {
+func (m *Model) removeAgents(u ggui.UI, agents []sandbox.Spec, deleteNodes bool) {
 	if len(agents) == 0 {
 		return
 	}
-	timeout := time.Duration(ggui.Peek(m.Settings).StopTimeout) * time.Second
+	timeout := time.Duration(u.Peek(m.Settings).StopTimeout) * time.Second
 	m.async(func(ctx context.Context) error {
 		var errs []error
 		for _, a := range agents {
@@ -325,19 +325,19 @@ func (m *Model) removeAgents(agents []sandbox.Spec, deleteNodes bool) {
 			}
 		}
 		return errors.Join(errs...)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		ids := map[string]bool{}
 		for _, a := range agents {
 			ids[a.ID] = true
 			m.sup.Forget(a.ID)
-			m.setResume(a.ID, false)
+			m.setResume(u, a.ID, false)
 		}
-		m.saveSpecs(slices.DeleteFunc(slices.Clone(ggui.Peek(m.Specs)), func(s sandbox.Spec) bool { return ids[s.ID] }))
+		m.saveSpecs(u, slices.DeleteFunc(slices.Clone(u.Peek(m.Specs)), func(s sandbox.Spec) bool { return ids[s.ID] }))
 		if err != nil {
-			m.toastError(tr("Could not remove every part of the node"), err)
+			m.toastError(u, tr("Could not remove every part of the node"), err)
 		}
-		m.LoadVolumes()
-		m.LoadPods()
+		m.LoadVolumes(u)
+		m.LoadPods(u)
 	})
 }
 
@@ -357,7 +357,7 @@ func (m *Model) launch(spec sandbox.Spec) (sandbox.Spec, func(), error) {
 // again.
 func (m *Model) onSandboxLine(id string, _ sandbox.Stream, line string) {
 	if strings.Contains(line, recipes.NodePasswordRejected) {
-		m.post(func() { m.readmitNode(id) })
+		m.post(func(u ggui.UI) { m.readmitNode(u, id) })
 	}
 }
 
@@ -369,7 +369,7 @@ const nodeRestartEvery = 2 * time.Minute
 // restartNodeOverAddress starts the cluster's node spec again when it has
 // just ended over its address (recipes.NodeEndedOverAddress). It reports a
 // node started again, whose end is not one to tell the user of.
-func (m *Model) restartNodeOverAddress(spec sandbox.Spec) bool {
+func (m *Model) restartNodeOverAddress(u ggui.UI, spec sandbox.Spec) bool {
 	if !recipes.NodeEndedOverAddress(spec, m.sup.State(spec.ID), m.sup.Logs(spec.ID).Snapshot()) {
 		return false
 	}
@@ -380,7 +380,7 @@ func (m *Model) restartNodeOverAddress(spec sandbox.Spec) bool {
 		m.nodeRestarted = map[string]time.Time{}
 	}
 	m.nodeRestarted[spec.ID] = time.Now()
-	m.startSandbox(spec.ID, false)
+	m.startSandbox(u, spec.ID, false)
 	return m.sup.State(spec.ID).Status.Active()
 }
 
@@ -392,7 +392,7 @@ func (m *Model) restartNodeOverAddress(spec sandbox.Spec) bool {
 // new one under the name of a node that was removed while the cluster was
 // down. The names are the app's own to give, so the agent with one is the
 // node of that name.
-func (m *Model) readmitNode(id string) {
+func (m *Model) readmitNode(_ ggui.UI, id string) {
 	spec, ok := m.spec(id)
 	if !ok || spec.Recipe != recipes.KubernetesAgent || m.quitting {
 		return
@@ -414,7 +414,7 @@ func (m *Model) readmitNode(id string) {
 		}
 		defer c.Close()
 		return c.ForgetNodePassword(ctx, spec.Hostname)
-	}, func(error) {
+	}, func(ggui.UI, error) {
 		// A server that did not answer is asked again when the agent has
 		// said so for readmitEvery more.
 	})

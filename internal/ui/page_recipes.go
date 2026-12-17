@@ -39,26 +39,26 @@ func recipeHead(m *Model, key string, row ggui.Readable[Row], title string, extr
 		switch {
 		case r.Spec.ID == "":
 			state = dimText(tr("Not set up yet."))
-			actions = append(actions, ui.Button(tr("Set up and start"), func() { m.CreateFromRecipe(key) }).Size(ui.ButtonSmall).Icon(glyph(lucide.Play, 13)))
+			actions = append(actions, ui.Button(tr("Set up and start"), func(u ggui.UI) { m.CreateFromRecipe(u, key) }).Size(ui.ButtonSmall).Leading(glyph(lucide.Play, 13)))
 		case r.State.Status.Active() && r.State.Paused:
 			state = statusLabel(r.State)
 			actions = append(actions,
-				smallButton(tr("Logs"), func() { m.ShowSandbox(r.Spec.ID, 0) }),
-				ui.Button(tr("Resume"), func() { m.ResumeSandbox(r.Spec.ID) }).Size(ui.ButtonSmall).Icon(glyph(lucide.Play, 13)),
-				smallButton(tr("Stop"), func() { m.StopSandbox(r.Spec.ID) }).Disabled(r.State.Status == sandbox.Stopping),
+				smallButton(tr("Logs"), func(u ggui.UI) { m.ShowSandbox(u, r.Spec.ID, 0) }),
+				ui.Button(tr("Resume"), func(u ggui.UI) { m.ResumeSandbox(u, r.Spec.ID) }).Size(ui.ButtonSmall).Leading(glyph(lucide.Play, 13)),
+				smallButton(tr("Stop"), func(u ggui.UI) { m.StopSandbox(u, r.Spec.ID) }).Disabled(r.State.Status == sandbox.Stopping),
 			)
 		case r.State.Status.Active():
 			state = statusLabel(r.State)
-			actions = append(actions, smallButton(tr("Logs"), func() { m.ShowSandbox(r.Spec.ID, 0) }))
+			actions = append(actions, smallButton(tr("Logs"), func(u ggui.UI) { m.ShowSandbox(u, r.Spec.ID, 0) }))
 			if r.State.Control && r.State.Status != sandbox.Stopping {
-				actions = append(actions, smallButton(tr("Pause"), func() { m.PauseSandbox(r.Spec.ID) }))
+				actions = append(actions, smallButton(tr("Pause"), func(u ggui.UI) { m.PauseSandbox(u, r.Spec.ID) }))
 			}
-			actions = append(actions, smallButton(tr("Stop"), func() { m.StopSandbox(r.Spec.ID) }).Disabled(r.State.Status == sandbox.Stopping))
+			actions = append(actions, smallButton(tr("Stop"), func(u ggui.UI) { m.StopSandbox(u, r.Spec.ID) }).Disabled(r.State.Status == sandbox.Stopping))
 		default:
 			state = statusLabel(r.State)
 			actions = append(actions,
-				smallButton(tr("Settings"), func() { m.EditSandbox(r.Spec.ID) }),
-				ui.Button(tr("Start"), func() { m.StartSandbox(r.Spec.ID) }).Size(ui.ButtonSmall).Icon(glyph(lucide.Play, 13)),
+				smallButton(tr("Settings"), func(u ggui.UI) { m.EditSandbox(u, r.Spec.ID) }),
+				ui.Button(tr("Start"), func(u ggui.UI) { m.StartSandbox(u, r.Spec.ID) }).Size(ui.ButtonSmall).Leading(glyph(lucide.Play, 13)),
 			)
 		}
 		beside := state
@@ -92,10 +92,10 @@ func dockerPage(m *Model) ggui.Widget {
 // API is served.
 func dockerEngineSection(m *Model) ggui.Widget {
 	refresh := func() ggui.Widget {
-		return tip(iconButton(lucide.RefreshCw, tr("Refresh containers"), func() {
-			m.LoadDocker()
-			m.LoadDockerImages()
-			m.LoadDockerNetworks()
+		return tip(iconButton(lucide.RefreshCw, tr("Refresh containers"), func(u ggui.UI) {
+			m.LoadDocker(u)
+			m.LoadDockerImages(u)
+			m.LoadDockerNetworks(u)
 			m.CheckLink(m.DockerLink)
 		}), tr("Refresh"))
 	}
@@ -104,8 +104,8 @@ func dockerEngineSection(m *Model) ggui.Widget {
 		status   SandboxEngineStatus
 		proxyErr string
 	}
-	hs := ggui.Derived(func() heroState {
-		return heroState{engine: m.Engine.Get(), status: m.SandboxEngineStatus.Get(), proxyErr: m.DockerProxyErr.Get()}
+	hs := ggui.Derived(func(r ggui.Read) heroState {
+		return heroState{engine: r.Get(m.Engine), status: r.Get(m.SandboxEngineStatus), proxyErr: r.Get(m.DockerProxyErr)}
 	})
 	head := ggui.View(hs, func(s heroState) ggui.Widget {
 		state := stateLabel(colorGreen, tr("Running"), false, "")
@@ -113,7 +113,7 @@ func dockerEngineSection(m *Model) ggui.Widget {
 		switch {
 		case s.engine.Checked && !s.engine.Ready():
 			state = stateLabel(colorRed, tr("Engine unavailable"), false, s.engine.Err)
-			actions = append(actions, smallButton(tr("Retry"), func() { m.DetectEngine(nil) }))
+			actions = append(actions, smallButton(tr("Retry"), func(u ggui.UI) { m.DetectEngine(u, nil) }))
 		case s.status.Opening:
 			state = stateLabel(colorAmber, tr("Starting"), true, "")
 		case s.status.Err != "":
@@ -131,8 +131,8 @@ func dockerEngineSection(m *Model) ggui.Widget {
 		v    dockerapi.Version
 		host string
 	}
-	known := ggui.Derived(func() facts {
-		return facts{m.ContainersOpen.Get(), m.DockerVersion.Get(), m.DockerEndpoint.Get()}
+	known := ggui.Derived(func(r ggui.Read) facts {
+		return facts{r.Get(m.ContainersOpen), r.Get(m.DockerVersion), r.Get(m.DockerEndpoint)}
 	})
 	rows := ggui.View(known, func(f facts) ggui.Widget {
 		var out []ggui.Widget
@@ -168,13 +168,13 @@ type dockerOwner struct {
 // together is done, and each container of none. Every container is a row
 // of the Sandboxes page.
 func dockerContainersSection(m *Model) ggui.Widget {
-	owners := ggui.Derived(func() []dockerOwner {
-		if !m.ContainersOpen.Get() {
+	owners := ggui.Derived(func(rd ggui.Read) []dockerOwner {
+		if !rd.Get(m.ContainersOpen) {
 			return nil
 		}
-		busy := m.BusyOps.Get()
+		busy := rd.Get(m.BusyOps)
 		var out []dockerOwner
-		for _, r := range containerRows(m.DockerContainers.Get().Items, "", nil) {
+		for _, r := range containerRows(rd.Get(m.DockerContainers).Items, "", nil) {
 			switch {
 			case r.Head:
 				out = append(out, dockerOwner{r, busy["proj:"+r.Project]})
@@ -184,22 +184,22 @@ func dockerContainersSection(m *Model) ggui.Widget {
 		}
 		return out
 	}).WithEqual(nil)
-	count := widget.TextOf(ggui.Derived(func() string {
-		if !m.ContainersOpen.Get() {
-			return m.ContainersAccess.Get().Reason()
+	count := widget.TextOf(ggui.Derived(func(r ggui.Read) string {
+		if !r.Get(m.ContainersOpen) {
+			return r.Get(m.ContainersAccess).Reason()
 		}
-		l := m.DockerContainers.Get()
+		l := r.Get(m.DockerContainers)
 		switch {
 		case l.Err != "":
 			return l.Err
 		case !l.Loaded:
 			return ""
 		}
-		return tr("%d of %d running", m.RunningContainers.Get(), len(l.Items))
+		return tr("%d of %d running", r.Get(m.RunningContainers), len(l.Items))
 	})).Size(12).Color(colorDim).NoWrap()
 	head := sectionHead(tr("Containers"), count,
-		smallButton(tr("Pull image"), func() { m.OpenDockerPull("") }).BindDisabled(ggui.Not(m.ContainersOpen)),
-		quietLink(tr("Open in Sandboxes"), func() { m.ShowScope(ScopeDocker) }),
+		smallButton(tr("Pull image"), func(u ggui.UI) { m.OpenDockerPull(u, "") }).BindDisabled(ggui.Not(m.ContainersOpen)),
+		quietLink(tr("Open in Sandboxes"), func(u ggui.UI) { m.ShowScope(u, ScopeDocker) }),
 	)
 	cols := []flatCol[dockerOwner]{
 		{title: tr("Name"), col: listCol{flex: 1}, cell: func(r ggui.Readable[dockerOwner]) ggui.Widget {
@@ -235,13 +235,13 @@ func dockerContainersSection(m *Model) ggui.Widget {
 			return widget.Row(containerQuickAction(m, o.row.C, o.busy), containerMenu(m, o.row.C)).Gap(2)
 		})
 	}
-	open := func(o dockerOwner) {
+	open := func(u ggui.UI, o dockerOwner) {
 		if o.row.Head {
-			m.ShowScope(ScopeDocker)
-			m.Query.Set(o.row.Project)
+			m.ShowScope(u, ScopeDocker)
+			u.Set(m.Query, o.row.Project)
 			return
 		}
-		m.ShowContainer(o.row.C.ID, 0)
+		m.ShowContainer(u, o.row.C.ID, 0)
 	}
 	table := ggui.View(ggui.Map(owners, func(o []dockerOwner) bool { return len(o) > 0 }), func(any bool) ggui.Widget {
 		if !any {
@@ -255,15 +255,15 @@ func dockerContainersSection(m *Model) ggui.Widget {
 		}, cols, actions, open)
 	})
 	// What else the engine keeps, which is no sandbox.
-	also := ggui.Derived(func() [2]int {
-		if !m.ContainersOpen.Get() {
+	also := ggui.Derived(func(r ggui.Read) [2]int {
+		if !r.Get(m.ContainersOpen) {
 			return [2]int{-1, -1}
 		}
 		n := [2]int{-1, -1}
-		if l := m.DockerImages.Get(); l.Loaded && l.Err == "" {
+		if l := r.Get(m.DockerImages); l.Loaded && l.Err == "" {
 			n[0] = len(l.Items)
 		}
-		if l := m.DockerNetworks.Get(); l.Loaded && l.Err == "" {
+		if l := r.Get(m.DockerNetworks); l.Loaded && l.Err == "" {
 			n[1] = len(l.Items)
 		}
 		return n
@@ -274,10 +274,10 @@ func dockerContainersSection(m *Model) ggui.Widget {
 		}
 		cells := []ggui.Widget{dimText(tr("Also on this engine")).Size(13)}
 		if n[0] >= 0 {
-			cells = append(cells, quietLink(trn(n[0], "%d image", "%d images"), func() { m.GoImages(ImagesDocker) }))
+			cells = append(cells, quietLink(trn(n[0], "%d image", "%d images"), func(u ggui.UI) { m.GoImages(u, ImagesDocker) }))
 		}
 		if n[1] >= 0 {
-			cells = append(cells, quietLink(trn(n[1], "%d network", "%d networks"), func() { m.Go(PageNetworks) }))
+			cells = append(cells, quietLink(trn(n[1], "%d network", "%d networks"), func(u ggui.UI) { m.Go(u, PageNetworks) }))
 		}
 		return widget.Box(lineRow(cells...)).Pad(6, 0, 0, 0)
 	})
@@ -374,7 +374,7 @@ func dockerCommands(m *Model, v LinkView, extra ...ggui.Widget) []ggui.Widget {
 		verb = "update"
 	}
 	var out []ggui.Widget
-	if bd := ggui.Peek(m.BundledDocker); bd.Available && bd.Using && !bd.InPATH {
+	if bd := snapshot(m.BundledDocker); bd.Available && bd.Using && !bd.InPATH {
 		out = append(out, copyable(m, dockercli.ManualPathCommand(), tr("PATH")))
 	}
 	out = append(out,
@@ -414,7 +414,7 @@ func linkPanel(m *Model, l *Link, commands func(LinkView) []ggui.Widget) ggui.Wi
 		return widget.Row(
 			widget.Padding(mark, 1, 0, 0, 0),
 			widget.Expanded(widget.Column(text...).Gap(3).Stretch()),
-			tip(iconButton(lucide.RefreshCw, tr("Check %s again", l.Tool), func() { m.CheckLink(l) }), tr("Check again")),
+			tip(iconButton(lucide.RefreshCw, tr("Check %s again", l.Tool), func(ggui.UI) { m.CheckLink(l) }), tr("Check again")),
 		).Gap(10).Align(widget.AlignStart)
 	})
 	cmds := ggui.View(combined, func(s linkPanelState) ggui.Widget {
@@ -484,19 +484,19 @@ func linkButton(m *Model, l *Link, v LinkView) *ui.ButtonWidget {
 		if l.Tool != "docker" {
 			return nil
 		}
-		b = ui.Button(tr("Open Settings"), func() { m.GoSettings(SettingsDocker) }).Outline()
+		b = ui.Button(tr("Open Settings"), func(u ggui.UI) { m.GoSettings(u, SettingsDocker) }).Outline()
 	case ContextMissing:
-		b = ui.Button(tr("Create & use context"), func() { m.SetUpLink(l) })
+		b = ui.Button(tr("Create & use context"), func(u ggui.UI) { m.SetUpLink(u, l) })
 	case ContextStale:
-		b = ui.Button(tr("Update the context"), func() { m.UpdateLink(l) })
+		b = ui.Button(tr("Update the context"), func(u ggui.UI) { m.UpdateLink(u, l) })
 	case ContextElsewhere:
-		b = ui.Button(tr("Use the %s context", l.Name), func() { m.UseLink(l) })
+		b = ui.Button(tr("Use the %s context", l.Name), func(u ggui.UI) { m.UseLink(u, l) })
 	case ContextInUse:
 		label := tr("Switch back to %s", v.Back)
 		if v.Back == "" {
 			label = tr("Stop using %s", l.Name)
 		}
-		b = ui.Button(label, func() { m.SwitchLinkBack(l) }).Outline()
+		b = ui.Button(label, func(u ggui.UI) { m.SwitchLinkBack(u, l) }).Outline()
 	default:
 		return nil
 	}
@@ -517,36 +517,36 @@ func kubernetesPage(m *Model) ggui.Widget {
 		}
 		return PageKubernetes
 	})
-	tab := ggui.Bind(func() int { return slices.Index(views, view.Get()) }, func(i int) { m.Go(views[i]) })
+	tab := ggui.Bind(func(r ggui.Read) int { return slices.Index(views, r.Get(view)) }, func(u ggui.UI, i int) { m.Go(u, views[i]) })
 	// A tab says how many it lists, once the cluster has said: what its
 	// view shows with the System switch as it is, so that a tab with a
 	// count never opens on an empty list.
 	counted := tabHead
 	count := func(n func(system bool) (int, bool)) ggui.Readable[string] {
-		return ggui.Derived(func() string {
-			if !m.PodsOpen.Get() {
+		return ggui.Derived(func(r ggui.Read) string {
+			if !r.Get(m.PodsOpen) {
 				return ""
 			}
-			if c, ok := n(m.SystemPods.Get()); ok && c > 0 {
+			if c, ok := n(r.Get(m.SystemPods)); ok && c > 0 {
 				return itoa(c)
 			}
 			return ""
 		})
 	}
 	workloads := count(func(sys bool) (int, bool) {
-		l := m.Workloads.Get()
+		l := snapshot(m.Workloads)
 		return len(userWorkloads(l.Items, sys)), l.Loaded && l.Err == ""
 	})
 	pods := count(func(sys bool) (int, bool) {
-		l := m.Pods.Get()
+		l := snapshot(m.Pods)
 		return len(userPods(l.Items, sys)), l.Loaded && l.Err == ""
 	})
 	services := count(func(sys bool) (int, bool) {
-		l := m.Services.Get()
+		l := snapshot(m.Services)
 		return len(userServices(l.Items, sys)), l.Loaded && l.Err == ""
 	})
 	ingresses := count(func(sys bool) (int, bool) {
-		l := m.Ingresses.Get()
+		l := snapshot(m.Ingresses)
 		n := 0
 		for _, ing := range l.Items {
 			if sys || !systemNamespace(ing.Namespace()) {
@@ -556,7 +556,7 @@ func kubernetesPage(m *Model) ggui.Widget {
 		return n, l.Loaded && l.Err == ""
 	})
 	helmCount := count(func(sys bool) (int, bool) {
-		l := m.HelmReleases.Get()
+		l := snapshot(m.HelmReleases)
 		n := 0
 		for _, r := range l.Items {
 			if sys || !systemNamespace(r.Namespace) {
@@ -577,13 +577,13 @@ func kubernetesPage(m *Model) ggui.Widget {
 			ui.Tab("Helm", nil).Header(counted("Helm", helmCount)).Disabled(!open),
 		).Line().Name("Kubernetes")
 	})
-	refresh := tip(iconButton(lucide.RefreshCw, tr("Refresh"), func() {
-		m.CheckKubeconfig()
-		m.LoadPods()
-		m.LoadPodLogs()
+	refresh := tip(iconButton(lucide.RefreshCw, tr("Refresh"), func(u ggui.UI) {
+		m.CheckKubeconfig(u)
+		m.LoadPods(u)
+		m.LoadPodLogs(u)
 		m.CheckLink(m.KubeLink)
 	}), tr("Refresh"))
-	applyBtn := ui.Button(tr("Apply YAML…"), m.OpenApplyYAML).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.FilePlus, 14)).
+	applyBtn := ui.Button(tr("Apply YAML…"), m.OpenApplyYAML).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.FilePlus, 14)).
 		BindDisabled(ggui.Not(m.PodsOpen))
 	// What is done to the cluster as a whole, in one menu: another
 	// version, a restart, a clean start and its deletion.
@@ -609,7 +609,7 @@ func kubernetesPage(m *Model) ggui.Widget {
 			ui.MenuItem(tr("Delete cluster…"), m.AskDeleteCluster).Destructive(),
 		).Name(tr("Cluster actions"))
 		menu.Popup().Align(widget.PopupEnd)
-		return uitheme.Override(func(t *uitheme.Theme) { *t = *ui.ButtonDefault.Restyle(t, ui.ButtonSmall.Base) }, menu)
+		return restyled(func(t *uitheme.Theme) *uitheme.Theme { return ui.ButtonDefault.Restyle(t, ui.ButtonSmall.Base) }, menu)
 	})
 	// Filter and contextual action bar below the tabs so the tab strip never crowds.
 	toolbar := ggui.View(ggui.Combine(view, m.PodsOpen, func(p string, open bool) struct {
@@ -654,14 +654,14 @@ func kubernetesPage(m *Model) ggui.Widget {
 		case PageHelm:
 			cells = []ggui.Widget{kubeNamespacePicker(m), system, widget.Spacer(),
 				filter(m.HelmQuery, tr("Filter Helm releases")),
-				ui.Button(tr("Install chart…"), m.OpenHelmInstall).Size(ui.ButtonSmall).Icon(glyph(lucide.Plus, 14))}
+				ui.Button(tr("Install chart…"), m.OpenHelmInstall).Size(ui.ButtonSmall).Leading(glyph(lucide.Plus, 14))}
 		default:
 			return ggui.Empty()
 		}
 		row := widget.Row(cells...).Gap(14).Align(widget.AlignCenter)
 		return widget.Box(row).Pad(12, pageSide, 0, pageSide)
 	})
-	newClusterBtn := ui.Button(tr("New cluster"), m.OpenNewCluster).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.Plus, 14))
+	newClusterBtn := ui.Button(tr("New cluster"), m.OpenNewCluster).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.Plus, 14))
 	page := widget.Column(
 		pageTitleBar("Kubernetes", nil, kubeClusterPicker(m), applyBtn, newClusterBtn, clusterMenu, refresh),
 		tabBar(tabs),
@@ -693,165 +693,167 @@ func kubernetesPage(m *Model) ggui.Widget {
 		}
 		return podDetail(m)
 	})
-	return sheetOverlay(m, page, sheet, ggui.Derived(func() bool { return m.podOpen() || helm.Get() }))
+	return sheetOverlay(m, page, sheet, ggui.Derived(func(r ggui.Read) bool { return m.podOpen(r) || r.Get(helm) }))
 }
 
 // clusterView is the Cluster tab: the cluster's state and actions, its
 // nodes, and how kubectl reaches it.
 func clusterView(m *Model) ggui.Widget {
-	row := activeClusterRowOf(m)
-	ggui.Effect(func() ggui.Cleanup {
-		st := row.Get().State
-		if !st.Status.Active() || st.Paused {
-			return nil
-		}
-		stop := make(chan struct{})
-		go func() {
-			t := time.NewTicker(2 * time.Second)
-			defer t.Stop()
-			for {
-				select {
-				case <-stop:
-					return
-				case <-t.C:
-					m.post(m.CheckKubeconfig)
+	return ggui.Component(func(b ggui.Build) ggui.Widget {
+		row := activeClusterRowOf(m)
+		b.Effect(func(r ggui.Read) ggui.Cleanup {
+			st := r.Get(row).State
+			if !st.Status.Active() || st.Paused {
+				return nil
+			}
+			stop := make(chan struct{})
+			go func() {
+				t := time.NewTicker(2 * time.Second)
+				defer t.Stop()
+				for {
+					select {
+					case <-stop:
+						return
+					case <-t.C:
+						m.post(m.CheckKubeconfig)
+					}
 				}
-			}
-		}()
-		return func() { close(stop) }
-	})
-	cluster := func() ggui.Widget {
-		version := ggui.Map(row, func(r Row) string {
-			if r.Spec.Image == "" {
-				return recipes.K3sTagOf(m.K3sImage())
-			}
-			return recipes.K3sTagOf(r.Spec.Image)
+			}()
+			return func() { close(stop) }
 		})
-		// The step up from a cluster made with an older release than new
-		// ones are: Kubernetes takes one minor version at a time.
-		upgrade := ggui.Derived(func() ClusterUpgrade {
-			r := row.Get()
-			version := m.Engine.Get().Version.Version
-			if r.Spec.ID == "" || r.Spec.Image == "" {
-				return ClusterUpgrade{}
-			}
-			return clusterUpgradeOf(r.Spec.Image, m.recipeK3sImage(), m.K3sVersions.Get(), recipes.OldRungvxForK3s(version))
-		})
-		apiAddr := ggui.Map(row, func(r Row) string {
-			return "127.0.0.1:" + itoa(recipes.ClusterAPIPort(r.Spec))
-		})
-		nodePorts := ggui.Map(row, func(r Row) string {
-			if rs := recipes.NodePortRanges(r.Spec); len(rs) > 0 {
-				return strings.Join(rs, ", ")
-			}
-			return "—"
-		})
-		// Where the node's ports 80 and 443 are on this computer and what
-		// answers there, or what keeps them from it and the way past that.
-		type webFact struct {
-			ports, note string
-			action      string // what makes them reach this computer, "" when they do
-			traefik     bool   // the action turns Traefik on
-		}
-		web := ggui.Map(row, func(r Row) webFact {
-			h, s := recipes.WebPorts(r.Spec)
-			lb, traefik := recipes.ServiceLBOf(r.Spec), recipes.TraefikOf(r.Spec)
-			made := r.Spec.ID != ""
-			if !made {
-				// No cluster yet: as a new one is made.
-				h, s = m.WebPorts()
-				lb, traefik = m.ServiceLB(), m.Traefik()
-			}
-			who := tr("the load balancer")
-			if traefik {
-				who = tr("Traefik and the load balancer")
-			}
-			switch {
-			case !lb && !traefik:
-				f := webFact{note: tr("the load balancer and Traefik are off")}
-				if made {
-					f.action, f.traefik = tr("Turn on"), true
+		cluster := func() ggui.Widget {
+			version := ggui.Map(row, func(r Row) string {
+				if r.Spec.Image == "" {
+					return recipes.K3sTagOf(m.K3sImage())
 				}
-				return f
-			case h == 0 && s == 0:
-				// They run in the cluster, and nothing leads to them.
-				return webFact{note: tr("%s run, but the node's ports 80 and 443 are not published", who), action: tr("Publish ports")}
-			}
-			var at []string
-			if h > 0 {
-				at = append(at, "127.0.0.1:"+itoa(h))
-			}
-			if s > 0 {
-				at = append(at, ":"+itoa(s))
-			}
-			return webFact{ports: strings.Join(at, " · "), note: who}
-		})
-		volName := ggui.Map(row, func(r Row) string {
-			for _, mt := range r.Spec.Mounts {
-				if mt.Type == sandbox.MountVolume && mt.Target == "/var/lib/rancher" {
-					return mt.Source
+				return recipes.K3sTagOf(r.Spec.Image)
+			})
+			// The step up from a cluster made with an older release than new
+			// ones are: Kubernetes takes one minor version at a time.
+			upgrade := ggui.Derived(func(rd ggui.Read) ClusterUpgrade {
+				r := rd.Get(row)
+				version := rd.Get(m.Engine).Version.Version
+				if r.Spec.ID == "" || r.Spec.Image == "" {
+					return ClusterUpgrade{}
 				}
+				return clusterUpgradeOf(r.Spec.Image, m.recipeK3sImage(rd), rd.Get(m.K3sVersions), recipes.OldRungvxForK3s(version))
+			})
+			apiAddr := ggui.Map(row, func(r Row) string {
+				return "127.0.0.1:" + itoa(recipes.ClusterAPIPort(r.Spec))
+			})
+			nodePorts := ggui.Map(row, func(r Row) string {
+				if rs := recipes.NodePortRanges(r.Spec); len(rs) > 0 {
+					return strings.Join(rs, ", ")
+				}
+				return "—"
+			})
+			// Where the node's ports 80 and 443 are on this computer and what
+			// answers there, or what keeps them from it and the way past that.
+			type webFact struct {
+				ports, note string
+				action      string // what makes them reach this computer, "" when they do
+				traefik     bool   // the action turns Traefik on
 			}
-			return "k3s"
-		})
-		return widget.Column(
-			recipeHead(m, recipes.Kubernetes, row, tr("k3s cluster")),
-			partText(tr("Unmodified k3s nodes with their kubelet, containerd and flannel, each in an unprivileged sandbox of its own. Starting takes up to two minutes.")),
-			// The version, and the way to another: an upgrade is a tap
-			// from where the version is read.
-			ggui.View(ggui.Map(row, func(r Row) bool { return r.Spec.ID != "" }), func(made bool) ggui.Widget {
+			web := ggui.Map(row, func(r Row) webFact {
+				h, s := recipes.WebPorts(r.Spec)
+				lb, traefik := recipes.ServiceLBOf(r.Spec), recipes.TraefikOf(r.Spec)
+				made := r.Spec.ID != ""
 				if !made {
-					return factRow(tr("Version"), ui.MonoOf(version).Size(12).NoWrap().Ellipsis(), "")
+					// No cluster yet: as a new one is made.
+					h, s = m.WebPorts()
+					lb, traefik = compute(func(r ggui.Read) bool { return m.ServiceLB(r) }), compute(func(r ggui.Read) bool { return m.Traefik(r) })
 				}
-				return widget.Column(hairline(), widget.Box(widget.Row(
-					widget.Box(dimText(tr("Version")).Size(13)).Width(132),
-					widget.Expanded(ui.MonoOf(version).Size(12).NoWrap().Ellipsis()),
-					ui.Button(tr("Change…"), m.OpenClusterVersion).Outline().Size(ui.ButtonExtraSmall).Name(tr("Change Kubernetes version")),
-				).Gap(12).Align(widget.AlignCenter)).Height(35)).Stretch()
-			}),
-			ggui.View(upgrade, func(u ClusterUpgrade) ggui.Widget {
-				if u.Next == "" {
-					return ggui.Empty()
+				who := tr("the load balancer")
+				if traefik {
+					who = tr("Traefik and the load balancer")
 				}
-				text := tr("A newer Kubernetes is ready: %s.", recipes.K3sTagOf(u.To))
-				if u.Next != u.To {
-					text = tr("A newer Kubernetes is ready: %s. An upgrade goes one minor version at a time: the next step is %s.", recipes.K3sTagOf(u.To), recipes.K3sTagOf(u.Next))
+				switch {
+				case !lb && !traefik:
+					f := webFact{note: tr("the load balancer and Traefik are off")}
+					if made {
+						f.action, f.traefik = tr("Turn on"), true
+					}
+					return f
+				case h == 0 && s == 0:
+					// They run in the cluster, and nothing leads to them.
+					return webFact{note: tr("%s run, but the node's ports 80 and 443 are not published", who), action: tr("Publish ports")}
 				}
-				return widget.Box(widget.Row(
-					widget.Box().Width(132),
-					widget.Expanded(ui.Caption(text).Size(12)),
-					ui.Button(tr("Upgrade to %s", recipes.K3sTagOf(u.Next)), func() { m.UpgradeCluster(u.Next) }).Outline().Size(ui.ButtonExtraSmall),
-				).Gap(12).Align(widget.AlignCenter)).Pad(0, 0, 8, 0)
-			}),
-			factRow(tr("API server"), ui.MonoOf(apiAddr).Size(12).NoWrap().Ellipsis(), ""),
-			factRow("NodePorts", ui.MonoOf(nodePorts).Size(12).NoWrap().Ellipsis(), tr("on this computer")),
-			ggui.View(web, func(w webFact) ggui.Widget {
-				if w.ports != "" {
-					return factRow("HTTP · HTTPS", ui.Mono(w.ports).Size(12).NoWrap().Ellipsis(), w.note)
+				var at []string
+				if h > 0 {
+					at = append(at, "127.0.0.1:"+itoa(h))
 				}
-				cells := []ggui.Widget{
-					widget.Box(dimText("HTTP · HTTPS").Size(13)).Width(132),
-					dimText("—").Size(13),
-					widget.Expanded(ui.OverflowTooltip(widget.Text(w.note).Size(13).Color(colorGray).NoWrap().Ellipsis())),
+				if s > 0 {
+					at = append(at, ":"+itoa(s))
 				}
-				if w.action != "" {
-					cells = append(cells, ui.Button(w.action, func() { m.ReachWeb(w.traefik) }).Outline().Size(ui.ButtonExtraSmall))
+				return webFact{ports: strings.Join(at, " · "), note: who}
+			})
+			volName := ggui.Map(row, func(r Row) string {
+				for _, mt := range r.Spec.Mounts {
+					if mt.Type == sandbox.MountVolume && mt.Target == "/var/lib/rancher" {
+						return mt.Source
+					}
 				}
-				return widget.Column(hairline(), widget.Box(widget.Row(cells...).Gap(12).Align(widget.AlignCenter)).Height(35)).Stretch()
-			}),
-			factRow(tr("State"), ui.MonoOf(volName).Size(12).NoWrap().Ellipsis(), tr("volume")),
-			podsFact(m),
-			hairline(),
+				return "k3s"
+			})
+			return widget.Column(
+				recipeHead(m, recipes.Kubernetes, row, tr("k3s cluster")),
+				partText(tr("Unmodified k3s nodes with their kubelet, containerd and flannel, each in an unprivileged sandbox of its own. Starting takes up to two minutes.")),
+				// The version, and the way to another: an upgrade is a tap
+				// from where the version is read.
+				ggui.View(ggui.Map(row, func(r Row) bool { return r.Spec.ID != "" }), func(made bool) ggui.Widget {
+					if !made {
+						return factRow(tr("Version"), ui.MonoOf(version).Size(12).NoWrap().Ellipsis(), "")
+					}
+					return widget.Column(hairline(), widget.Box(widget.Row(
+						widget.Box(dimText(tr("Version")).Size(13)).Width(132),
+						widget.Expanded(ui.MonoOf(version).Size(12).NoWrap().Ellipsis()),
+						ui.Button(tr("Change…"), m.OpenClusterVersion).Outline().Size(ui.ButtonExtraSmall).Name(tr("Change Kubernetes version")),
+					).Gap(12).Align(widget.AlignCenter)).Height(35)).Stretch()
+				}),
+				ggui.View(upgrade, func(u ClusterUpgrade) ggui.Widget {
+					if u.Next == "" {
+						return ggui.Empty()
+					}
+					text := tr("A newer Kubernetes is ready: %s.", recipes.K3sTagOf(u.To))
+					if u.Next != u.To {
+						text = tr("A newer Kubernetes is ready: %s. An upgrade goes one minor version at a time: the next step is %s.", recipes.K3sTagOf(u.To), recipes.K3sTagOf(u.Next))
+					}
+					return widget.Box(widget.Row(
+						widget.EmptyBox().Width(132),
+						widget.Expanded(ui.Caption(text).Size(12)),
+						ui.Button(tr("Upgrade to %s", recipes.K3sTagOf(u.Next)), func(uc ggui.UI) { m.UpgradeCluster(uc, u.Next) }).Outline().Size(ui.ButtonExtraSmall),
+					).Gap(12).Align(widget.AlignCenter)).Pad(0, 0, 8, 0)
+				}),
+				factRow(tr("API server"), ui.MonoOf(apiAddr).Size(12).NoWrap().Ellipsis(), ""),
+				factRow("NodePorts", ui.MonoOf(nodePorts).Size(12).NoWrap().Ellipsis(), tr("on this computer")),
+				ggui.View(web, func(w webFact) ggui.Widget {
+					if w.ports != "" {
+						return factRow("HTTP · HTTPS", ui.Mono(w.ports).Size(12).NoWrap().Ellipsis(), w.note)
+					}
+					cells := []ggui.Widget{
+						widget.Box(dimText("HTTP · HTTPS").Size(13)).Width(132),
+						dimText("—").Size(13),
+						widget.Expanded(ui.OverflowTooltip(widget.Text(w.note).Size(13).Color(colorGray).NoWrap().Ellipsis())),
+					}
+					if w.action != "" {
+						cells = append(cells, ui.Button(w.action, func(u ggui.UI) { m.ReachWeb(u, w.traefik) }).Outline().Size(ui.ButtonExtraSmall))
+					}
+					return widget.Column(hairline(), widget.Box(widget.Row(cells...).Gap(12).Align(widget.AlignCenter)).Height(35)).Stretch()
+				}),
+				factRow(tr("State"), ui.MonoOf(volName).Size(12).NoWrap().Ellipsis(), tr("volume")),
+				podsFact(m),
+				hairline(),
+			).Stretch()
+		}
+		return widget.Column(
+			clusterProblemsCard(m),
+			forwardsCard(m),
+			twoColumns(
+				func() []ggui.Widget { return []ggui.Widget{cluster(), nodesSection(m)} },
+				func() []ggui.Widget { return []ggui.Widget{kubectlSection(m), kubeNotes(m)} },
+			),
 		).Stretch()
-	}
-	return widget.Column(
-		clusterProblemsCard(m),
-		forwardsCard(m),
-		twoColumns(
-			func() []ggui.Widget { return []ggui.Widget{cluster(), nodesSection(m)} },
-			func() []ggui.Widget { return []ggui.Widget{kubectlSection(m), kubeNotes(m)} },
-		),
-	).Stretch()
+	})
 }
 
 // kubectlSection is how kubectl in a terminal reaches the cluster.
@@ -864,7 +866,7 @@ func kubectlSection(m *Model) ggui.Widget {
 		}
 		return widget.Row(glyph(lucide.CircleCheck, 16).Color(colorGreen),
 			widget.Expanded(widget.Text(tr("kubeconfig written to %s", cfg)).Size(13).NoWrap().Ellipsis()),
-			smallButton(tr("Reveal"), func() { m.Open(cfg) })).Gap(10).Align(widget.AlignCenter)
+			smallButton(tr("Reveal"), func(u ggui.UI) { m.Open(u, cfg) })).Gap(10).Align(widget.AlignCenter)
 	})
 	return widget.Column(
 		sectionHead(tr("Use it with kubectl"), nil),

@@ -265,28 +265,28 @@ func dockerImagesTotalSize(images []dockerapi.Image) int64 {
 }
 
 // GoImages opens the Images page on a view (ImagesGVX, ImagesDocker, or ImagesRegistry).
-func (m *Model) GoImages(view int) {
-	m.ImageView.Set(view)
-	m.Go(PageImages)
+func (m *Model) GoImages(u ggui.UI, view int) {
+	u.Set(m.ImageView, view)
+	m.Go(u, PageImages)
 }
 
 // LoadDockerImages reads the images stored inside the Docker Engine sandbox
 // or served by the sandbox engine. Asked for while a listing
 // runs, it lists them again after it.
-func (m *Model) LoadDockerImages() {
+func (m *Model) LoadDockerImages(u ggui.UI) {
 	if m.Offline {
 		return
 	}
-	if ggui.Peek(m.ContainersAccess) != ContainersOpen {
-		m.DockerImages.Set(Listing[dockerapi.Image]{})
+	if u.Peek(m.ContainersAccess) != ContainersOpen {
+		u.Set(m.DockerImages, Listing[dockerapi.Image]{})
 		return
 	}
-	if pe := ggui.Peek(m.DockerProxyErr); pe != "" {
-		m.DockerImages.Set(Listing[dockerapi.Image]{Loaded: true, Err: pe})
+	if pe := u.Peek(m.DockerProxyErr); pe != "" {
+		u.Set(m.DockerImages, Listing[dockerapi.Image]{Loaded: true, Err: pe})
 		return
 	}
-	if seErr := ggui.Peek(m.SandboxEngineStatus).Err; seErr != "" {
-		m.DockerImages.Set(Listing[dockerapi.Image]{Loaded: true, Err: seErr})
+	if seErr := u.Peek(m.SandboxEngineStatus).Err; seErr != "" {
+		u.Set(m.DockerImages, Listing[dockerapi.Image]{Loaded: true, Err: seErr})
 		return
 	}
 	if m.dockerImagesLoading {
@@ -294,9 +294,9 @@ func (m *Model) LoadDockerImages() {
 		return
 	}
 	m.dockerImagesLoading = true
-	host := m.dockerBackendHost()
+	host := compute(func(r ggui.Read) string { return m.dockerBackendHost(r) })
 	var items []dockerapi.Image
-	m.DockerImages.Update(func(l Listing[dockerapi.Image]) Listing[dockerapi.Image] { l.Loading = true; return l })
+	u.Update(m.DockerImages, func(l Listing[dockerapi.Image]) Listing[dockerapi.Image] { l.Loading = true; return l })
 	m.async(func(ctx context.Context) error {
 		c, err := dockerapi.New(host)
 		if err != nil {
@@ -307,68 +307,68 @@ func (m *Model) LoadDockerImages() {
 		defer cancel()
 		items, err = c.Images(ctx)
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		m.dockerImagesLoading = false
 		if m.dockerImagesAgain {
 			m.dockerImagesAgain = false
-			m.LoadDockerImages()
+			m.LoadDockerImages(u)
 			return
 		}
-		if ggui.Peek(m.ContainersAccess) != ContainersOpen {
+		if u.Peek(m.ContainersAccess) != ContainersOpen {
 			return
 		}
 		l := Listing[dockerapi.Image]{Items: items, Loaded: true}
 		if err != nil {
 			l.Err = err.Error()
 		}
-		m.DockerImages.Set(l)
+		u.Set(m.DockerImages, l)
 	})
 }
 
 // OpenDockerPull shows the pull dialog targeting the Docker Engine.
-func (m *Model) OpenDockerPull(ref string) {
-	if ggui.Peek(m.Pulling) {
-		m.PullOpen.Set(true)
+func (m *Model) OpenDockerPull(u ggui.UI, ref string) {
+	if u.Peek(m.Pulling) {
+		u.Set(m.PullOpen, true)
 		return
 	}
-	m.PullTarget.Set(PullTargetDocker)
-	m.PullRef.Set(ref)
-	m.PullLog.Set("")
-	m.PullOpen.Set(true)
+	u.Set(m.PullTarget, PullTargetDocker)
+	u.Set(m.PullRef, ref)
+	u.Set(m.PullLog, "")
+	u.Set(m.PullOpen, true)
 }
 
 // InspectDockerImage opens the image explorer on the Inspect tab for a Docker image.
-func (m *Model) InspectDockerImage(img DockerImageRow) {
-	m.ExploreDockerImage(img, ExploreInspect)
+func (m *Model) InspectDockerImage(u ggui.UI, img DockerImageRow) {
+	m.ExploreDockerImage(u, img, ExploreInspect)
 }
 
 // AskRemoveDockerImage confirms and removes a Docker image (or untags one tag).
 // The engine and the sandboxes share rungv's image cache, so images referenced by user
 // sandboxes are refused rather than force-deleted.
-func (m *Model) AskRemoveDockerImage(img DockerImageRow) {
+func (m *Model) AskRemoveDockerImage(u ggui.UI, img DockerImageRow) {
 	ref := img.Ref()
 	busyKey := "dimg:" + img.Key()
 	if m.isBusy(busyKey) {
 		return
 	}
-	if sbs := sandboxImageUsers(ggui.Peek(m.Rows), img); len(sbs) > 0 {
-		m.Toasts.Push(ui.Toast(
+	if sbs := sandboxImageUsers(u.Peek(m.Rows), img); len(sbs) > 0 {
+		m.Toasts.Push(u, ui.Toast(
 			tr("Cannot remove %s", ref),
 			tr("Used by sandbox %s. Remove it from Cached Images if you want to re-pull it later.", strings.Join(sbs, ", ")),
-		).Warning().Duration(8 * time.Second))
+		).Warning().Duration(8*time.Second))
 		return
 	}
-	users := dockerImageUsers(ggui.Peek(m.DockerContainers).Items, img)
+	users := dockerImageUsers(u.Peek(m.DockerContainers).Items, img)
 	text := tr("The image is removed from the Docker Engine (%s).", formatBytes(img.Size))
 	if len(users) > 0 {
 		text = tr("Used by %s. Force removing untags or deletes the image from the Docker Engine (%s).", strings.Join(users, ", "), formatBytes(img.Size))
 	}
-	m.Confirm(tr("Remove %s?", ref), text, tr("Remove image"), func() {
+	m.Confirm(u, tr("Remove %s?", ref), text, tr("Remove image"), func(u ggui.UI) {
 		if m.isBusy(busyKey) {
 			return
 		}
-		m.setBusy(busyKey, true)
-		host := m.dockerBackendHost()
+		m.setBusy(u, busyKey, true)
+		host := compute(func(r ggui.Read) string { return m.dockerBackendHost(r) })
 		m.async(func(ctx context.Context) error {
 			c, err := dockerapi.New(host)
 			if err != nil {
@@ -378,16 +378,16 @@ func (m *Model) AskRemoveDockerImage(img DockerImageRow) {
 			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
 			return c.RemoveImagePlatform(ctx, img.Target(), true, img.Platform())
-		}, func(err error) {
-			m.setBusy(busyKey, false)
+		}, func(u ggui.UI, err error) {
+			m.setBusy(u, busyKey, false)
 			if err != nil {
-				m.toastError(tr("Could not remove %s", ref), err)
+				m.toastError(u, tr("Could not remove %s", ref), err)
 			} else {
-				m.toastOK(tr("Removed %s", ref), "")
+				m.toastOK(u, tr("Removed %s", ref), "")
 			}
-			m.LoadDockerImages()
-			m.LoadDocker()
-			m.LoadImages()
+			m.LoadDockerImages(u)
+			m.LoadDocker(u)
+			m.LoadImages(u)
 			m.LoadDisk()
 		})
 	})
@@ -398,10 +398,10 @@ func (m *Model) AskRemoveDockerImage(img DockerImageRow) {
 // foreign-arch namespaces go through the Docker API; images also referenced by
 // GVX sandboxes warn explicitly and remove via rungv's cache (unless a running
 // Docker container currently uses them).
-func (m *Model) AskRemoveCachedImage(img DockerImageRow) {
-	sbs := sandboxImageUsers(ggui.Peek(m.Rows), img)
+func (m *Model) AskRemoveCachedImage(u ggui.UI, img DockerImageRow) {
+	sbs := sandboxImageUsers(u.Peek(m.Rows), img)
 	if len(sbs) == 0 {
-		m.AskRemoveDockerImage(img)
+		m.AskRemoveDockerImage(u, img)
 		return
 	}
 	ref := img.Ref()
@@ -409,12 +409,12 @@ func (m *Model) AskRemoveCachedImage(img DockerImageRow) {
 	if m.isBusy(busyKey) {
 		return
 	}
-	ctrs := ggui.Peek(m.DockerContainers).Items
+	ctrs := u.Peek(m.DockerContainers).Items
 	if running := dockerImageRunningUsers(ctrs, img); len(running) > 0 {
-		m.Toasts.Push(ui.Toast(
+		m.Toasts.Push(u, ui.Toast(
 			tr("Cannot remove %s", ref),
 			tr("Used by running container %s. Stop it first before removing this image.", strings.Join(running, ", ")),
-		).Warning().Duration(8 * time.Second))
+		).Warning().Duration(8*time.Second))
 		return
 	}
 	ctrUsers := dockerImageUsers(ctrs, img)
@@ -431,24 +431,24 @@ func (m *Model) AskRemoveCachedImage(img DockerImageRow) {
 		text = tr("Used by %s. They pull it again at their next start.", strings.Join(sbs, ", ")) + " " +
 			tr("The image record is removed and layers no other image uses are deleted (%s).", formatBytes(img.Size))
 	}
-	m.Confirm(tr("Remove %s?", ref), text, tr("Remove image"), func() {
+	m.Confirm(u, tr("Remove %s?", ref), text, tr("Remove image"), func(u ggui.UI) {
 		if m.isBusy(busyKey) {
 			return
 		}
-		m.setBusy(busyKey, true)
+		m.setBusy(u, busyKey, true)
 		c := m.Client()
 		m.async(func(ctx context.Context) error {
 			return c.RemoveImage(ctx, img.Target(), true)
-		}, func(err error) {
-			m.setBusy(busyKey, false)
+		}, func(u ggui.UI, err error) {
+			m.setBusy(u, busyKey, false)
 			if err != nil {
-				m.toastError(tr("Could not remove %s", ref), err)
+				m.toastError(u, tr("Could not remove %s", ref), err)
 			} else {
-				m.toastOK(tr("Removed %s", ref), "")
+				m.toastOK(u, tr("Removed %s", ref), "")
 			}
-			m.LoadImages()
-			m.LoadDockerImages()
-			m.LoadDocker()
+			m.LoadImages(u)
+			m.LoadDockerImages(u)
+			m.LoadDocker(u)
 			m.LoadDisk()
 		})
 	})
@@ -457,23 +457,23 @@ func (m *Model) AskRemoveCachedImage(img DockerImageRow) {
 // AskPruneCachedImages prunes dangling images from the unified shared image
 // cache, preferring the Sandbox Engine's prune endpoint
 // (which protects user sandboxes, containers, and builder images) when open.
-func (m *Model) AskPruneCachedImages() {
-	if !ggui.Peek(m.ContainersOpen) {
-		m.AskPruneImages()
+func (m *Model) AskPruneCachedImages(u ggui.UI) {
+	if !u.Peek(m.ContainersOpen) {
+		m.AskPruneImages(u)
 		return
 	}
 	const busyKey = "dimg:prune"
 	if m.isBusy(busyKey) {
 		return
 	}
-	m.Confirm(tr("Remove unused images?"),
+	m.Confirm(u, tr("Remove unused images?"),
 		tr("Dangling images and orphaned layer files are deleted."),
-		tr("Prune images"), func() {
+		tr("Prune images"), func(u ggui.UI) {
 			if m.isBusy(busyKey) {
 				return
 			}
-			m.setBusy(busyKey, true)
-			host := m.dockerBackendHost()
+			m.setBusy(u, busyKey, true)
+			host := compute(func(r ggui.Read) string { return m.dockerBackendHost(r) })
 			var res dockerapi.PruneResult
 			m.async(func(ctx context.Context) error {
 				c, err := dockerapi.New(host)
@@ -485,15 +485,15 @@ func (m *Model) AskPruneCachedImages() {
 				defer cancel()
 				res, err = c.PruneImages(ctx, false)
 				return err
-			}, func(err error) {
-				m.setBusy(busyKey, false)
+			}, func(u ggui.UI, err error) {
+				m.setBusy(u, busyKey, false)
 				if err != nil {
-					m.toastError(tr("Prune failed"), err)
+					m.toastError(u, tr("Prune failed"), err)
 				} else {
-					m.toastOK(tr("Images pruned"), tr("Reclaimed %s.", formatBytes(res.SpaceReclaimed)))
+					m.toastOK(u, tr("Images pruned"), tr("Reclaimed %s.", formatBytes(res.SpaceReclaimed)))
 				}
-				m.LoadDockerImages()
-				m.LoadImages()
+				m.LoadDockerImages(u)
+				m.LoadImages(u)
 				m.LoadDisk()
 			})
 		})
@@ -521,53 +521,53 @@ func RegistryRef(img DockerImageRow) string {
 // (or an active legacy registry:2 sandbox) and pushes it there for the cluster
 // and local tools. When the built-in local registry is turned off, it offers a
 // one-click confirmation to enable it and push immediately.
-func (m *Model) PushToRegistry(img DockerImageRow) {
+func (m *Model) PushToRegistry(u ggui.UI, img DockerImageRow) {
 	if !img.Pullable() {
 		return
 	}
-	if row, ok := m.RecipeSandbox(ggui.Peek(m.Rows), recipes.Registry); ok && row.State.Status.Active() {
+	if row, ok := m.RecipeSandbox(u.Peek(m.Rows), recipes.Registry); ok && row.State.Status.Active() {
 		switch {
 		case row.State.Status == sandbox.Starting:
-			m.Toasts.Push(ui.Toast(tr("The image registry is starting"), tr("Push again once it is ready.")).Info())
+			m.Toasts.Push(u, ui.Toast(tr("The image registry is starting"), tr("Push again once it is ready.")).Info())
 			return
 		case row.State.Paused:
-			m.Offer(tr("Resume the image registry?"),
+			m.Offer(u, tr("Resume the image registry?"),
 				tr("Images reach the cluster through the registry, which is paused. Resume it, then push again."),
-				tr("Resume"), func() { m.ResumeSandbox(row.Spec.ID) })
+				tr("Resume"), func(u ggui.UI) { m.ResumeSandbox(u, row.Spec.ID) })
 			return
 		case row.State.Status == sandbox.Running:
-			m.pushImageToRegistry(img, false)
+			m.pushImageToRegistry(u, img, false)
 			return
 		}
 		return
 	}
 
-	st := ggui.Peek(m.LocalRegistry)
-	mode := ggui.Peek(m.Settings).LocalRegistryMode()
+	st := u.Peek(m.LocalRegistry)
+	mode := u.Peek(m.Settings).LocalRegistryMode()
 	if mode == store.LocalRegistryOff && !st.Running {
-		m.Offer(
+		m.Offer(u,
 			tr("Enable local registry?"),
 			tr("The built-in local registry is turned off. Enable it on %s and push %s now?", recipes.RegistryLocal(), img.Ref()),
 			tr("Enable and push"),
-			func() {
-				m.SetLocalRegistryMode(store.LocalRegistryAuto)
-				m.pushImageToLocalRegistry(img)
+			func(u ggui.UI) {
+				m.SetLocalRegistryMode(u, store.LocalRegistryAuto)
+				m.pushImageToLocalRegistry(u, img)
 			},
 		)
 		return
 	}
-	m.pushImageToLocalRegistry(img)
+	m.pushImageToLocalRegistry(u, img)
 }
 
-func (m *Model) pushImageToLocalRegistry(img DockerImageRow) {
-	m.pushImageToRegistry(img, true)
+func (m *Model) pushImageToLocalRegistry(u ggui.UI, img DockerImageRow) {
+	m.pushImageToRegistry(u, img, true)
 }
 
-func (m *Model) pushImageToRegistry(img DockerImageRow, builtin bool) {
+func (m *Model) pushImageToRegistry(u ggui.UI, img DockerImageRow, builtin bool) {
 	ref := RegistryRef(img)
 	repo, tag := splitRepoTag(ref)
 	title := tr("Pushing %s", img.Ref())
-	toast := m.Toasts.Push(ui.Toast(title, tr("To %s, through the Docker Engine…", recipes.RegistryHost())).Loading())
+	toast := m.Toasts.Push(u, ui.Toast(title, tr("To %s, through the Docker Engine…", recipes.RegistryHost())).Loading())
 	offline := m.Offline
 	if offline && m.dockerBackend == "" {
 		return
@@ -576,14 +576,14 @@ func (m *Model) pushImageToRegistry(img DockerImageRow, builtin bool) {
 	var mu sync.Mutex
 	var last string
 	posted := false
-	show := func() {
+	show := func(u ggui.UI) {
 		mu.Lock()
 		line := last
 		posted = false
 		mu.Unlock()
-		m.Toasts.Update(toast, ui.Toast(title, line).Loading())
+		m.Toasts.Update(u, toast, ui.Toast(title, line).Loading())
 	}
-	host := m.dockerBackendHost()
+	host := compute(func(r ggui.Read) string { return m.dockerBackendHost(r) })
 	m.async(func(ctx context.Context) error {
 		if builtin && !offline {
 			if err := m.ensureLocalRegistryStarted(); err != nil {
@@ -608,21 +608,21 @@ func (m *Model) pushImageToRegistry(img DockerImageRow, builtin bool) {
 				m.post(show)
 			}
 		})
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.Toasts.Update(toast, ui.Toast(tr("Could not push %s", img.Ref()), err.Error()).Error().Duration(10*time.Second))
+			m.Toasts.Update(u, toast, ui.Toast(tr("Could not push %s", img.Ref()), err.Error()).Error().Duration(10*time.Second))
 		} else {
 			done := ui.Toast(tr("Pushed %s", img.Ref()), tr("Pods run it as %s.", ref)).Success().Duration(12 * time.Second)
 			if builtin {
 				done = done.Action(tr("Open Local Registry"), m.OpenRegistry)
 			} else {
-				done = done.Action(tr("Copy reference"), func() { m.Copy(ref, ref) })
+				done = done.Action(tr("Copy reference"), func(u ggui.UI) { m.Copy(u, ref, ref) })
 			}
-			m.Toasts.Update(toast, done)
+			m.Toasts.Update(u, toast, done)
 		}
-		m.LoadDockerImages()
+		m.LoadDockerImages(u)
 		if builtin {
-			m.LoadLocalRegistry()
+			m.LoadLocalRegistry(u)
 		}
 	})
 }

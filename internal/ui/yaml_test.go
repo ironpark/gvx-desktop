@@ -232,14 +232,14 @@ func TestYAMLIndentAfter(t *testing.T) {
 // new line.
 func TestTheYAMLEditorCompletes(t *testing.T) {
 	m, p := bulkTestModel(t, nil, nil)
-	m.OpenApplyYAML()
+	ggui.RunAction(func(u ggui.UI) { m.OpenApplyYAML(u) })
 	frames(p)
 	field, ok := p.Semantics().Find(ggui.RoleTextField, "YAML manifest")
 	if !ok {
 		t.Fatalf("no editor:\n%s", p.Semantics())
 	}
 	p.Click(ggui.Pt(field.Rect.Origin.X+20, field.Rect.Origin.Y+20))
-	text := func() string { return ggui.Peek(m.ApplyYAMLText) }
+	text := func() string { return snapshot(m.ApplyYAMLText) }
 	typed := func(s string) {
 		t.Helper()
 		p.Text(s)
@@ -286,12 +286,12 @@ func TestTheYAMLEditorCompletes(t *testing.T) {
 	}
 	p.Key("escape")
 	frames(p)
-	if shows(p, "strategy") || !ggui.Peek(m.ApplyYAMLOpen) {
-		t.Errorf("Escape should put the offer away and keep the dialog: open %v", ggui.Peek(m.ApplyYAMLOpen))
+	if shows(p, "strategy") || !snapshot(m.ApplyYAMLOpen) {
+		t.Errorf("Escape should put the offer away and keep the dialog: open %v", snapshot(m.ApplyYAMLOpen))
 	}
 	p.Key("escape")
 	frames(p)
-	if ggui.Peek(m.ApplyYAMLOpen) {
+	if snapshot(m.ApplyYAMLOpen) {
 		t.Error("Escape with nothing offered should close the dialog")
 	}
 }

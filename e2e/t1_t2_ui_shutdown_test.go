@@ -55,16 +55,14 @@ func e2e3UINewProbe(t *testing.T, dataDir string, mgr *ext.Manager, size ggui.Si
 	}
 	var m *ui.Model
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.Provide(ggui.ReducedMotionKey, true, ui.Build(m))
+		return testTheme(ggui.Provide(ggui.ReducedMotionKey, true, ui.Build(m)))
 	}, size)
 	p.Setup(func() {
-		preset := uitheme.Preset{Base: uitheme.BaseZinc, Accent: uitheme.AccentBlue}
-		uitheme.Bind(ggui.Const(false), preset.Dark(), preset.Light())
 		m = ui.NewModel(st, dataDir)
 		m.Offline = true
 		m.Attach(p)
 		if mgr != nil {
-			m.SetExtensionManager(mgr)
+			ggui.RunAction(func(u ggui.UI) { m.SetExtensionManager(u, mgr) })
 		}
 		if setupFn != nil {
 			setupFn(m)
@@ -83,13 +81,16 @@ func e2e3UINewBlockProbe(t *testing.T, wFn func() ggui.Widget, size ggui.Size) *
 	ui.SetLanguage(ui.LangEnglish)
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.Provide(ggui.ReducedMotionKey, true, wFn())
+		return testTheme(ggui.Provide(ggui.ReducedMotionKey, true, wFn()))
 	}, size)
-	p.Setup(func() {
-		preset := uitheme.Preset{Base: uitheme.BaseZinc, Accent: uitheme.AccentBlue}
-		uitheme.Bind(ggui.Const(false), preset.Dark(), preset.Light())
-	})
 	return p
+}
+
+// testTheme is child in the light theme these tests have always been drawn
+// in.
+func testTheme(child ggui.Widget) ggui.Widget {
+	preset := uitheme.Preset{Base: uitheme.BaseZinc, Accent: uitheme.AccentBlue}
+	return uitheme.ProvideStatic(preset.Light(), child)
 }
 
 func e2e3UISettle(t *testing.T, p *ggui.Probe, cond func() bool, what string) {
@@ -153,7 +154,7 @@ func e2e3UITapSem(t *testing.T, p *ggui.Probe, role ggui.Role, nameSubstr string
 		p.Click(center)
 		return
 	}
-	p.PerformAction(n.ID, ggui.Action{Kind: ggui.ActionPress})
+	p.PerformAction(n.ID, ggui.SemanticsAction{Kind: ggui.ActionPress})
 }
 
 func e2e3UISetTextSem(t *testing.T, p *ggui.Probe, nameSubstr, value string) {
@@ -163,11 +164,11 @@ func e2e3UISetTextSem(t *testing.T, p *ggui.Probe, nameSubstr, value string) {
 	if !ok {
 		t.Fatalf("missing text field %q\n%s", nameSubstr, sem)
 	}
-	p.PerformAction(n.ID, ggui.Action{Kind: ggui.ActionFocus})
+	p.PerformAction(n.ID, ggui.SemanticsAction{Kind: ggui.ActionFocus})
 	if !n.Offscreen && n.Rect.Size.W > 0 && n.Rect.Size.H > 0 {
 		p.Click(ggui.Pt(n.Rect.Origin.X+n.Rect.Size.W/2, n.Rect.Origin.Y+n.Rect.Size.H/2))
 	}
-	p.PerformAction(n.ID, ggui.Action{Kind: ggui.ActionSetValue, Text: value})
+	p.PerformAction(n.ID, ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: value})
 	p.Frame()
 }
 
@@ -534,7 +535,7 @@ func main() {
 	defer p.Close()
 	p.Frame()
 
-	m.Go(ui.ExtensionPage("f21-all35", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.ExtensionPage("f21-all35", "main")) })
 	e2e3UISettle(t, p, func() bool {
 		return e2e3UISemHasText(p.Semantics(), "CardContent")
 	}, "all-35-kinds ExtensionPage render")
@@ -607,7 +608,7 @@ func main() {
 		}
 	})
 
-	m.Go(ui.ExtensionPage("f21-pw", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.ExtensionPage("f21-pw", "main")) })
 	e2e3UISettle(t, p, func() bool {
 		return e2e3UISemHasText(p.Semantics(), "SaveToken")
 	}, "password view ready")
@@ -703,7 +704,7 @@ title = "Bump Tick"
 	defer p.Close()
 	p.Frame()
 
-	m.Go(ui.ExtensionPage("f21-form-keep", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.ExtensionPage("f21-form-keep", "main")) })
 	e2e3UISettle(t, p, func() bool {
 		return e2e3UISemHasText(p.Semantics(), "tick-0")
 	}, "initial form render")
@@ -714,9 +715,9 @@ title = "Bump Tick"
 	e2e3UITapSem(t, p, ggui.RoleCheckbox, "CheckField")
 	e2e3UITapSem(t, p, ggui.RoleTab, "TabB")
 	if selNode, ok := e2e3UIFindSemNode(p.Semantics(), ggui.RoleSelect, ""); ok {
-		p.PerformAction(selNode.ID, ggui.Action{Kind: ggui.ActionSetValue, Text: "beta"})
+		p.PerformAction(selNode.ID, ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "beta"})
 	} else if selNode, ok := e2e3UIFindSemNode(p.Semantics(), ggui.RoleCombobox, ""); ok {
-		p.PerformAction(selNode.ID, ggui.Action{Kind: ggui.ActionSetValue, Text: "beta"})
+		p.PerformAction(selNode.ID, ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "beta"})
 	}
 	p.Frame()
 
@@ -817,7 +818,7 @@ title = "Reset Given"
 	defer p.Close()
 	p.Frame()
 
-	m.Go(ui.ExtensionPage("f21-form-overwrite", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.ExtensionPage("f21-form-overwrite", "main")) })
 	e2e3UISettle(t, p, func() bool {
 		n, ok := e2e3UIFindSemNode(p.Semantics(), ggui.RoleTextField, "ConfigValue")
 		return ok && n.Value == "v1"
@@ -883,7 +884,7 @@ chrome = "toolbar"
 	defer p.Close()
 	p.Frame()
 
-	m.Go(ui.ExtensionPage("f21-toolbar", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.ExtensionPage("f21-toolbar", "main")) })
 	e2e3UISettle(t, p, func() bool {
 		return e2e3UISemHasText(p.Semantics(), "ToolbarActionBtn") && e2e3UISemHasText(p.Semantics(), "BodyAreaMarker")
 	}, "toolbar view rendered")
@@ -981,7 +982,7 @@ func main() {
 	defer p.Close()
 	p.Frame()
 
-	m.Go(ui.ExtensionPage("acme-demo", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.ExtensionPage("acme-demo", "main")) })
 	e2e3UISettle(t, p, func() bool {
 		return e2e3UISemHasText(p.Semantics(), "Confirm Action")
 	}, "dialog rendered")
@@ -1054,7 +1055,7 @@ title = "Append Log"
 	defer p.Close()
 	p.Frame()
 
-	m.Go(ui.ExtensionPage("f21-split", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.ExtensionPage("f21-split", "main")) })
 	e2e3UISettle(t, p, func() bool {
 		return e2e3UISemHasText(p.Semantics(), "LeftAutoPane") && e2e3UISemHasText(p.Semantics(), "follow-line-2")
 	}, "auto split + scroll follow initial render")
@@ -1187,7 +1188,7 @@ func main() {
 	defer p.Close()
 	p.Frame()
 
-	m.Go(ui.ExtensionPage("f21-bad-sse", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.ExtensionPage("f21-bad-sse", "main")) })
 	e2e3UISettle(t, p, func() bool {
 		sem := p.Semantics()
 		return e2e3UISemHasText(sem, "Reload") || e2e3UISemHasText(sem, "invalid") || e2e3UISemHasText(sem, "error") || e2e3UISemHasText(sem, "failed")
@@ -1260,17 +1261,17 @@ func main() {
 	defer p.Close()
 	p.Frame()
 
-	m.Go(ui.ExtensionPage("f21-locals", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.ExtensionPage("f21-locals", "main")) })
 	e2e3UISettle(t, p, func() bool {
 		return e2e3UISemHasText(p.Semantics(), "GoSubmit")
 	}, "locals/graph/dag view ready")
 
 	// Interact with collapsible, tree_item, and real input field.
 	if colNode, ok := e2e3UIFindSemNode(p.Semantics(), "", "LocalCollapsible"); ok {
-		p.PerformAction(colNode.ID, ggui.Action{Kind: ggui.ActionExpand})
+		p.PerformAction(colNode.ID, ggui.SemanticsAction{Kind: ggui.ActionExpand})
 	}
 	if tiNode, ok := e2e3UIFindSemNode(p.Semantics(), ggui.RoleTreeItem, "LocalTreeItem"); ok {
-		p.PerformAction(tiNode.ID, ggui.Action{Kind: ggui.ActionPress})
+		p.PerformAction(tiNode.ID, ggui.SemanticsAction{Kind: ggui.ActionPress})
 	}
 	e2e3UISetTextSem(t, p, "QueryInput", "search-term")
 	e2e3UITapSem(t, p, ggui.RoleButton, "GoSubmit")
@@ -1351,7 +1352,7 @@ icon = "terminal"
 
 	e2e3UITapSem(t, p, ggui.RoleTab, "Runner Logs")
 	e2e3UISettle(t, p, func() bool {
-		return ggui.Peek(m.Page) == ui.ExtensionPage("f22-sidebar", "logs") &&
+		return p.Read(m.Page) == ui.ExtensionPage("f22-sidebar", "logs") &&
 			e2e3UISemHasText(p.Semantics(), "LogsViewBody")
 	}, "tapping sidebar view navigated to ext:f22-sidebar/logs")
 }
@@ -1442,7 +1443,7 @@ func main() {
 	if route != "ext:f22-chrome/main" {
 		t.Fatalf("ExtensionPage = %q, want ext:f22-chrome/main", route)
 	}
-	m.Go(route)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, route) })
 
 	e2e3UISettle(t, p, func() bool {
 		sem := p.Semantics()
@@ -1505,14 +1506,14 @@ func main() {
 	p.Frame()
 
 	// Verify waiting state card.
-	m.Go(ui.ExtensionPage("f22-wait", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.ExtensionPage("f22-wait", "main")) })
 	e2e3UISettle(t, p, func() bool {
 		sem := p.Semantics()
 		return e2e3UISemHasText(sem, "Allow") || e2e3UISemHasText(sem, "waiting") || e2e3UISemHasText(sem, "Waiting")
 	}, "waiting state card rendered")
 
 	// Verify disabled state card.
-	m.Go(ui.ExtensionPage("f22-dis", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.ExtensionPage("f22-dis", "main")) })
 	e2e3UISettle(t, p, func() bool {
 		sem := p.Semantics()
 		return e2e3UISemHasText(sem, "Enable") && (e2e3UISemHasText(sem, "disabled") || e2e3UISemHasText(sem, "Disabled"))
@@ -1520,7 +1521,7 @@ func main() {
 
 	// Verify failed state card.
 	e2e3UIWaitExtState(t, mgr, "f22-fail", ext.StateFailed, 8*time.Second)
-	m.Go(ui.ExtensionPage("f22-fail", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.ExtensionPage("f22-fail", "main")) })
 	e2e3UISettle(t, p, func() bool {
 		sem := p.Semantics()
 		return (e2e3UISemHasText(sem, "failed") || e2e3UISemHasText(sem, "Failed")) &&
@@ -1552,7 +1553,7 @@ func main() {
 	buildM, buildP := e2e3UINewProbe(t, buildDataDir, buildMgr, ggui.Sz(1280, 840), nil)
 	defer buildP.Close()
 	buildP.Frame()
-	buildM.Go(ui.ExtensionPage("f22-build", "main"))
+	ggui.RunAction(func(u ggui.UI) { buildM.Go(u, ui.ExtensionPage("f22-build", "main")) })
 
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -1617,8 +1618,8 @@ path = "/ui"
 	}
 
 	m, p := e2e3UINewProbe(t, h.DataDir, mgr, ggui.Sz(1280, 840), func(mod *ui.Model) {
-		mod.SetLocalProxyPorts(httpPort, httpsPort)
-		mod.SetLocalProxy(true)
+		ggui.RunAction(func(u ggui.UI) { mod.SetLocalProxyPorts(u, httpPort, httpsPort) })
+		ggui.RunAction(func(u ggui.UI) { mod.SetLocalProxy(u, true) })
 	})
 	defer m.CloseLocalProxy()
 	defer p.Close()
@@ -1637,7 +1638,7 @@ path = "/ui"
 		t.Fatalf("expected LocalProxyRoutes() to contain %q, got %+v", wantHost, routes)
 	}
 
-	m.Go(ui.ExtensionPage("f22-webui", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.ExtensionPage("f22-webui", "main")) })
 	e2e3UISettle(t, p, func() bool {
 		return e2e3UISemHasText(p.Semantics(), "Open in Browser")
 	}, "Open in Browser button visible on PageExtension")
@@ -1721,7 +1722,7 @@ func TestF22_T2_NonRunningStatesShowCardNotCrashedView(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	m.Go(ui.ExtensionPage("f22-crash3", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.ExtensionPage("f22-crash3", "main")) })
 	e2e3UISettle(t, p, func() bool {
 		sem := p.Semantics()
 		return e2e3UISemHasText(sem, "Crash3 Ext") && (e2e3UISemHasText(sem, "failed") || e2e3UISemHasText(sem, "Failed"))
@@ -1763,7 +1764,7 @@ func main() {
 	defer p.Close()
 	p.Frame()
 
-	m.Go(ui.ExtensionPage("f22-noproxy", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.ExtensionPage("f22-noproxy", "main")) })
 	e2e3UISettle(t, p, func() bool {
 		return e2e3UISemHasText(p.Semantics(), "NoProxyBody")
 	}, "view without localproxy rendered")
@@ -1789,7 +1790,7 @@ path = "/ui"
 		}
 	}
 
-	m.Go(ui.ExtensionPage("f22-noproxy-revoked", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.ExtensionPage("f22-noproxy-revoked", "main")) })
 	e2e3UISettle(t, p, func() bool {
 		sem := p.Semantics()
 		return e2e3UISemHasText(sem, "Allow") || e2e3UISemHasText(sem, "waiting") || e2e3UISemHasText(sem, "Waiting")
@@ -1835,7 +1836,7 @@ func main() {
 	defer p.Close()
 	p.Frame()
 
-	m.Go(ui.ExtensionPage("f22-dev-badge", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.ExtensionPage("f22-dev-badge", "main")) })
 	e2e3UISettle(t, p, func() bool {
 		sem := p.Semantics()
 		return e2e3UISemHasText(sem, "UnsandboxedBody") &&
@@ -1920,14 +1921,14 @@ func main() {
 	p.Frame()
 
 	filesDir := filepath.Join(h.DataDir, "extension-data", "f22-sse-cancel", "files")
-	m.Go(ui.ExtensionPage("f22-sse-cancel", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.ExtensionPage("f22-sse-cancel", "main")) })
 	e2e3UISettle(t, p, func() bool {
 		_, err := os.Stat(filepath.Join(filesDir, "sse_opened.txt"))
 		return err == nil && e2e3UISemHasText(p.Semantics(), "TrackedSSEView")
 	}, "SSE stream opened")
 
 	// Navigate away from PageExtension -> SSE context must cancel promptly.
-	m.Go(ui.PageDashboard)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.PageDashboard) })
 	e2e3UISettle(t, p, func() bool {
 		_, err := os.Stat(filepath.Join(filesDir, "sse_closed.txt"))
 		return err == nil
@@ -1976,8 +1977,8 @@ title = "Acme: Sync Now"
 	defer p.Close()
 	p.Frame()
 
-	m.PaletteQuery.Set("")
-	m.PaletteOpen.Set(true)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteQuery, "") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
 	e2e3UISettle(t, p, func() bool {
 		return e2e3UISemHasText(p.Semantics(), "Acme: Sync Now")
 	}, "extension command visible in ⌘K palette")
@@ -2021,7 +2022,7 @@ func main() {
 	defer p.Close()
 	p.Frame()
 
-	m.Go(ui.PageExtensions)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.PageExtensions) })
 	e2e3UISettle(t, p, func() bool {
 		sem := p.Semantics()
 		return e2e3UISemHasText(sem, "Extensions") &&
@@ -2050,7 +2051,7 @@ func TestF23_T1_SettingsInstallAndAllowAndBuildTriggers(t *testing.T) {
 
 	m, p := e2e3UINewProbe(t, h.DataDir, mgr, ggui.Sz(1280, 840), nil)
 	defer p.Close()
-	m.Go(ui.PageExtensions)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.PageExtensions) })
 	p.Frame()
 
 	// 1. InstallLocal -> waiting -> AllowAndBuild -> ImageBuilder invoked.
@@ -2182,7 +2183,7 @@ run_mode     = { type = "select", label = "Run Mode", options = ["fast", "safe"]
 	defer p.Close()
 	p.Frame()
 
-	m.Go(ui.PageExtensions)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.PageExtensions) })
 	e2e3UISettle(t, p, func() bool {
 		sem := p.Semantics()
 		return e2e3UISemHasText(sem, "Endpoint URL") &&
@@ -2274,7 +2275,7 @@ func main() {
 
 	m, p := e2e3UINewProbe(t, h.DataDir, mgr, ggui.Sz(1280, 840), nil)
 	defer p.Close()
-	m.Go(ui.PageExtensions)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.PageExtensions) })
 	e2e3UISettle(t, p, func() bool {
 		return e2e3UISemHasText(p.Semantics(), "Developer Mode") || e2e3UISemHasText(p.Semantics(), "Developer mode")
 	}, "Developer Mode toggle visible on Extensions page")
@@ -2358,8 +2359,8 @@ title = "Waiting: HiddenCmd"
 	defer p.Close()
 	p.Frame()
 
-	m.PaletteQuery.Set("")
-	m.PaletteOpen.Set(true)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteQuery, "") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
 	e2e3UISettle(t, p, func() bool {
 		return e2e3UISemHasText(p.Semantics(), "Runnable: ActiveCmd")
 	}, "running extension command in palette")
@@ -2383,7 +2384,7 @@ func TestF23_T2_KeychainFileFallbackNoticeShown(t *testing.T) {
 
 	m, p := e2e3UINewProbe(t, h.DataDir, mgr, ggui.Sz(1280, 840), nil)
 	defer p.Close()
-	m.Go(ui.PageExtensions)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.PageExtensions) })
 	e2e3UISettle(t, p, func() bool {
 		sem := p.Semantics()
 		return e2e3UISemHasText(sem, "Secret Service unavailable") ||
@@ -2422,7 +2423,7 @@ github_pat = { type = "secret", label = "GitHub Token", description = "Personal 
 
 	m, p := e2e3UINewProbe(t, h.DataDir, mgr, ggui.Sz(1280, 840), nil)
 	defer p.Close()
-	m.Go(ui.PageExtensions)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.PageExtensions) })
 	e2e3UISettle(t, p, func() bool {
 		return e2e3UISemHasText(p.Semantics(), "GitHub Token")
 	}, "secret setting row rendered on Extensions page")
@@ -2459,7 +2460,7 @@ func TestF23_T2_DeveloperModeOffBlocksBinaryExtension(t *testing.T) {
 
 	m, p := e2e3UINewProbe(t, h.DataDir, mgr, ggui.Sz(1280, 840), nil)
 	defer p.Close()
-	m.Go(ui.ExtensionPage("f23-dev-blocked", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ui.ExtensionPage("f23-dev-blocked", "main")) })
 	e2e3UISettle(t, p, func() bool {
 		sem := p.Semantics()
 		return e2e3UISemHasText(sem, "Developer") || e2e3UISemHasText(sem, "Blocked Binary")
@@ -2874,7 +2875,7 @@ func TestF24_T1_CloseExtensionsIdempotentAndNilSafe(t *testing.T) {
 	mNil, pNil := e2e3UINewProbe(t, dir1, nil, ggui.Sz(800, 600), nil)
 	defer pNil.Close()
 	pNil.Frame()
-	mNil.SetExtensionManager(nil)
+	ggui.RunAction(func(u ggui.UI) { mNil.SetExtensionManager(u, nil) })
 	mNil.CloseExtensions(8 * time.Second)
 	mNil.CloseExtensions(8 * time.Second)
 

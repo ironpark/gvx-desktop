@@ -48,7 +48,9 @@ func launch(t *testing.T, st store.Store, rungvPath string) (*Model, *ggui.Probe
 		m.Offline = true
 		m.Attach(p)
 		m.client = &rungv.Client{Path: rungvPath}
-		m.Engine.Set(Engine{Path: rungvPath, Checked: true, Info: rungv.Info{AvailableBackends: []string{"fake"}}})
+		ggui.RunAction(func(u ggui.UI) {
+			u.Set(m.Engine, Engine{Path: rungvPath, Checked: true, Info: rungv.Info{AvailableBackends: []string{"fake"}}})
+		})
 	})
 	t.Cleanup(func() {
 		m.Supervisor().StopAll(5 * time.Second)
@@ -58,7 +60,7 @@ func launch(t *testing.T, st store.Store, rungvPath string) (*Model, *ggui.Probe
 	return m, p
 }
 
-func resumed(m *Model) []string { return ggui.Peek(m.Settings).Resume }
+func resumed(m *Model) []string { return snapshot(m.Settings).Resume }
 
 // The cluster the user left running starts again with the app, and one the
 // user stopped does not. Quitting, which stops it, leaves it to start
@@ -74,15 +76,15 @@ func TestResumeTheEngine(t *testing.T) {
 	}
 
 	m, p := launch(t, st, rungvPath)
-	m.CreateFromRecipe(recipes.Kubernetes)
-	engine, _ := m.RecipeSandbox(ggui.Peek(m.Rows), recipes.Kubernetes)
+	ggui.RunAction(func(u ggui.UI) { m.CreateFromRecipe(u, recipes.Kubernetes) })
+	engine, _ := m.RecipeSandbox(snapshot(m.Rows), recipes.Kubernetes)
 	id := engine.Spec.ID
 	until(t, p, "the engine to be ready", func() bool { return m.sup.State(id).Status == sandbox.Running })
 	if !slices.Equal(resumed(m), []string{id}) {
 		t.Fatalf("started by the user: remembered %v", resumed(m))
 	}
 	// Any other sandbox is the user's to set to start with the app.
-	m.StartSandbox(web.ID)
+	ggui.RunAction(func(u ggui.UI) { m.StartSandbox(u, web.ID) })
 	if slices.Contains(resumed(m), web.ID) {
 		t.Error("a sandbox of no recipe was remembered")
 	}
@@ -91,7 +93,7 @@ func TestResumeTheEngine(t *testing.T) {
 	m.RestartSandbox(id)
 	until(t, p, "the restart", func() bool { st := m.sup.State(id); return st.Status == sandbox.Running && st.PID != 0 })
 	quit := false
-	m.StopAllAndThen(func() { quit = true })
+	ggui.RunAction(func(u ggui.UI) { m.StopAllAndThen(u, func() { quit = true }) })
 	until(t, p, "the quit", func() bool { return quit })
 	if !slices.Equal(resumed(m), []string{id}) {
 		t.Fatalf("after quitting: remembered %v", resumed(m))
@@ -99,10 +101,10 @@ func TestResumeTheEngine(t *testing.T) {
 
 	// The next launch starts it once rungv is ready.
 	m, p = launch(t, st, rungvPath)
-	if got := launchStarts(ggui.Peek(m.Specs), resumed(m)); !slices.Equal(got, []string{id}) {
+	if got := launchStarts(snapshot(m.Specs), resumed(m)); !slices.Equal(got, []string{id}) {
 		t.Fatalf("starts %v at launch", got)
 	}
-	m.startWithApp()
+	ggui.RunAction(func(u ggui.UI) { m.startWithApp(u) })
 	until(t, p, "the engine to start again", func() bool { return m.sup.State(id).Status == sandbox.Running })
 	if m.sup.State(web.ID).Status.Active() {
 		t.Error("the other sandbox started too")
@@ -112,28 +114,28 @@ func TestResumeTheEngine(t *testing.T) {
 	proc, _ := os.FindProcess(m.sup.State(id).PID)
 	proc.Kill()
 	// The model hears of it, and tells of it, on the UI thread.
-	until(t, p, "the end to be told", func() bool { return ggui.Peek(m.States)[id].Status == sandbox.Failed })
+	until(t, p, "the end to be told", func() bool { return snapshot(m.States)[id].Status == sandbox.Failed })
 	if !slices.Equal(resumed(m), []string{id}) {
 		t.Errorf("ended after it was up: remembered %v", resumed(m))
 	}
 
 	// The user stops it: forgotten, and not started at the next launch.
-	m.StartSandbox(id)
+	ggui.RunAction(func(u ggui.UI) { m.StartSandbox(u, id) })
 	until(t, p, "the engine to start", func() bool { return m.sup.State(id).Status == sandbox.Running })
-	m.StopSandbox(id)
+	ggui.RunAction(func(u ggui.UI) { m.StopSandbox(u, id) })
 	if len(resumed(m)) != 0 {
 		t.Fatalf("stopped by the user: remembered %v", resumed(m))
 	}
 	until(t, p, "the engine to stop", func() bool { return !m.sup.State(id).Status.Active() })
 	m, p = launch(t, st, rungvPath)
-	if got := launchStarts(ggui.Peek(m.Specs), resumed(m)); len(got) != 0 {
+	if got := launchStarts(snapshot(m.Specs), resumed(m)); len(got) != 0 {
 		t.Errorf("starts %v at launch after the user stopped it", got)
 	}
 
 	// The user's Stop All forgets it as well.
-	m.StartSandbox(id)
+	ggui.RunAction(func(u ggui.UI) { m.StartSandbox(u, id) })
 	until(t, p, "the engine to start", func() bool { return m.sup.State(id).Status == sandbox.Running })
-	m.StopAll()
+	ggui.RunAction(func(u ggui.UI) { m.StopAll(u) })
 	if len(resumed(m)) != 0 {
 		t.Errorf("after Stop All: remembered %v", resumed(m))
 	}
@@ -142,7 +144,7 @@ func TestResumeTheEngine(t *testing.T) {
 	// One that fails before it is ever up is forgotten, so as not to fail
 	// at every launch.
 	fail(true)
-	m.StartSandbox(id)
+	ggui.RunAction(func(u ggui.UI) { m.StartSandbox(u, id) })
 	if !slices.Equal(resumed(m), []string{id}) {
 		t.Fatalf("started: remembered %v", resumed(m))
 	}
@@ -153,8 +155,8 @@ func TestResumeTheEngine(t *testing.T) {
 	// A sandbox the Docker Engine recipe left behind is the user's own now:
 	// not remembered, and not started at a launch for having been.
 	dind := dindSandbox()
-	m.saveSpecs(append(slices.Clone(ggui.Peek(m.Specs)), dind))
-	m.StartSandbox(dind.ID)
+	ggui.RunAction(func(u ggui.UI) { m.saveSpecs(u, append(slices.Clone(snapshot(m.Specs)), dind)) })
+	ggui.RunAction(func(u ggui.UI) { m.StartSandbox(u, dind.ID) })
 	if slices.Contains(resumed(m), dind.ID) {
 		t.Error("the old engine's sandbox was remembered")
 	}
@@ -164,13 +166,13 @@ func TestResumeTheEngine(t *testing.T) {
 
 	// The registry's recipe is remembered as well, and a deleted sandbox is
 	// forgotten.
-	m.CreateFromRecipe(recipes.Registry)
-	reg, _ := m.RecipeSandbox(ggui.Peek(m.Rows), recipes.Registry)
+	ggui.RunAction(func(u ggui.UI) { m.CreateFromRecipe(u, recipes.Registry) })
+	reg, _ := m.RecipeSandbox(snapshot(m.Rows), recipes.Registry)
 	if !slices.Contains(resumed(m), reg.Spec.ID) {
 		t.Errorf("the registry started: remembered %v", resumed(m))
 	}
-	m.AskDelete(reg.Spec.ID)
-	m.RunConfirmed()
+	ggui.RunAction(func(u ggui.UI) { m.AskDelete(u, reg.Spec.ID) })
+	ggui.RunAction(func(u ggui.UI) { m.RunConfirmed(u) })
 	until(t, p, "the delete", func() bool { _, ok := m.spec(reg.Spec.ID); return !ok })
 	if slices.Contains(resumed(m), reg.Spec.ID) {
 		t.Errorf("deleted: remembered %v", resumed(m))
@@ -183,13 +185,13 @@ func TestQuitAskedAgainWhileQuitting(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	rungvPath, _ := fakeRungv(t)
 	m, p := launch(t, store.Store{Dir: t.TempDir()}, rungvPath)
-	m.CreateFromRecipe(recipes.Kubernetes)
-	engine, _ := m.RecipeSandbox(ggui.Peek(m.Rows), recipes.Kubernetes)
+	ggui.RunAction(func(u ggui.UI) { m.CreateFromRecipe(u, recipes.Kubernetes) })
+	engine, _ := m.RecipeSandbox(snapshot(m.Rows), recipes.Kubernetes)
 	until(t, p, "the engine to be ready", func() bool { return m.sup.State(engine.Spec.ID).Status == sandbox.Running })
 
 	first, again := 0, 0
-	m.StopAllAndThen(func() { first++ })
-	m.StopAllAndThen(func() { again++ })
+	ggui.RunAction(func(u ggui.UI) { m.StopAllAndThen(u, func() { first++ }) })
+	ggui.RunAction(func(u ggui.UI) { m.StopAllAndThen(u, func() { again++ }) })
 	until(t, p, "the quit", func() bool { return first > 0 })
 	for deadline := time.Now().Add(300 * time.Millisecond); time.Now().Before(deadline); {
 		time.Sleep(5 * time.Millisecond)

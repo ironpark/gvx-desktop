@@ -4,7 +4,9 @@ import (
 	"image/color"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/layout"
 	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/widget"
 )
 
 // panelVar is the theme's color of the panel a page is set into.
@@ -57,34 +59,36 @@ var (
 // its space, not raised surfaces.
 func Themes() (dark, light *uitheme.Theme) {
 	preset := uitheme.Preset{Base: uitheme.BaseZinc, Accent: uitheme.AccentBlue}
-	compact := func(t *uitheme.Theme) {
+	compact := func(t *uitheme.Tokens) {
 		t.Text.Size, t.Text.LineHeight = 13, 18.0/13
 		t.Heading.Size, t.Heading.LineHeight = 14, 20.0/14
 		t.ButtonPad, t.FieldPad = ggui.Insets(5, 12), ggui.Insets(5, 10)
-		t.Radius = 7
+		t.Radius = layout.Px(7)
 		t.Primary, t.PrimaryFg = rgb(0x2563eb), rgb(0xffffff)
 		t.PrimaryHover = rgb(0x1d4ed8)
 		t.SidebarPrimary = rgb(0x3b82f6)
 	}
-	dark = preset.Dark().Clone()
-	compact(dark)
-	dark.Sidebar = rgb(0x09090b)
-	dark.Bg, dark.Card, dark.Popover = rgb(0x0e0e11), rgb(0x0e0e11), rgb(0x121214)
-	dark.Border, dark.SidebarBorder, dark.InputBorder = rgb(0x1f1f23), rgb(0x1f1f23), rgb(0x2a2a2f)
-	dark.Muted, dark.Accent, dark.SidebarAccent = rgb(0x18181b), rgb(0x18181b), rgb(0x18181b)
-	dark.Secondary = rgb(0x1f1f23)
-	dark.MutedFg = rgb(0xa1a1aa)
+	dark = preset.Dark().Derive(func(t *uitheme.Tokens) {
+		compact(t)
+		t.Sidebar = rgb(0x09090b)
+		t.Bg, t.Card, t.Popover = rgb(0x0e0e11), rgb(0x0e0e11), rgb(0x121214)
+		t.Border, t.SidebarBorder, t.InputBorder = rgb(0x1f1f23), rgb(0x1f1f23), rgb(0x2a2a2f)
+		t.Muted, t.Accent, t.SidebarAccent = rgb(0x18181b), rgb(0x18181b), rgb(0x18181b)
+		t.Secondary = rgb(0x1f1f23)
+		t.MutedFg = rgb(0xa1a1aa)
+	})
 	dark = dark.SetColor(panelVar, rgb(0x0e0e11)).
 		SetColor(dimVar, rgb(0x8e8e98)).
 		SetColor(sheetVar, rgb(0x121214)).
 		SetColor(strongVar, rgb(0x3f3f46))
-	light = preset.Light().Clone()
-	compact(light)
-	light.Sidebar = rgb(0xf4f4f5)
-	light.Bg, light.Card, light.Popover = rgb(0xffffff), rgb(0xffffff), rgb(0xffffff)
-	light.Border, light.SidebarBorder, light.InputBorder = rgb(0xe9e9ec), rgb(0xe9e9ec), rgb(0xd4d4d8)
-	light.Muted, light.Accent, light.SidebarAccent = rgb(0xf4f4f5), rgb(0xf1f1f3), rgb(0xe8e8eb)
-	light.MutedFg = rgb(0x63636b)
+	light = preset.Light().Derive(func(t *uitheme.Tokens) {
+		compact(t)
+		t.Sidebar = rgb(0xf4f4f5)
+		t.Bg, t.Card, t.Popover = rgb(0xffffff), rgb(0xffffff), rgb(0xffffff)
+		t.Border, t.SidebarBorder, t.InputBorder = rgb(0xe9e9ec), rgb(0xe9e9ec), rgb(0xd4d4d8)
+		t.Muted, t.Accent, t.SidebarAccent = rgb(0xf4f4f5), rgb(0xf1f1f3), rgb(0xe8e8eb)
+		t.MutedFg = rgb(0x63636b)
+	})
 	light = light.SetColor(panelVar, rgb(0xffffff)).
 		SetColor(dimVar, rgb(0x7c7c85)).
 		SetColor(sheetVar, rgb(0xffffff)).
@@ -115,16 +119,23 @@ const (
 // beside it; a strip of the chrome runs along its other two edges, so the
 // chrome frames it all the way around.
 type insetPanelWidget struct {
-	child ggui.Widget
+	child ggui.ChildSlot
 }
 
 // insetPanel sets child into the chrome as the page's panel.
-func insetPanel(child ggui.Widget) ggui.Widget { return &insetPanelWidget{child: child} }
+func insetPanel(child ggui.Widget) ggui.Widget {
+	return ggui.Custom(func(m *ggui.Mount) *insetPanelWidget {
+		// What the page paints to its edges keeps inside the corners.
+		return &insetPanelWidget{child: m.Slot(widget.ClipRoundRect(child, panelRadius))}
+	})
+}
 
-// Layout implements ggui.Widget.
-func (p *insetPanelWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+// Layout implements ggui.CustomNode.
+func (p *insetPanelWidget) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+	lc.Present()
 	size := ggui.Sz(c.MaxW, c.MaxH)
-	p.child.Layout(ggui.Tight(p.inner(size)), env)
+	lc.Measure(p.child, ggui.Tight(p.inner(size)))
+	lc.Place(p.child, ggui.Point{})
 	return size
 }
 
@@ -133,11 +144,14 @@ func (p *insetPanelWidget) inner(size ggui.Size) ggui.Size {
 	return ggui.Sz(max(0, size.W-panelGap), max(0, size.H-panelGap))
 }
 
-// Paint implements ggui.Widget.
-func (p *insetPanelWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+// Paint implements ggui.CustomNode.
+func (p *insetPanelWidget) Paint(pc *ggui.Paint) {
+	dst, r := pc.Canvas(), pc.Rect()
 	in := ggui.Rct(r.Origin, p.inner(r.Size))
-	dst.FillRoundRect(in, panelRadius, colorPanel)
-	// What the page paints to its edges keeps inside the corners.
-	dst.ClipRoundRect(in, panelRadius, func(dst *ggui.Canvas) { dst.Paint(p.child, in) })
-	dst.StrokeRoundRect(in, panelRadius, 1, colorBorder)
+	// A color of the theme is the theme's here only once it is asked of
+	// the panel's own environment: drawn as it is, it is the default's.
+	env := pc.Env()
+	dst.FillRoundRect(in, panelRadius, ggui.ResolveColor(colorPanel, env))
+	pc.Child(p.child)
+	dst.StrokeRoundRect(in, panelRadius, 1, ggui.ResolveColor(colorBorder, env))
 }

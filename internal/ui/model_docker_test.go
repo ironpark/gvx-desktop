@@ -31,19 +31,19 @@ func TestSetDockerAPIUpdatesSettingOnly(t *testing.T) {
 	if got, want := m.DockerHost(), recipes.DefaultDockerAPI().Host(); got != want {
 		t.Fatalf("with no engine and no setting: %q, want %q", got, want)
 	}
-	m.SetDockerAPI(recipes.DockerAPI{TCP: true, Port: 23750})
+	ggui.RunAction(func(u ggui.UI) { m.SetDockerAPI(u, recipes.DockerAPI{TCP: true, Port: 23750}) })
 	p.Frame()
 	if got := m.DockerHost(); got != "tcp://127.0.0.1:23750" {
 		t.Errorf("the setting alone: %q", got)
 	}
 
 	// Moving the endpoint back is the setting's alone too.
-	m.SetDockerAPI(recipes.DockerAPI{Port: 23750})
+	ggui.RunAction(func(u ggui.UI) { m.SetDockerAPI(u, recipes.DockerAPI{Port: 23750}) })
 	p.Frame()
 	if set, _ := st.Settings(); set.DockerEndpoint != DockerSocketEndpoint {
 		t.Errorf("saved endpoint %q", set.DockerEndpoint)
 	}
-	if api := m.DockerAPI(); api.TCP {
+	if api := compute(func(r ggui.Read) recipes.DockerAPI { return m.DockerAPI(r) }); api.TCP {
 		t.Errorf("the model still says %+v", api)
 	}
 }
@@ -69,12 +69,12 @@ func TestDockerProxyBindErrorSurfacesInModel(t *testing.T) {
 	p.Setup(func() {
 		m = NewModel(st, dir)
 		m.Attach(p)
-		m.startDockerProxy()
+		ggui.RunAction(func(u ggui.UI) { m.startDockerProxy(u) })
 	})
 	defer p.Close()
 	p.Frame()
 
-	if got := ggui.Peek(m.DockerProxyErr); got == "" {
+	if got := snapshot(m.DockerProxyErr); got == "" {
 		t.Fatal("expected DockerProxyErr to be set for busy port")
 	}
 
@@ -86,9 +86,9 @@ func TestDockerProxyBindErrorSurfacesInModel(t *testing.T) {
 	freePort := freeLn.Addr().(*net.TCPAddr).Port
 	_ = freeLn.Close()
 
-	m.SetDockerAPI(recipes.DockerAPI{TCP: true, Port: freePort})
+	ggui.RunAction(func(u ggui.UI) { m.SetDockerAPI(u, recipes.DockerAPI{TCP: true, Port: freePort}) })
 	p.Frame()
-	if got := ggui.Peek(m.DockerProxyErr); got != "" {
+	if got := snapshot(m.DockerProxyErr); got != "" {
 		t.Fatalf("expected DockerProxyErr cleared after moving to free port, got %q", got)
 	}
 	if addr := m.dockerProxy.Addr(); addr == nil || !strings.HasSuffix(addr.String(), ":"+itoa(freePort)) {
@@ -112,11 +112,13 @@ func TestDockerCLIFollowsTheSetting(t *testing.T) {
 
 	mine := filepath.Join(dir, "my-docker")
 	os.WriteFile(mine, []byte("#!/bin/sh\n"), 0o755)
-	m.UpdateSettings(func(s *store.Settings) { s.DockerPath = mine })
+	ggui.RunAction(func(u ggui.UI) { m.UpdateSettings(u, func(s *store.Settings) { s.DockerPath = mine }) })
 	if got, ok := m.DockerCLI(); !ok || got != mine {
 		t.Errorf("a named docker: %q, %v", got, ok)
 	}
-	m.UpdateSettings(func(s *store.Settings) { s.DockerPath = filepath.Join(dir, "gone") })
+	ggui.RunAction(func(u ggui.UI) {
+		m.UpdateSettings(u, func(s *store.Settings) { s.DockerPath = filepath.Join(dir, "gone") })
+	})
 	if got, ok := m.DockerCLI(); ok {
 		t.Errorf("a path that names nothing found %q", got)
 	}

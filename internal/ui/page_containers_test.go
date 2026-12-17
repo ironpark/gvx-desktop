@@ -40,9 +40,9 @@ func TestContainersAccess(t *testing.T) {
 		{"ready", SandboxEngineStatus{Ready: true}, ContainersOpen},
 		{"failed", SandboxEngineStatus{Err: "no rungvx"}, ContainersOpen},
 	} {
-		m.SandboxEngineStatus.Set(tc.status)
+		ggui.RunAction(func(u ggui.UI) { u.Set(m.SandboxEngineStatus, tc.status) })
 		p.Frame()
-		got := ggui.Peek(m.ContainersAccess)
+		got := snapshot(m.ContainersAccess)
 		if got != tc.want {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
@@ -135,11 +135,11 @@ func TestTheContainersItemFollowsTheEngine(t *testing.T) {
 	p.Frame()
 
 	status := func(s sandbox.Status) {
-		m.States.Set(map[string]sandbox.State{docker.ID: {Status: s}})
+		ggui.RunAction(func(u ggui.UI) { u.Set(m.States, map[string]sandbox.State{docker.ID: {Status: s}}) })
 		p.Frame()
 	}
 	engine := func(st SandboxEngineStatus) {
-		m.SandboxEngineStatus.Set(st)
+		ggui.RunAction(func(u ggui.UI) { u.Set(m.SandboxEngineStatus, st) })
 		p.Frame()
 	}
 	// The engine's networks open from the sidebar once it is open, and its
@@ -162,10 +162,10 @@ func TestTheContainersItemFollowsTheEngine(t *testing.T) {
 	if listed() {
 		t.Error("opening: the sidebar opens the engine's networks")
 	}
-	m.Go(PageContainers)
-	if ggui.Peek(m.Page) == PageContainers {
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageContainers) })
+	if snapshot(m.Page) == PageContainers {
 		t.Error("opening: Go opened the page")
-		m.Page.Set(PageDashboard)
+		ggui.RunAction(func(u ggui.UI) { u.Set(m.Page, PageDashboard) })
 	}
 
 	// Open, it stays so whatever a sandbox that runs dockerd does: that one
@@ -177,14 +177,16 @@ func TestTheContainersItemFollowsTheEngine(t *testing.T) {
 			t.Fatalf("%v: the sidebar does not open the engine's networks:\n%s", s, p.Semantics())
 		}
 	}
-	m.DockerContainers.Set(Listing[dockerapi.Container]{Loaded: true, Items: []dockerapi.Container{
-		{ID: "3f2a9c1b7d4e5f60", Names: []string{"/web"}, Image: "nginx:alpine", State: "running"},
-	}})
-	m.Go(PageContainers)
-	if ggui.Peek(m.Page) != PageContainers {
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.DockerContainers, Listing[dockerapi.Container]{Loaded: true, Items: []dockerapi.Container{
+			{ID: "3f2a9c1b7d4e5f60", Names: []string{"/web"}, Image: "nginx:alpine", State: "running"},
+		}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageContainers) })
+	if snapshot(m.Page) != PageContainers {
 		t.Fatal("open: Go did not open the page")
 	}
-	if n := ggui.Peek(m.RunningContainers); n != 1 {
+	if n := snapshot(m.RunningContainers); n != 1 {
 		t.Errorf("the item's badge counts %d running containers", n)
 	}
 	if !shows("web") {
@@ -192,7 +194,7 @@ func TestTheContainersItemFollowsTheEngine(t *testing.T) {
 	}
 
 	// The palette's entry is open too, and is greyed out with the item.
-	m.PaletteOpen.Set(true)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
 	entry := func() ggui.SemNode {
 		for _, n := range p.Semantics().Nodes(ggui.RoleMenuItem) {
 			if n.Name == "Containers" {
@@ -209,16 +211,16 @@ func TestTheContainersItemFollowsTheEngine(t *testing.T) {
 	if !entry().Disabled {
 		t.Error("opening: the palette's entry is enabled")
 	}
-	m.PaletteOpen.Set(false)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, false) })
 
 	// The engine opening again under the page: it stays, and Docker's rows
 	// say what it waits for.
-	m.DockerContainers.Set(Listing[dockerapi.Container]{})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.DockerContainers, Listing[dockerapi.Container]{}) })
 	p.Frame()
-	if ggui.Peek(m.Page) != PageContainers {
-		t.Errorf("the page closed: %s", ggui.Peek(m.Page))
+	if snapshot(m.Page) != PageContainers {
+		t.Errorf("the page closed: %s", snapshot(m.Page))
 	}
-	m.Scope.Set(ScopeDocker)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Scope, ScopeDocker) })
 	p.Frame()
 	if !shows("The Docker Engine is starting") || shows("Start Docker Engine") {
 		t.Errorf("the page does not tell the engine is starting:\n%s", p.Semantics())

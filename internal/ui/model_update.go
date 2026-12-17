@@ -139,8 +139,8 @@ func (u Update) Newer(e Engine) bool {
 }
 
 // Channel is the channel the settings choose.
-func (m *Model) Channel() string {
-	if ggui.Peek(m.Settings).UpdateChannel == ChannelSource {
+func (m *Model) Channel(u ggui.UI) string {
+	if u.Peek(m.Settings).UpdateChannel == ChannelSource {
 		return ChannelSource
 	}
 	return ChannelRelease
@@ -148,16 +148,16 @@ func (m *Model) Channel() string {
 
 // Source is the git repository and branch configured for building rungv
 // from source.
-func (m *Model) Source() rungv.Source {
-	s := ggui.Peek(m.Settings)
+func (m *Model) Source(u ggui.UI) rungv.Source {
+	s := u.Peek(m.Settings)
 	return rungv.Source{Repo: s.SourceRepo, Branch: s.SourceBranch}
 }
 
 // SetSource updates the git repository and branch built from source, forgets
 // what was known of the previous one, and looks the new head up when on the
 // source channel.
-func (m *Model) SetSource(repo, branch string) {
-	if ggui.Peek(m.Update).Installing {
+func (m *Model) SetSource(u ggui.UI, repo, branch string) {
+	if u.Peek(m.Update).Installing {
 		return
 	}
 	repo = strings.TrimSpace(repo)
@@ -168,52 +168,52 @@ func (m *Model) SetSource(repo, branch string) {
 	if branch == rungv.SourceBranch {
 		branch = ""
 	}
-	cur := ggui.Peek(m.Settings)
+	cur := u.Peek(m.Settings)
 	if repo == cur.SourceRepo && branch == cur.SourceBranch {
 		return
 	}
-	m.UpdateSettings(func(s *storeSettings) {
+	m.UpdateSettings(u, func(s *storeSettings) {
 		s.SourceRepo = repo
 		s.SourceBranch = branch
 	})
-	if m.Channel() == ChannelSource {
-		src := m.Source()
-		m.Update.Set(Update{Source: true, Repo: src.DisplayRepo(), Branch: src.BranchName()})
-		m.BuildLog.Set("")
-		m.CheckUpdate(true)
+	if m.Channel(u) == ChannelSource {
+		src := m.Source(u)
+		u.Set(m.Update, Update{Source: true, Repo: src.DisplayRepo(), Branch: src.BranchName()})
+		u.Set(m.BuildLog, "")
+		m.CheckUpdate(u, true)
 	}
 }
 
 // SetChannel changes the channel, forgets what was known of the other, and
 // looks the new one up.
-func (m *Model) SetChannel(channel string) {
-	if channel == m.Channel() || ggui.Peek(m.Update).Installing {
+func (m *Model) SetChannel(u ggui.UI, channel string) {
+	if channel == m.Channel(u) || u.Peek(m.Update).Installing {
 		return
 	}
-	m.UpdateSettings(func(s *storeSettings) { s.UpdateChannel = channel })
-	src := m.Source()
-	m.Update.Set(Update{Source: channel == ChannelSource, Repo: src.DisplayRepo(), Branch: src.BranchName()})
-	m.SelectedRelease.Set("")
-	m.BuildLog.Set("")
-	m.CheckUpdate(true)
+	m.UpdateSettings(u, func(s *storeSettings) { s.UpdateChannel = channel })
+	src := m.Source(u)
+	u.Set(m.Update, Update{Source: channel == ChannelSource, Repo: src.DisplayRepo(), Branch: src.BranchName()})
+	u.Set(m.SelectedRelease, "")
+	u.Set(m.BuildLog, "")
+	m.CheckUpdate(u, true)
 }
 
 // SetSelectedRelease picks a specific published release tag to install in
 // Settings (empty string follows the newest release).
-func (m *Model) SetSelectedRelease(tag string) {
-	if ggui.Peek(m.Update).Installing {
+func (m *Model) SetSelectedRelease(u ggui.UI, tag string) {
+	if u.Peek(m.Update).Installing {
 		return
 	}
 	if tag != "" {
-		if _, ok := m.releaseByTag(tag); !ok {
+		if _, ok := m.releaseByTag(u, tag); !ok {
 			return
 		}
 	}
-	m.SelectedRelease.Set(tag)
+	u.Set(m.SelectedRelease, tag)
 }
 
-func (m *Model) releaseByTag(tag string) (rungv.Release, bool) {
-	for _, r := range ggui.Peek(m.Releases) {
+func (m *Model) releaseByTag(u ggui.UI, tag string) (rungv.Release, bool) {
+	for _, r := range u.Peek(m.Releases) {
 		if r.Tag == tag {
 			return r, true
 		}
@@ -224,14 +224,14 @@ func (m *Model) releaseByTag(tag string) (rungv.Release, bool) {
 // CheckUpdate asks for the newest gvx of the channel. A quiet check, as
 // the one at launch, says nothing of its own; one the user asked for tells
 // them what it found.
-func (m *Model) CheckUpdate(quiet bool) {
-	if u := ggui.Peek(m.Update); u.Checking || u.Installing || m.Offline {
+func (m *Model) CheckUpdate(uc ggui.UI, quiet bool) {
+	if u := uc.Peek(m.Update); u.Checking || u.Installing || m.Offline {
 		return
 	}
-	source := m.Channel() == ChannelSource
-	src := m.Source()
-	installed := ggui.Peek(m.Engine).Version.Commit
-	m.Update.Update(func(u Update) Update {
+	source := m.Channel(uc) == ChannelSource
+	src := m.Source(uc)
+	installed := uc.Peek(m.Engine).Version.Commit
+	uc.Update(m.Update, func(u Update) Update {
 		u.Source, u.Checking, u.Repo, u.Branch = source, true, src.DisplayRepo(), src.BranchName()
 		return u
 	})
@@ -259,14 +259,14 @@ func (m *Model) CheckUpdate(quiet bool) {
 		rel = latest
 		rels = []rungv.Release{latest}
 		return nil
-	}, func(err error) {
-		if source != (m.Channel() == ChannelSource) || (source && m.Source() != src) {
+	}, func(uc ggui.UI, err error) {
+		if source != (m.Channel(uc) == ChannelSource) || (source && m.Source(uc) != src) {
 			return // the channel or source changed while this was asked
 		}
 		if err != nil {
-			m.Update.Update(func(u Update) Update { u.Checking, u.Err = false, err.Error(); return u })
+			uc.Update(m.Update, func(u Update) Update { u.Checking, u.Err = false, err.Error(); return u })
 			if !quiet {
-				m.toastError(tr("Could not check for a new rungvx"), err)
+				m.toastError(uc, tr("Could not check for a new rungvx"), err)
 			}
 			return
 		}
@@ -284,24 +284,24 @@ func (m *Model) CheckUpdate(quiet bool) {
 			u.Page = src.CommitsURL()
 		} else {
 			m.release = rel
-			m.Releases.Set(rels)
-			if sel := ggui.Peek(m.SelectedRelease); sel != "" {
+			uc.Set(m.Releases, rels)
+			if sel := uc.Peek(m.SelectedRelease); sel != "" {
 				if !slices.ContainsFunc(rels, func(r rungv.Release) bool { return r.Tag == sel }) {
-					m.SelectedRelease.Set("")
+					uc.Set(m.SelectedRelease, "")
 				}
 			}
 		}
-		m.Update.Set(u)
+		uc.Set(m.Update, u)
 		if quiet {
 			return
 		}
-		switch e := ggui.Peek(m.Engine); {
+		switch e := uc.Peek(m.Engine); {
 		case e.Path == "":
-			m.toastOK(tr("rungvx %s can be installed", u.Name()), "")
+			m.toastOK(uc, tr("rungvx %s can be installed", u.Name()), "")
 		case u.Available(e):
-			m.toastOK(updateTitle(u, e), tr("This computer has %s.", engineVersion(e)))
+			m.toastOK(uc, updateTitle(u, e), tr("This computer has %s.", engineVersion(e)))
 		default:
-			m.toastOK(tr("rungvx is up to date"), engineVersion(e))
+			m.toastOK(uc, tr("rungvx is up to date"), engineVersion(e))
 		}
 	})
 }
@@ -336,40 +336,40 @@ func newestRelease(rels []rungv.Release) rungv.Release {
 // in ~/.gvx/bin when there is none or it is not this app's to replace.
 // A rungvx in ~/.gvx/bin also gets that name there (linkRungvx).
 // Sandboxes that are running keep the rungv they started with.
-func (m *Model) InstallRungv() {
-	m.installRungv(m.Channel() == ChannelSource, "")
+func (m *Model) InstallRungv(u ggui.UI) {
+	m.installRungv(u, m.Channel(u) == ChannelSource, "")
 }
 
 // InstallRungvRelease installs a specific published release tag (or the newest
 // release when tag is empty).
-func (m *Model) InstallRungvRelease(tag string) {
-	m.installRungv(false, tag)
+func (m *Model) InstallRungvRelease(u ggui.UI, tag string) {
+	m.installRungv(u, false, tag)
 }
 
-func (m *Model) installRungv(source bool, tag string) {
-	if u := ggui.Peek(m.Update); u.Checking || u.Installing {
+func (m *Model) installRungv(uc ggui.UI, source bool, tag string) {
+	if u := uc.Peek(m.Update); u.Checking || u.Installing {
 		return
 	}
 	var rel rungv.Release
 	if !source {
 		if tag != "" {
 			var ok bool
-			if rel, ok = m.releaseByTag(tag); !ok {
+			if rel, ok = m.releaseByTag(uc, tag); !ok {
 				return
 			}
 		} else {
 			rel = m.release
 		}
 	}
-	src := m.Source()
-	m.Update.Update(func(u Update) Update {
+	src := m.Source(uc)
+	uc.Update(m.Update, func(u Update) Update {
 		u.Source, u.Repo, u.Branch = source, src.DisplayRepo(), src.BranchName()
 		u.Installing, u.InstallingTag, u.Percent, u.Phase, u.Err = true, rel.Tag, 0, "", ""
 		return u
 	})
-	current := ggui.Peek(m.Engine).Path
-	wantGPU := !source && ggui.Peek(m.Settings).RungvGPU && gpuExtensionSupported()
-	recentRels := slices.Clone(ggui.Peek(m.Releases))
+	current := uc.Peek(m.Engine).Path
+	wantGPU := !source && uc.Peek(m.Settings).RungvGPU && gpuExtensionSupported()
+	recentRels := slices.Clone(uc.Peek(m.Releases))
 	var (
 		target               string
 		built                string
@@ -393,7 +393,7 @@ func (m *Model) installRungv(source bool, tag string) {
 				if rel, err = fetchRungvLatest(ctx); err != nil {
 					return err
 				}
-				m.post(func() { m.Update.Update(func(u Update) Update { u.InstallingTag = rel.Tag; return u }) })
+				m.post(func(uc ggui.UI) { uc.Update(m.Update, func(u Update) Update { u.InstallingTag = rel.Tag; return u }) })
 			}
 			shown := -1
 			onProgress := func(done, total int64) {
@@ -402,7 +402,7 @@ func (m *Model) installRungv(source bool, tag string) {
 				}
 				if p := int(done * 100 / total); p != shown {
 					shown = p
-					m.post(func() { m.Update.Update(func(u Update) Update { u.Percent = p; return u }) })
+					m.post(func(uc ggui.UI) { uc.Update(m.Update, func(u Update) Update { u.Percent = p; return u }) })
 				}
 			}
 			if wantGPU {
@@ -424,8 +424,8 @@ func (m *Model) installRungv(source bool, tag string) {
 		if wantGPU && usedExt {
 			installRenderer := func(cand rungv.Release, phase string) error {
 				shown := -1
-				m.post(func() {
-					m.Update.Update(func(u Update) Update { u.Phase, u.Percent = phase, 0; return u })
+				m.post(func(uc ggui.UI) {
+					uc.Update(m.Update, func(u Update) Update { u.Phase, u.Percent = phase, 0; return u })
 				})
 				_, rerr := installRungvGPURenderer(ctx, cand, target, func(done, total int64) {
 					if total <= 0 {
@@ -433,7 +433,7 @@ func (m *Model) installRungv(source bool, tag string) {
 					}
 					if p := int(done * 100 / total); p != shown {
 						shown = p
-						m.post(func() { m.Update.Update(func(u Update) Update { u.Percent = p; return u }) })
+						m.post(func(uc ggui.UI) { uc.Update(m.Update, func(u Update) Update { u.Percent = p; return u }) })
 					}
 				})
 				return rerr
@@ -490,8 +490,8 @@ func (m *Model) installRungv(source bool, tag string) {
 		_ = linkRungvx(ctx)
 		return nil
 	}
-	done := func(err error) {
-		m.Update.Update(func(u Update) Update {
+	done := func(uc ggui.UI, err error) {
+		uc.Update(m.Update, func(u Update) Update {
 			u.Installing, u.InstallingTag, u.Percent, u.Phase = false, "", 0, ""
 			switch {
 			case source && built != "":
@@ -506,9 +506,9 @@ func (m *Model) installRungv(source bool, tag string) {
 		}
 		if err != nil {
 			if binaryReplaced && target != "" {
-				set := ggui.Peek(m.Settings)
+				set := uc.Peek(m.Settings)
 				if found, _ := rungv.Locate(set.RungvPath); found != target {
-					m.UpdateSettings(func(s *storeSettings) { s.RungvPath = target })
+					m.UpdateSettings(uc, func(s *storeSettings) { s.RungvPath = target })
 				}
 			}
 			if errors.Is(err, context.Canceled) {
@@ -516,50 +516,50 @@ func (m *Model) installRungv(source bool, tag string) {
 				if source {
 					title = tr("Build canceled")
 				}
-				m.Toasts.Push(ui.Toast(title, tr("The rungvx installation was canceled.")).Info())
+				m.Toasts.Push(uc, ui.Toast(title, tr("The rungvx installation was canceled.")).Info())
 				if binaryReplaced {
-					m.DetectEngine(nil)
+					m.DetectEngine(uc, nil)
 				}
 				return
 			}
 			if errors.Is(err, rungv.ErrNoToolchain) {
 				err = errors.New(tr("Building from source needs git and Go on this computer: ") + err.Error())
 			}
-			m.toastError(tr("Could not install rungvx"), err)
+			m.toastError(uc, tr("Could not install rungvx"), err)
 			if target != "" {
-				m.DetectEngine(nil)
+				m.DetectEngine(uc, nil)
 			}
 			return
 		}
 		// Another rungv found before this one would hide it: name it.
-		set := ggui.Peek(m.Settings)
+		set := uc.Peek(m.Settings)
 		if found, _ := rungv.Locate(set.RungvPath); found != target {
-			m.UpdateSettings(func(s *storeSettings) { s.RungvPath = target })
+			m.UpdateSettings(uc, func(s *storeSettings) { s.RungvPath = target })
 		}
 		name := shortVersion(rel.Tag)
 		if source {
 			name = commitName(src.BranchName(), built)
-			m.BuildLog.Set("")
+			uc.Set(m.BuildLog, "")
 		}
 		switch {
 		case wantGPU && !usedExt:
-			m.toastOK(tr("rungvx %s installed", name), tr("This release has no GPU extension build; installed standard rungvx."))
+			m.toastOK(uc, tr("rungvx %s installed", name), tr("This release has no GPU extension build; installed standard rungvx."))
 		case wantGPU && usedExt && rendererErr != nil:
-			m.Toasts.Push(ui.Toast(tr("rungvx %s installed (GPU renderer failed)", name), rendererErr.Error()).Warning())
+			m.Toasts.Push(uc, ui.Toast(tr("rungvx %s installed (GPU renderer failed)", name), rendererErr.Error()).Warning())
 		case wantGPU && usedExt && rendererMissing:
-			m.Toasts.Push(ui.Toast(tr("rungvx %s installed (GPU)", name), tr("No recent release includes gvx-gpu-renderer; install it manually to use -gpu.")).Warning())
+			m.Toasts.Push(uc, ui.Toast(tr("rungvx %s installed (GPU)", name), tr("No recent release includes gvx-gpu-renderer; install it manually to use -gpu.")).Warning())
 		case wantGPU && usedExt && rendererReused && rendererTag != "":
-			m.toastOK(tr("rungvx %s installed (GPU)", name), tr("Kept existing gvx-gpu-renderer (%s); this release does not include one.", shortVersion(rendererTag)))
+			m.toastOK(uc, tr("rungvx %s installed (GPU)", name), tr("Kept existing gvx-gpu-renderer (%s); this release does not include one.", shortVersion(rendererTag)))
 		case wantGPU && usedExt && rendererReused:
-			m.toastOK(tr("rungvx %s installed (GPU)", name), tr("Kept existing gvx-gpu-renderer; this release does not include one."))
+			m.toastOK(uc, tr("rungvx %s installed (GPU)", name), tr("Kept existing gvx-gpu-renderer; this release does not include one."))
 		case wantGPU && usedExt && rendererFromFallback:
-			m.toastOK(tr("rungvx %s installed (GPU)", name), tr("Installed gvx-gpu-renderer from %s (not included in %s).", shortVersion(rendererTag), name))
+			m.toastOK(uc, tr("rungvx %s installed (GPU)", name), tr("Installed gvx-gpu-renderer from %s (not included in %s).", shortVersion(rendererTag), name))
 		case wantGPU && usedExt:
-			m.toastOK(tr("rungvx %s installed (GPU)", name), tr("Installed with gvx-gpu-renderer in %s.", tildePath(rungv.GPURendererDir(target))))
+			m.toastOK(uc, tr("rungvx %s installed (GPU)", name), tr("Installed with gvx-gpu-renderer in %s.", tildePath(rungv.GPURendererDir(target))))
 		default:
-			m.toastOK(tr("rungvx %s installed", name), target)
+			m.toastOK(uc, tr("rungvx %s installed", name), target)
 		}
-		m.DetectEngine(nil)
+		m.DetectEngine(uc, nil)
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), buildTimeout)
@@ -573,12 +573,12 @@ func (m *Model) installRungv(source bool, tag string) {
 			cancel()
 		}()
 		err := work(ctx)
-		m.post(func() { done(err) })
+		m.post(func(u ggui.UI) { done(u, err) })
 	}()
 }
 
 // CancelInstallRungv aborts an in-progress rungv download or source build.
-func (m *Model) CancelInstallRungv() {
+func (m *Model) CancelInstallRungv(ggui.UI) {
 	m.buildCancelMu.Lock()
 	cancel := m.buildCancel
 	m.buildCancelMu.Unlock()
@@ -594,7 +594,7 @@ func (m *Model) buildFromSource(ctx context.Context, src rungv.Source, target st
 	var last time.Time
 	flush := func() {
 		text := strings.Join(tail, "\n")
-		m.post(func() { m.BuildLog.Set(text) })
+		m.post(func(u ggui.UI) { u.Set(m.BuildLog, text) })
 	}
 	phase := func(p rungv.Phase) {
 		text := ""
@@ -606,7 +606,7 @@ func (m *Model) buildFromSource(ctx context.Context, src rungv.Source, target st
 		case rungv.PhaseInstall:
 			text = tr("Installing…")
 		}
-		m.post(func() { m.Update.Update(func(u Update) Update { u.Phase = text; return u }) })
+		m.post(func(uc ggui.UI) { uc.Update(m.Update, func(u Update) Update { u.Phase = text; return u }) })
 	}
 	line := func(s string) {
 		if strings.TrimSpace(s) == "" {

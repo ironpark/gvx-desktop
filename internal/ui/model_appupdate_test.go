@@ -55,24 +55,32 @@ func TestAppUpdateBanner(t *testing.T) {
 		}
 	}
 	shows(false, "nothing known")
-	m.AppUpdate.Set(AppUpdate{Tag: "v0.6.0", Install: appupdate.Install{Method: appupdate.Bundle}})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.AppUpdate, AppUpdate{Tag: "v0.6.0", Install: appupdate.Install{Method: appupdate.Bundle}})
+	})
 	shows(true, "a newer release")
 	if _, ok := p.Find("Update"); !ok {
 		t.Error("no Update button")
 	}
-	m.SkipAppVersion()
+	ggui.RunAction(func(u ggui.UI) { m.SkipAppVersion(u) })
 	shows(false, "skipped")
-	if got := ggui.Peek(m.Settings).SkipAppVersion; got != "v0.6.0" {
+	if got := snapshot(m.Settings).SkipAppVersion; got != "v0.6.0" {
 		t.Errorf("skipped %q", got)
 	}
-	m.AppUpdate.Set(AppUpdate{Tag: "v0.6.1", Install: appupdate.Install{Method: appupdate.Bundle}})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.AppUpdate, AppUpdate{Tag: "v0.6.1", Install: appupdate.Install{Method: appupdate.Bundle}})
+	})
 	if !strings.Contains(p.Semantics().String(), "GVX Desktop 0.6.1 is available") {
 		t.Error("a release past the skipped one is not offered")
 	}
-	m.AppUpdate.Set(AppUpdate{Tag: "v0.5.1", Install: appupdate.Install{Method: appupdate.Bundle}})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.AppUpdate, AppUpdate{Tag: "v0.5.1", Install: appupdate.Install{Method: appupdate.Bundle}})
+	})
 	shows(false, "the same version")
 	AppVersion = "dev"
-	m.AppUpdate.Set(AppUpdate{Tag: "v0.6.0", Install: appupdate.Install{Method: appupdate.Bundle}})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.AppUpdate, AppUpdate{Tag: "v0.6.0", Install: appupdate.Install{Method: appupdate.Bundle}})
+	})
 	shows(false, "a development build")
 }
 
@@ -95,7 +103,7 @@ func TestAppUpdateActionFollowsTheInstall(t *testing.T) {
 		if got := appUpdateVerb(c.u); got != c.verb {
 			t.Errorf("%v: %q", c.u.Install.Method, got)
 		}
-		m.AppUpdate.Set(c.u)
+		ggui.RunAction(func(uc ggui.UI) { uc.Set(m.AppUpdate, c.u) })
 		p.Frame()
 		if _, ok := p.Find(c.verb); !ok {
 			t.Errorf("%v: no %q in the window", c.u.Install.Method, c.verb)
@@ -108,8 +116,8 @@ func TestAppUpdateActionFollowsTheInstall(t *testing.T) {
 	if strings.Contains(appUpdateText(brew), "brew update") {
 		t.Error("Homebrew's banner puts the command in its sentence")
 	}
-	m.AppUpdate.Set(brew)
-	m.GoSettings(SettingsAbout)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.AppUpdate, brew) })
+	ggui.RunAction(func(u ggui.UI) { m.GoSettings(u, SettingsAbout) })
 	extUISettle(t, p, func() bool {
 		return strings.Contains(p.Semantics().String(), "brew update\\nbrew upgrade --cask ironpark/tap/gvx-desktop")
 	}, "the settings show Homebrew's command")
@@ -119,17 +127,21 @@ func TestAppUpdateActionFollowsTheInstall(t *testing.T) {
 // sandboxes running stop; without an update downloaded it does nothing.
 func TestAskRestartToUpdate(t *testing.T) {
 	m, _ := appUpdateModel(t)
-	m.AppUpdate.Set(AppUpdate{Tag: "v0.6.0", Install: appupdate.Install{Method: appupdate.Bundle}})
-	m.AskRestartToUpdate()
-	if ggui.Peek(m.ConfirmOpen) {
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.AppUpdate, AppUpdate{Tag: "v0.6.0", Install: appupdate.Install{Method: appupdate.Bundle}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.AskRestartToUpdate(u) })
+	if snapshot(m.ConfirmOpen) {
 		t.Fatal("asked to restart with nothing downloaded")
 	}
-	m.AppUpdate.Set(AppUpdate{Tag: "v0.6.0", Install: appupdate.Install{Method: appupdate.Bundle}, Ready: true})
-	m.AskRestartToUpdate()
-	if !ggui.Peek(m.ConfirmOpen) || ggui.Peek(m.ConfirmLabel) != "Restart to update" || !strings.Contains(ggui.Peek(m.ConfirmText), "0.6.0") {
-		t.Errorf("open %v, %q: %q", ggui.Peek(m.ConfirmOpen), ggui.Peek(m.ConfirmLabel), ggui.Peek(m.ConfirmText))
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.AppUpdate, AppUpdate{Tag: "v0.6.0", Install: appupdate.Install{Method: appupdate.Bundle}, Ready: true})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.AskRestartToUpdate(u) })
+	if !snapshot(m.ConfirmOpen) || snapshot(m.ConfirmLabel) != "Restart to update" || !strings.Contains(snapshot(m.ConfirmText), "0.6.0") {
+		t.Errorf("open %v, %q: %q", snapshot(m.ConfirmOpen), snapshot(m.ConfirmLabel), snapshot(m.ConfirmText))
 	}
-	if !ggui.Peek(m.ConfirmSafe) {
+	if !snapshot(m.ConfirmSafe) {
 		t.Error("with no sandbox running, restarting destroys nothing")
 	}
 	// Nothing was staged, so confirming it does not quit.
@@ -137,7 +149,7 @@ func TestAskRestartToUpdate(t *testing.T) {
 	old := quitApp
 	quitApp = func() { quits++ }
 	t.Cleanup(func() { quitApp = old })
-	m.RunConfirmed()
+	ggui.RunAction(func(u ggui.UI) { m.RunConfirmed(u) })
 	if quits != 0 {
 		t.Error("quit with no update to put in place")
 	}
@@ -148,8 +160,8 @@ func TestAskRestartToUpdate(t *testing.T) {
 
 func TestOfflineChecksNothing(t *testing.T) {
 	m, _ := appUpdateModel(t)
-	m.CheckAppUpdate(false)
-	if u := ggui.Peek(m.AppUpdate); u.Checking || u.Tag != "" {
+	ggui.RunAction(func(u ggui.UI) { m.CheckAppUpdate(u, false) })
+	if u := snapshot(m.AppUpdate); u.Checking || u.Tag != "" {
 		t.Errorf("an offline model checked: %+v", u)
 	}
 }
@@ -251,7 +263,7 @@ func TestAppUpdateControllerSignedFeedAndHooks(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget { return Build(m) }, ggui.Sz(1100, 760))
 	p.Setup(func() {
 		m = NewModel(st, dir)
-		m.AppUpdate.Set(AppUpdate{Install: appupdate.Install{Method: appupdate.Bundle}})
+		ggui.RunAction(func(u ggui.UI) { u.Set(m.AppUpdate, AppUpdate{Install: appupdate.Install{Method: appupdate.Bundle}}) })
 		u, uerr := appupdate.NewUpdater(dir, AppVersion, appupdate.Install{Method: appupdate.Bundle},
 			appupdate.WithPublicKey(pub),
 			appupdate.WithFeedURL(srv.URL+"/appcast.xml"),
@@ -275,12 +287,12 @@ func TestAppUpdateControllerSignedFeedAndHooks(t *testing.T) {
 	}
 
 	// 1. Quiet check surfaces the Dashboard banner WITHOUT popping the modal dialog.
-	m.CheckAppUpdate(true)
-	waitFor(func() bool { return ggui.Peek(m.UpdateCtrl.Phase) == updater.PhaseAvailable }, "silent check available")
-	if ggui.Peek(m.UpdateCtrl.Open) {
+	ggui.RunAction(func(u ggui.UI) { m.CheckAppUpdate(u, true) })
+	waitFor(func() bool { return snapshot(m.UpdateCtrl.Phase) == updater.PhaseAvailable }, "silent check available")
+	if snapshot(m.UpdateCtrl.Open) {
 		t.Error("AutoOpenOnBackground=false: silent check should not open dialog")
 	}
-	if au := ggui.Peek(m.AppUpdate); au.Tag != "v0.9.0" || !au.Available() {
+	if au := snapshot(m.AppUpdate); au.Tag != "v0.9.0" || !au.Available() {
 		t.Errorf("AppUpdate not synced from UpdateCtrl: %+v", au)
 	}
 	if !strings.Contains(p.Semantics().String(), "GVX Desktop 0.9.0 is available") {
@@ -288,9 +300,11 @@ func TestAppUpdateControllerSignedFeedAndHooks(t *testing.T) {
 	}
 
 	// 2. External package manager resolution (Homebrew) shows copyable brew command in updater.Dialog.
-	m.AppUpdate.Update(func(au AppUpdate) AppUpdate { au.Install = appupdate.Install{Method: appupdate.Homebrew}; return au })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Update(m.AppUpdate, func(au AppUpdate) AppUpdate { au.Install = appupdate.Install{Method: appupdate.Homebrew}; return au })
+	})
 	m.UpdateCtrl.CheckNow()
-	waitFor(func() bool { return ggui.Peek(m.UpdateCtrl.Phase) == updater.PhaseAvailable }, "homebrew manual check available")
+	waitFor(func() bool { return snapshot(m.UpdateCtrl.Phase) == updater.PhaseAvailable }, "homebrew manual check available")
 	p.Frame()
 	sem := p.Semantics().String()
 	if !strings.Contains(sem, "brew upgrade --cask ironpark/tap/gvx-desktop") {
@@ -301,29 +315,31 @@ func TestAppUpdateControllerSignedFeedAndHooks(t *testing.T) {
 	}
 
 	// 3. Switch back to self-updating Bundle, download, and test BeforeInstall gate when sandboxes are running.
-	m.AppUpdate.Update(func(au AppUpdate) AppUpdate { au.Install = appupdate.Install{Method: appupdate.Bundle}; return au })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Update(m.AppUpdate, func(au AppUpdate) AppUpdate { au.Install = appupdate.Install{Method: appupdate.Bundle}; return au })
+	})
 	m.UpdateCtrl.CheckNow()
-	waitFor(func() bool { return ggui.Peek(m.UpdateCtrl.Phase) == updater.PhaseAvailable }, "bundle manual check available")
+	waitFor(func() bool { return snapshot(m.UpdateCtrl.Phase) == updater.PhaseAvailable }, "bundle manual check available")
 	m.UpdateCtrl.Download()
-	waitFor(func() bool { return ggui.Peek(m.UpdateCtrl.Phase) == updater.PhaseReadyToInstall }, "download ready")
-	if !ggui.Peek(m.AppUpdate).Ready {
+	waitFor(func() bool { return snapshot(m.UpdateCtrl.Phase) == updater.PhaseReadyToInstall }, "download ready")
+	if !snapshot(m.AppUpdate).Ready {
 		t.Error("AppUpdate.Ready should be true once verified")
 	}
 
 	// Simulate a running sandbox-engine container so BeforeInstall prompts for confirmation first.
-	m.EngineRunning.Set(1)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.EngineRunning, 1) })
 	p.Frame()
 	m.UpdateCtrl.Install()
 	p.Frame()
-	if !ggui.Peek(m.ConfirmOpen) {
+	if !snapshot(m.ConfirmOpen) {
 		t.Fatal("BeforeInstall should ask confirmation when sandboxes are running")
 	}
 	if ap.applied.Load() != 0 {
 		t.Fatal("Apply ran before user confirmed stopping sandboxes")
 	}
 	// Cancel confirmation -> stays in PhaseReadyToInstall; clear running count and install directly.
-	m.ConfirmOpen.Set(false)
-	m.EngineRunning.Set(0)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ConfirmOpen, false) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.EngineRunning, 0) })
 	p.Frame()
 	m.UpdateCtrl.Install()
 	waitFor(func() bool { return ap.applied.Load() == 1 && quits.Load() == 1 }, "apply and quit")
@@ -363,7 +379,7 @@ func TestAppUpdate404FallsBackToGitHubReleases(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget { return Build(m) }, ggui.Sz(1100, 760))
 	p.Setup(func() {
 		m = NewModel(st, dir)
-		m.AppUpdate.Set(AppUpdate{Install: appupdate.Install{Method: appupdate.Bundle}})
+		ggui.RunAction(func(u ggui.UI) { u.Set(m.AppUpdate, AppUpdate{Install: appupdate.Install{Method: appupdate.Bundle}}) })
 		u, uerr := appupdate.NewUpdater(dir, AppVersion, appupdate.Install{Method: appupdate.Bundle},
 			appupdate.WithPublicKey(pub),
 			appupdate.WithFeedURL(srv.URL+"/appcast.xml"),
@@ -380,11 +396,11 @@ func TestAppUpdate404FallsBackToGitHubReleases(t *testing.T) {
 
 	// Manual check against 404 appcast.xml dismisses the updater modal and
 	// seamlessly falls back to the GitHub Releases API.
-	m.CheckAppUpdate(false)
+	ggui.RunAction(func(u ggui.UI) { m.CheckAppUpdate(u, false) })
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		p.Frame()
-		if legacyCalls.Load() > 0 && ggui.Peek(m.AppUpdate).Tag == "v0.8.5" {
+		if legacyCalls.Load() > 0 && snapshot(m.AppUpdate).Tag == "v0.8.5" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -392,21 +408,21 @@ func TestAppUpdate404FallsBackToGitHubReleases(t *testing.T) {
 	if legacyCalls.Load() == 0 {
 		t.Fatal("expected HTTP 404 appcast to fall back to GitHub Releases API")
 	}
-	if ggui.Peek(m.UpdateCtrl.Open) {
+	if snapshot(m.UpdateCtrl.Open) {
 		t.Error("updater dialog should dismiss when falling back from 404")
 	}
-	if got := ggui.Peek(m.AppUpdate).Tag; got != "v0.8.5" {
+	if got := snapshot(m.AppUpdate).Tag; got != "v0.8.5" {
 		t.Errorf("AppUpdate.Tag = %q, want v0.8.5", got)
 	}
 
 	// Quiet check against 404 appcast.xml also falls back silently.
-	m.AppUpdate.Update(func(au AppUpdate) AppUpdate { au.Tag = ""; return au })
+	ggui.RunAction(func(u ggui.UI) { u.Update(m.AppUpdate, func(au AppUpdate) AppUpdate { au.Tag = ""; return au }) })
 	before := legacyCalls.Load()
-	m.CheckAppUpdate(true)
+	ggui.RunAction(func(u ggui.UI) { m.CheckAppUpdate(u, true) })
 	deadline = time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		p.Frame()
-		if legacyCalls.Load() > before && ggui.Peek(m.AppUpdate).Tag == "v0.8.5" {
+		if legacyCalls.Load() > before && snapshot(m.AppUpdate).Tag == "v0.8.5" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)

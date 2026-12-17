@@ -78,11 +78,14 @@ func newTestTerminal(t *testing.T, dark bool) (*fakeProgram, *term.Session, *ggu
 		t.Fatal(err)
 	}
 	preset := uitheme.Preset{Base: uitheme.BaseZinc, Accent: uitheme.AccentBlue}
-	p := ggui.NewProbe(widget.Column(
-		widget.Focus(widget.Box().Size(800, 40)),
+	look := preset.Light()
+	if dark {
+		look = preset.Dark()
+	}
+	p := ggui.NewProbe(uitheme.ProvideStatic(look, widget.Column(
+		widget.Focus(widget.EmptyBox().Size(800, 40)),
 		widget.Expanded(newTerminalView(s, false)),
-	).Stretch(), ggui.Sz(800, 460))
-	p.Setup(func() { uitheme.Bind(ggui.Const(dark), preset.Dark(), preset.Light()) })
+	).Stretch()), ggui.Sz(800, 460))
 	t.Cleanup(func() {
 		p.Close()
 		s.Close()

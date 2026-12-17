@@ -22,8 +22,8 @@ func helmView(m *Model) ggui.Widget {
 		stage int
 		err   string
 	}
-	state := ggui.Derived(func() viewState {
-		l := m.HelmReleases.Get()
+	state := ggui.Derived(func(r ggui.Read) viewState {
+		l := r.Get(m.HelmReleases)
 		switch {
 		case !l.Loaded:
 			return viewState{stage: 0}
@@ -44,12 +44,12 @@ func helmView(m *Model) ggui.Widget {
 }
 
 func helmSection(m *Model) ggui.Widget {
-	visible := ggui.Derived(func() []kubeapi.HelmRelease {
-		sys := m.SystemPods.Get()
-		ns := m.KubeNamespace.Get()
-		q := strings.ToLower(strings.TrimSpace(m.HelmQuery.Get()))
+	visible := ggui.Derived(func(rd ggui.Read) []kubeapi.HelmRelease {
+		sys := rd.Get(m.SystemPods)
+		ns := rd.Get(m.KubeNamespace)
+		q := strings.ToLower(strings.TrimSpace(rd.Get(m.HelmQuery)))
 		var out []kubeapi.HelmRelease
-		for _, r := range m.HelmReleases.Get().Items {
+		for _, r := range rd.Get(m.HelmReleases).Items {
 			if !sys && systemNamespace(r.Namespace) {
 				continue
 			}
@@ -131,30 +131,30 @@ func helmSection(m *Model) ggui.Widget {
 	actions := func(r ggui.Readable[R]) ggui.Widget {
 		return ggui.View(r, func(rel R) ggui.Widget {
 			var acts []ggui.Widget
-			var items []ggui.Widget
+			var items []ui.MenuEntry
 			if rel.JobName != "" && (rel.Status == "installing" || rel.Status == "failed") {
-				acts = append(acts, tip(iconButton(lucide.ScrollText, tr("What the install of %s does", rel.Name), func() {
-					m.OpenHelmRelease(rel)
-					m.HelmTab.Set(HelmTabInstall)
+				acts = append(acts, tip(iconButton(lucide.ScrollText, tr("What the install of %s does", rel.Name), func(u ggui.UI) {
+					m.OpenHelmRelease(u, rel)
+					u.Set(m.HelmTab, HelmTabInstall)
 				}), tr("What the install does")))
 			} else if rel.ManagedByK3s {
-				acts = append(acts, tip(iconButton(lucide.SlidersHorizontal, tr("Configure %s", rel.Name), func() { m.OpenHelmUpgrade(rel) }), tr("Configure / Upgrade")))
+				acts = append(acts, tip(iconButton(lucide.SlidersHorizontal, tr("Configure %s", rel.Name), func(u ggui.UI) { m.OpenHelmUpgrade(u, rel) }), tr("Configure / Upgrade")))
 			}
-			items = append(items, ui.MenuItem(tr("Details"), func() { m.OpenHelmRelease(rel) }))
+			items = append(items, ui.MenuItem(tr("Details"), func(u ggui.UI) { m.OpenHelmRelease(u, rel) }))
 			if rel.ManagedByK3s {
 				items = append(items,
-					ui.MenuItem(tr("Configure / Upgrade…"), func() { m.OpenHelmUpgrade(rel) }),
-					ui.MenuItem(tr("View YAML"), func() { m.OpenResourceYAML("HelmChart", rel.ChartNamespace, rel.Name) }),
+					ui.MenuItem(tr("Configure / Upgrade…"), func(u ggui.UI) { m.OpenHelmUpgrade(u, rel) }),
+					ui.MenuItem(tr("View YAML"), func(u ggui.UI) { m.OpenResourceYAML(u, "HelmChart", rel.ChartNamespace, rel.Name) }),
 				)
 			}
 			if rel.JobName != "" {
-				items = append(items, ui.MenuItem(tr("View install job pods"), func() { m.ShowHelmInstallPods(rel) }))
+				items = append(items, ui.MenuItem(tr("View install job pods"), func(u ggui.UI) { m.ShowHelmInstallPods(u, rel) }))
 			}
-			items = append(items, ui.MenuItem(tr("Copy name"), func() { m.Copy(rel.Name, rel.Name) }))
+			items = append(items, ui.MenuItem(tr("Copy name"), func(u ggui.UI) { m.Copy(u, rel.Name, rel.Name) }))
 			if rel.ManagedByK3s {
 				items = append(items,
 					ui.MenuSeparator(),
-					ui.MenuItem(tr("Uninstall…"), func() { m.AskUninstallHelm(rel) }).Destructive(),
+					ui.MenuItem(tr("Uninstall…"), func(u ggui.UI) { m.AskUninstallHelm(u, rel) }).Destructive(),
 				)
 			}
 			acts = append(acts, moreMenu(tr("More actions for %s", rel.Name), items...))
@@ -162,30 +162,30 @@ func helmSection(m *Model) ggui.Widget {
 		})
 	}
 
-	st := ggui.Derived(func() kubeEmptyState {
+	st := ggui.Derived(func(rd ggui.Read) kubeEmptyState {
 		hidden := 0
-		if !m.SystemPods.Get() {
-			for _, r := range m.HelmReleases.Get().Items {
+		if !rd.Get(m.SystemPods) {
+			for _, r := range rd.Get(m.HelmReleases).Items {
 				if systemNamespace(r.Namespace) {
 					hidden++
 				}
 			}
 		}
 		return kubeEmptyState{
-			visible:  len(visible.Get()),
+			visible:  len(rd.Get(visible)),
 			hidden:   hidden,
-			filtered: strings.TrimSpace(m.HelmQuery.Get()) != "" || m.KubeNamespace.Get() != "",
+			filtered: strings.TrimSpace(rd.Get(m.HelmQuery)) != "" || rd.Get(m.KubeNamespace) != "",
 		}
 	})
-	note := kubeEmpty(m, st, func() {
-		m.HelmQuery.Set("")
-		m.KubeNamespace.Set("")
+	note := kubeEmpty(m, st, func(u ggui.UI) {
+		u.Set(m.HelmQuery, "")
+		u.Set(m.KubeNamespace, "")
 	}, func() kubeEmptyWords {
 		return kubeEmptyWords{
 			icon:    lucide.Package,
 			title:   tr("No Helm releases yet"),
 			text:    tr("Search Artifact Hub to install Helm charts directly through k3s's built-in helm-controller."),
-			action:  ui.Button(tr("Browse Artifact Hub…"), m.OpenHelmInstall).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.Search, 14)),
+			action:  ui.Button(tr("Browse Artifact Hub…"), m.OpenHelmInstall).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.Search, 14)),
 			noMatch: tr("No Helm releases match the current filter."),
 			hidden: func(n int) string {
 				return trn(n, "%d system release hidden by the switch above.", "%d system releases hidden by the switch above.")
@@ -205,20 +205,20 @@ func helmSection(m *Model) ggui.Widget {
 // then what it is installed as and with which values. Changing a release
 // there is has the second alone.
 func helmInstallDialog(m *Model) ggui.Widget {
-	closeIt := func() { m.HelmInstallOpen.Set(false) }
+	closeIt := func(u ggui.UI) { u.Set(m.HelmInstallOpen, false) }
 	// One state opens either, by whether a release is being changed.
 	openAs := func(editing bool) ggui.Binding[bool] {
-		return ggui.Bind(func() bool { return m.HelmInstallOpen.Get() && m.HelmEditingExisting.Get() == editing },
-			func(on bool) {
-				if !on && ggui.Peek(m.HelmEditingExisting) == editing {
-					closeIt()
+		return ggui.Bind(func(r ggui.Read) bool { return r.Get(m.HelmInstallOpen) && r.Get(m.HelmEditingExisting) == editing },
+			func(u ggui.UI, on bool) {
+				if !on && u.Peek(m.HelmEditingExisting) == editing {
+					closeIt(u)
 				}
 			})
 	}
-	disabled := ggui.Derived(func() bool {
-		return m.HelmInstallBusy.Get() ||
-			strings.TrimSpace(m.HelmReleaseName.Get()) == "" ||
-			strings.TrimSpace(m.HelmChartName.Get()) == ""
+	disabled := ggui.Derived(func(r ggui.Read) bool {
+		return r.Get(m.HelmInstallBusy) ||
+			strings.TrimSpace(r.Get(m.HelmReleaseName)) == "" ||
+			strings.TrimSpace(r.Get(m.HelmChartName)) == ""
 	})
 	nothingPicked := ggui.Map(m.HelmChartName, func(name string) bool { return strings.TrimSpace(name) == "" })
 	head := func(title string, under ...ggui.Widget) ggui.Widget {
@@ -231,7 +231,7 @@ func helmInstallDialog(m *Model) ggui.Widget {
 	steps := func(at int) ggui.Widget {
 		return widget.Box(wizardSteps(at, tr("Choose a chart"), tr("Settings and install"))).Pad(8, 0, 0, 0)
 	}
-	install := ui.Dialog(openAs(false), ggui.View(m.HelmInstallStep, func(step int) ggui.Widget {
+	install := presented(openAs(false), ui.Dialog("", ggui.View(m.HelmInstallStep, func(step int) ggui.Widget {
 		if step == HelmStepChart {
 			return widget.Column(head(tr("Install Helm chart"), steps(0)), helmChartSearch(m)).Gap(14).Stretch()
 		}
@@ -240,9 +240,9 @@ func helmInstallDialog(m *Model) ggui.Widget {
 		if step == HelmStepChart {
 			return widget.Row(
 				// A chart Artifact Hub does not list is named by hand.
-				ui.Button(tr("Name a chart myself"), func() {
-					m.HelmSelected.Set(artifacthub.PackageDetail{})
-					m.HelmSettingsStep()
+				ui.Button(tr("Name a chart myself"), func(u ggui.UI) {
+					u.Set(m.HelmSelected, artifacthub.PackageDetail{})
+					m.HelmSettingsStep(u)
 				}).Ghost(),
 				widget.Spacer(),
 				ui.Button(tr("Cancel"), closeIt).Outline(),
@@ -250,19 +250,19 @@ func helmInstallDialog(m *Model) ggui.Widget {
 			).Gap(8).Align(widget.AlignCenter)
 		}
 		return widget.Row(
-			ui.Button(tr("Back"), m.HelmChartStep).Ghost().Icon(glyph(lucide.ArrowLeft, 14)),
+			ui.Button(tr("Back"), m.HelmChartStep).Ghost().Leading(glyph(lucide.ArrowLeft, 14)),
 			widget.Spacer(),
 			ui.Button(tr("Cancel"), closeIt).Outline(),
 			ui.Button(tr("Install"), m.SubmitHelmInstall).BindDisabled(disabled),
 		).Gap(8).Align(widget.AlignCenter)
-	}))
-	configure := ui.Dialog(openAs(true), widget.Column(
+	})))
+	configure := presented(openAs(true), ui.Dialog("", widget.Column(
 		head(tr("Configure Helm release")),
 		helmReleaseForm(m, true),
 	).Gap(14).Stretch()).Width(640).Name(tr("Configure Helm release")).Footer(
 		ui.Button(tr("Cancel"), closeIt).Outline(),
 		ui.Button(tr("Upgrade"), m.SubmitHelmInstall).BindDisabled(disabled),
-	)
+	))
 	return widget.Column(install, configure)
 }
 
@@ -295,14 +295,14 @@ func wizardSteps(at int, labels ...string) ggui.Widget {
 // and what answers them in a list as tall as the form beside it. Picking
 // one fills the form.
 func helmChartSearch(m *Model) ggui.Widget {
-	verified := ggui.Bind(m.HelmVerifiedOnly.Get, func(v bool) {
-		m.HelmVerifiedOnly.Set(v)
-		m.SearchArtifactHub()
+	verified := ggui.Bind(get(m.HelmVerifiedOnly), func(u ggui.UI, v bool) {
+		u.Set(m.HelmVerifiedOnly, v)
+		m.SearchArtifactHub(u)
 	})
 	field := widget.Row(
 		widget.Expanded(ui.TextField(m.HelmSearchQuery).
 			Placeholder(tr("Search Artifact Hub (e.g. redis, postgres, cert-manager)…")).
-			OnSubmit(func(string) { m.SearchArtifactHub() }).
+			OnSubmit(func(string) { ggui.RunAction(func(u ggui.UI) { m.SearchArtifactHub(u) }) }).
 			Name(tr("Search Artifact Hub"))),
 		tip(ui.ButtonWith(glyph(lucide.Search, 15), m.SearchArtifactHub).Outline().Size(ui.ButtonIcon).
 			Name(tr("Search")).BindDisabled(m.HelmSearching), tr("Search")),
@@ -314,12 +314,12 @@ func helmChartSearch(m *Model) ggui.Widget {
 		pkgs     []artifacthub.Package
 		selected string
 	}
-	ss := ggui.Derived(func() searchState {
+	ss := ggui.Derived(func(r ggui.Read) searchState {
 		return searchState{
-			busy:     m.HelmSearching.Get(),
-			err:      m.HelmSearchErr.Get(),
-			pkgs:     m.HelmSearchResults.Get(),
-			selected: m.HelmSelected.Get().Slug(),
+			busy:     r.Get(m.HelmSearching),
+			err:      r.Get(m.HelmSearchErr),
+			pkgs:     r.Get(m.HelmSearchResults),
+			selected: r.Get(m.HelmSelected).Slug(),
 		}
 	}).WithEqual(nil)
 	count := ui.CaptionOf(ggui.Map(ss, func(st searchState) string {
@@ -347,7 +347,7 @@ func helmChartSearch(m *Model) ggui.Widget {
 	return widget.Column(
 		field,
 		widget.Row(ui.Switch(verified, tr("Verified publishers only")).Small(), widget.Spacer(), count).Align(widget.AlignCenter),
-		widget.Box(results).Height(380).Radius(8).Fill(uitheme.Muted).Border(1, colorBorder),
+		widget.Box(results).Height(380).Radius(8).Fill(uitheme.Muted).Outline(1, colorBorder),
 	).Gap(10).Stretch()
 }
 
@@ -373,9 +373,9 @@ func helmChartRow(m *Model, pkg artifacthub.Package, picked bool) ggui.Widget {
 	}
 	box := widget.Box(widget.Column(lines...).Gap(2).Stretch()).Pad(8, 10).Radius(6)
 	if picked {
-		box = box.Fill(uitheme.Accent).Border(1, colorBlue)
+		box = box.Fill(uitheme.Accent).Outline(1, colorBlue)
 	}
-	return ui.ButtonWith(box, func() { m.PickArtifactHubPackage(pkg) }).Ghost().Name(pkg.Slug())
+	return ui.ButtonWith(box, func(u ggui.UI) { m.PickArtifactHubPackage(u, pkg) }).Ghost().Name(pkg.Slug())
 }
 
 // helmReleaseForm is what a chart is installed as: the chart, where it is
@@ -389,7 +389,7 @@ func helmReleaseForm(m *Model, editing bool) ggui.Widget {
 		keys   *yamlNode
 	)
 	chartKeys := func() *yamlNode {
-		d := ggui.Peek(m.HelmSelected).DefaultValues
+		d := snapshot(m.HelmSelected).DefaultValues
 		if strings.TrimSpace(d) == "" {
 			return nil
 		}
@@ -419,10 +419,10 @@ func helmReleaseForm(m *Model, editing bool) ggui.Widget {
 			acts = append(acts, widget.Row(ui.Spinner().Size(12), ui.Caption(tr("Loading chart details…")).Size(12)).Gap(6).Align(widget.AlignCenter))
 		}
 		if strings.TrimSpace(v.detail.DefaultValues) != "" {
-			acts = append(acts, ui.Button(tr("Load default values"), m.LoadDefaultHelmValues).Outline().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.FileText, 12)))
+			acts = append(acts, ui.Button(tr("Load default values"), m.LoadDefaultHelmValues).Outline().Size(ui.ButtonExtraSmall).Leading(glyph(lucide.FileText, 12)))
 		}
 		pageURL := v.detail.PageURL()
-		acts = append(acts, ui.Button("Artifact Hub", func() { m.Open(pageURL) }).Ghost().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.ExternalLink, 12)))
+		acts = append(acts, ui.Button("Artifact Hub", func(u ggui.UI) { m.Open(u, pageURL) }).Ghost().Size(ui.ButtonExtraSmall).Leading(glyph(lucide.ExternalLink, 12)))
 		return widget.Box(widget.Row(
 			glyph(lucide.Package, 15).Color(colorGray),
 			widget.Expanded(ui.OverflowTooltip(widget.Text(v.detail.Slug()).Size(13).Weight(ggui.WeightMedium).NoWrap().Ellipsis())),
@@ -462,8 +462,8 @@ func helmReleaseForm(m *Model, editing bool) ggui.Widget {
 		refused string
 		kube    string
 	}
-	check := ggui.View(ggui.Derived(func() checked {
-		return checked{m.HelmInstallBusy.Get(), m.HelmCheckErr.Get(), kube.Get()}
+	check := ggui.View(ggui.Derived(func(r ggui.Read) checked {
+		return checked{r.Get(m.HelmInstallBusy), r.Get(m.HelmCheckErr), r.Get(kube)}
 	}), func(c checked) ggui.Widget {
 		if c.busy {
 			return widget.Row(ui.Spinner().Size(12), ui.Caption(tr("Rendering the chart with these values…")).Size(12)).Gap(8).Align(widget.AlignCenter)
@@ -486,7 +486,7 @@ func helmReleaseForm(m *Model, editing bool) ggui.Widget {
 			title := tr("The chart does not take these values")
 			if len(p.Missing) > 0 {
 				title = tr("The chart needs a value: %s", strings.Join(p.Missing, ", "))
-				acts = append(acts, ui.Button(tr("Add to values"), func() { m.AddHelmValues(p.Missing) }).Size(ui.ButtonSmall).Icon(glyph(lucide.Plus, 14)))
+				acts = append(acts, ui.Button(tr("Add to values"), func(u ggui.UI) { m.AddHelmValues(u, p.Missing) }).Size(ui.ButtonSmall).Leading(glyph(lucide.Plus, 14)))
 			}
 			alert = ui.Alert(title, says+"\n"+tr("Nothing was installed.")).Destructive().Icon(icons.Alert)
 		default:

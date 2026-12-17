@@ -106,8 +106,8 @@ func (m *Model) ensureLocalRegistryStarted() error {
 	}
 	if !srv.Running() {
 		if err := srv.Start(); err != nil {
-			m.post(func() {
-				m.LocalRegistry.Update(func(st LocalRegistryState) LocalRegistryState {
+			m.post(func(u ggui.UI) {
+				u.Update(m.LocalRegistry, func(st LocalRegistryState) LocalRegistryState {
 					st.Running = false
 					st.Addr = ""
 					st.Err = err.Error()
@@ -118,8 +118,8 @@ func (m *Model) ensureLocalRegistryStarted() error {
 		}
 	}
 	addr := srv.Addr()
-	m.post(func() {
-		m.LocalRegistry.Update(func(st LocalRegistryState) LocalRegistryState {
+	m.post(func(u ggui.UI) {
+		u.Update(m.LocalRegistry, func(st LocalRegistryState) LocalRegistryState {
 			st.Running = true
 			st.Addr = addr
 			st.Err = ""
@@ -134,30 +134,31 @@ func (m *Model) ensureLocalRegistryStarted() error {
 // (yielding port 5001 whenever a legacy registry:2 sandbox is active).
 // Call it from Start.
 func (m *Model) followLocalRegistry() {
-	ggui.Effect(func() ggui.Cleanup {
-		set := m.Settings.Get()
-		seStatus := m.SandboxEngineStatus.Get()
-		rows := m.Rows.Get()
-		m.syncLocalRegistryWith(set, seStatus, rows, false)
+	m.effect(func(r ggui.Read) ggui.Cleanup {
+		set := r.Get(m.Settings)
+		seStatus := r.Get(m.SandboxEngineStatus)
+		rows := r.Get(m.Rows)
+		ggui.RunAction(func(u ggui.UI) { m.syncLocalRegistryWith(u, set, seStatus, rows, false) })
 		return nil
 	})
-	ggui.Watch(m.ImageView, func(view int) {
+	m.watch(m.ImageView, func(u ggui.UI, view int) ggui.Cleanup {
 		if view == ImagesRegistry {
-			m.LoadLocalRegistry()
+			m.LoadLocalRegistry(u)
 		}
+		return nil
 	})
 }
 
-func (m *Model) syncLocalRegistry() {
-	m.syncLocalRegistryWith(
-		ggui.Peek(m.Settings),
-		ggui.Peek(m.SandboxEngineStatus),
-		ggui.Peek(m.Rows),
+func (m *Model) syncLocalRegistry(u ggui.UI) {
+	m.syncLocalRegistryWith(u,
+		u.Peek(m.Settings),
+		u.Peek(m.SandboxEngineStatus),
+		u.Peek(m.Rows),
 		false,
 	)
 }
 
-func (m *Model) syncLocalRegistryWith(set store.Settings, seStatus SandboxEngineStatus, rows []Row, forceRetry bool) {
+func (m *Model) syncLocalRegistryWith(u ggui.UI, set store.Settings, seStatus SandboxEngineStatus, rows []Row, forceRetry bool) {
 	mode := set.LocalRegistryMode()
 	legacyRow, hasLegacy := m.RecipeSandbox(rows, recipes.Registry)
 	legacyActive := hasLegacy && legacyRow.State.Status.Active()
@@ -172,7 +173,7 @@ func (m *Model) syncLocalRegistryWith(set store.Settings, seStatus SandboxEngine
 	wasWant := m.localRegWant
 	m.localRegWant = wantRunning
 
-	m.LocalRegistry.Update(func(st LocalRegistryState) LocalRegistryState {
+	u.Update(m.LocalRegistry, func(st LocalRegistryState) LocalRegistryState {
 		st.Mode = mode
 		st.LegacyActive = legacyActive
 		st.LegacyPaused = legacyPaused
@@ -196,7 +197,7 @@ func (m *Model) syncLocalRegistryWith(set store.Settings, seStatus SandboxEngine
 	if wantRunning {
 		if running && m.localRegInFlight != "stop" {
 			addr := srv.Addr()
-			m.LocalRegistry.Update(func(st LocalRegistryState) LocalRegistryState {
+			u.Update(m.LocalRegistry, func(st LocalRegistryState) LocalRegistryState {
 				st.Running = true
 				st.Addr = addr
 				st.Err = ""
@@ -207,7 +208,7 @@ func (m *Model) syncLocalRegistryWith(set store.Settings, seStatus SandboxEngine
 		if m.localRegInFlight == "start" && !forceRetry {
 			return
 		}
-		if !forceRetry && wasWant && ggui.Peek(m.LocalRegistry).Err != "" {
+		if !forceRetry && wasWant && u.Peek(m.LocalRegistry).Err != "" {
 			return
 		}
 		m.reconcileLocalRegistry(srv, true, "start")
@@ -215,7 +216,7 @@ func (m *Model) syncLocalRegistryWith(set store.Settings, seStatus SandboxEngine
 	}
 
 	if !running && m.localRegInFlight != "start" {
-		m.LocalRegistry.Update(func(st LocalRegistryState) LocalRegistryState {
+		u.Update(m.LocalRegistry, func(st LocalRegistryState) LocalRegistryState {
 			st.Running = false
 			st.Addr = ""
 			st.Err = ""
@@ -258,7 +259,7 @@ func (m *Model) reconcileLocalRegistry(srv *localreg.Server, want bool, op strin
 		runningAfter = srv.Running()
 		addrAfter = srv.Addr()
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if m.localRegSyncGen != gen {
 			return
 		}
@@ -266,7 +267,7 @@ func (m *Model) reconcileLocalRegistry(srv *localreg.Server, want bool, op strin
 		if m.quitting {
 			return
 		}
-		m.LocalRegistry.Update(func(st LocalRegistryState) LocalRegistryState {
+		u.Update(m.LocalRegistry, func(st LocalRegistryState) LocalRegistryState {
 			st.Running = runningAfter
 			st.Addr = addrAfter
 			if err != nil {
@@ -276,40 +277,40 @@ func (m *Model) reconcileLocalRegistry(srv *localreg.Server, want bool, op strin
 			}
 			return st
 		})
-		m.LoadLocalRegistry()
+		m.LoadLocalRegistry(u)
 	})
 }
 
 // SetLocalRegistryMode updates Settings.LocalRegistry (auto, on, or off) and
 // synchronizes the built-in local registry server.
-func (m *Model) SetLocalRegistryMode(mode string) {
+func (m *Model) SetLocalRegistryMode(u ggui.UI, mode string) {
 	switch mode {
 	case store.LocalRegistryAuto, store.LocalRegistryOn, store.LocalRegistryOff:
 	default:
 		mode = store.LocalRegistryAuto
 	}
-	if ggui.Peek(m.Settings).LocalRegistryMode() != mode {
-		m.UpdateSettings(func(s *store.Settings) {
+	if u.Peek(m.Settings).LocalRegistryMode() != mode {
+		m.UpdateSettings(u, func(s *store.Settings) {
 			s.LocalRegistry = mode
 		})
 	}
-	m.syncLocalRegistry()
+	m.syncLocalRegistry(u)
 }
 
 // RetryLocalRegistry clears the last start error and retries starting the
 // built-in local registry.
-func (m *Model) RetryLocalRegistry() {
-	m.syncLocalRegistryWith(
-		ggui.Peek(m.Settings),
-		ggui.Peek(m.SandboxEngineStatus),
-		ggui.Peek(m.Rows),
+func (m *Model) RetryLocalRegistry(u ggui.UI) {
+	m.syncLocalRegistryWith(u,
+		u.Peek(m.Settings),
+		u.Peek(m.SandboxEngineStatus),
+		u.Peek(m.Rows),
 		true,
 	)
 }
 
 // LoadLocalRegistry reads the images and disk usage stored in the built-in
 // local registry directory. Works whether the HTTP server is running or stopped.
-func (m *Model) LoadLocalRegistry() {
+func (m *Model) LoadLocalRegistry(u ggui.UI) {
 	if m.Offline {
 		return
 	}
@@ -322,7 +323,7 @@ func (m *Model) LoadLocalRegistry() {
 		return
 	}
 	m.localRegLoading = true
-	m.LocalRegistryImages.Update(func(l Listing[localreg.ImageEntry]) Listing[localreg.ImageEntry] {
+	u.Update(m.LocalRegistryImages, func(l Listing[localreg.ImageEntry]) Listing[localreg.ImageEntry] {
 		l.Loading = true
 		return l
 	})
@@ -336,18 +337,18 @@ func (m *Model) LoadLocalRegistry() {
 		}
 		stats, err = srv.DiskUsage()
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		m.localRegLoading = false
 		if m.localRegAgain {
 			m.localRegAgain = false
-			m.LoadLocalRegistry()
+			m.LoadLocalRegistry(u)
 			return
 		}
 		l := Listing[localreg.ImageEntry]{Items: items, Loaded: true}
 		if err != nil {
 			l.Err = err.Error()
 		} else {
-			m.LocalRegistry.Update(func(st LocalRegistryState) LocalRegistryState {
+			u.Update(m.LocalRegistry, func(st LocalRegistryState) LocalRegistryState {
 				st.TotalBytes = stats.TotalBytes
 				st.ReclaimableBytes = stats.ReclaimableBytes
 				st.ImageCount = stats.ImageCount
@@ -355,23 +356,23 @@ func (m *Model) LoadLocalRegistry() {
 				return st
 			})
 		}
-		m.LocalRegistryImages.Set(l)
+		u.Set(m.LocalRegistryImages, l)
 	})
 }
 
 // AskDeleteLocalRegistryImage confirms and removes a tagged image from the
 // built-in local registry, reclaiming any blobs that become unreferenced.
-func (m *Model) AskDeleteLocalRegistryImage(img localreg.ImageEntry) {
+func (m *Model) AskDeleteLocalRegistryImage(u ggui.UI, img localreg.ImageEntry) {
 	key := img.Key()
 	busyKey := "lreg:" + key
 	if m.isBusy(busyKey) {
 		return
 	}
-	m.Confirm(
+	m.Confirm(u,
 		tr("Delete %s?", key),
 		tr("The tag is removed from the local registry (%s) and any unused layers are reclaimed.", formatBytes(img.Size)),
 		tr("Delete"),
-		func() {
+		func(u ggui.UI) {
 			if m.isBusy(busyKey) {
 				return
 			}
@@ -379,22 +380,22 @@ func (m *Model) AskDeleteLocalRegistryImage(img localreg.ImageEntry) {
 			if srv == nil {
 				return
 			}
-			m.setBusy(busyKey, true)
+			m.setBusy(u, busyKey, true)
 			var res localreg.GCResult
 			m.async(func(context.Context) error {
 				var err error
 				res, err = srv.DeleteTag(img.Repository, img.Tag)
 				return err
-			}, func(err error) {
-				m.setBusy(busyKey, false)
+			}, func(u ggui.UI, err error) {
+				m.setBusy(u, busyKey, false)
 				if err != nil {
-					m.toastError(tr("Could not delete %s", key), err)
+					m.toastError(u, tr("Could not delete %s", key), err)
 				} else if res.ReclaimedBytes > 0 {
-					m.toastOK(tr("Deleted %s", key), tr("Reclaimed %s.", formatBytes(res.ReclaimedBytes)))
+					m.toastOK(u, tr("Deleted %s", key), tr("Reclaimed %s.", formatBytes(res.ReclaimedBytes)))
 				} else {
-					m.toastOK(tr("Deleted %s", key), "")
+					m.toastOK(u, tr("Deleted %s", key), "")
 				}
-				m.LoadLocalRegistry()
+				m.LoadLocalRegistry(u)
 			})
 		},
 	)
@@ -402,21 +403,21 @@ func (m *Model) AskDeleteLocalRegistryImage(img localreg.ImageEntry) {
 
 // AskPruneLocalRegistry confirms and runs garbage collection on the built-in
 // local registry to remove unreferenced manifests and blobs.
-func (m *Model) AskPruneLocalRegistry() {
+func (m *Model) AskPruneLocalRegistry(u ggui.UI) {
 	const busyKey = "lreg:prune"
 	if m.isBusy(busyKey) {
 		return
 	}
-	reclaimable := ggui.Peek(m.LocalRegistry).ReclaimableBytes
+	reclaimable := u.Peek(m.LocalRegistry).ReclaimableBytes
 	desc := tr("Unreferenced manifests and blobs in the local registry are deleted.")
 	if reclaimable > 0 {
 		desc = tr("Unreferenced manifests and blobs in the local registry are deleted (%s reclaimable).", formatBytes(reclaimable))
 	}
-	m.Confirm(
+	m.Confirm(u,
 		tr("Prune local registry?"),
 		desc,
 		tr("Prune"),
-		func() {
+		func(u ggui.UI) {
 			if m.isBusy(busyKey) {
 				return
 			}
@@ -424,20 +425,20 @@ func (m *Model) AskPruneLocalRegistry() {
 			if srv == nil {
 				return
 			}
-			m.setBusy(busyKey, true)
+			m.setBusy(u, busyKey, true)
 			var res localreg.GCResult
 			m.async(func(context.Context) error {
 				var err error
 				res, err = srv.GC()
 				return err
-			}, func(err error) {
-				m.setBusy(busyKey, false)
+			}, func(u ggui.UI, err error) {
+				m.setBusy(u, busyKey, false)
 				if err != nil {
-					m.toastError(tr("Prune failed"), err)
+					m.toastError(u, tr("Prune failed"), err)
 				} else {
-					m.toastOK(tr("Local registry pruned"), tr("Reclaimed %s.", formatBytes(res.ReclaimedBytes)))
+					m.toastOK(u, tr("Local registry pruned"), tr("Reclaimed %s.", formatBytes(res.ReclaimedBytes)))
 				}
-				m.LoadLocalRegistry()
+				m.LoadLocalRegistry(u)
 			})
 		},
 	)
@@ -464,7 +465,7 @@ func (m *Model) CloseLocalRegistry() {
 }
 
 // OpenRegistry opens the Images page on the Local Registry tab.
-func (m *Model) OpenRegistry() {
-	m.GoImages(ImagesRegistry)
-	m.LoadLocalRegistry()
+func (m *Model) OpenRegistry(u ggui.UI) {
+	m.GoImages(u, ImagesRegistry)
+	m.LoadLocalRegistry(u)
 }

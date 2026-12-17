@@ -152,12 +152,14 @@ type Model struct {
 	after              func(time.Duration, func())
 	forgetNodePassword func(ctx context.Context, node string) error
 	host               ggui.Host
+	wiring             []func(b ggui.Build)
+	mounted            bool
 	appMenu            func() []ggui.MenuItem
 
 	clientMu sync.Mutex
 	client   *rungv.Client
 
-	Toasts *ui.ToasterWidget
+	Toasts *toaster
 
 	Page            *ggui.StateValue[string]
 	Settings        *ggui.StateValue[store.Settings]
@@ -477,7 +479,7 @@ type Model struct {
 	ConfirmText   *ggui.StateValue[string]
 	ConfirmLabel  *ggui.StateValue[string]
 	ConfirmSafe   *ggui.StateValue[bool] // the action destroys nothing: its button is not red
-	confirmAction func()
+	confirmAction func(ggui.UI)
 	PullOpen      *ggui.StateValue[bool]
 	PullTarget    *ggui.StateValue[int]
 	PullRef       *ggui.StateValue[string]
@@ -578,7 +580,7 @@ type Model struct {
 	// helmInstallShown says an install that is on shows, whose lines are
 	// read again at each poll.
 	helmDetailLoading, helmDetailAgain, helmLogLoading bool
-	helmInstallShown                                   func() bool
+	helmInstallShown                                   func(ggui.UI) bool
 	// helmOpenWhenListed is the release that was just asked for: its
 	// install shows as soon as the cluster lists it.
 	helmOpenWhenListed string
@@ -698,7 +700,7 @@ func NewModel(st store.Store, dataDir string) *Model {
 	m := &Model{
 		store:   st,
 		dataDir: dataDir,
-		Toasts:  ui.NewToaster().Limit(3),
+		Toasts:  &toaster{},
 
 		Page:            ggui.State(homePage(settings)),
 		Settings:        ggui.State(settings),
@@ -968,13 +970,13 @@ func NewModel(st store.Store, dataDir string) *Model {
 	m.dockerBindSymlinks.Store(settings.DockerBindSymlinks)
 	m.dockerBindHostPerms.Store(settings.DockerBindHostPerms)
 	m.developerMode.Store(settings.DeveloperMode)
-	m.updateHostInfoSnapshot(settings, Engine{}, false)
+	compute(func(r ggui.Read) ext.HostInfo { return m.updateHostInfoSnapshot(r, settings, Engine{}, false) })
 	m.watchAmd64Check()
-	ggui.OnCleanup(m.Toasts.Close)
-	ggui.OnCleanup(m.CloseLocalRegistry)
-	ggui.OnCleanup(m.CloseLocalProxy)
-	ggui.OnCleanup(m.CloseMCPServer)
-	ggui.OnCleanup(m.stopExtensionWatchers)
+	m.onCleanup(m.Toasts.Close)
+	m.onCleanup(m.CloseLocalRegistry)
+	m.onCleanup(m.CloseLocalProxy)
+	m.onCleanup(m.CloseMCPServer)
+	m.onCleanup(m.stopExtensionWatchers)
 	m.nodes = &nodenet.Network{Dir: filepath.Join(dataDir, "nodes"), Client: m.Client}
 	m.sup = &sandbox.Supervisor{
 		Client:    m.Client,
@@ -1029,22 +1031,23 @@ func NewModel(st store.Store, dataDir string) *Model {
 		running, _, _ := podCounts(l.Items)
 		return running
 	})
-	m.Pod = ggui.Derived(func() kubeapi.Pod {
-		return chosenPod(ownedPods(userPods(m.Pods.Get().Items, m.SystemPods.Get()), m.PodOwner.Get()), m.SelectedPod.Get())
+	m.Pod = ggui.Derived(func(r ggui.Read) kubeapi.Pod {
+		return chosenPod(ownedPods(userPods(r.Get(m.Pods).Items, r.Get(m.SystemPods)), r.Get(m.PodOwner)), r.Get(m.SelectedPod))
 	}).WithEqual(kubeapi.Pod.Equal)
-	ggui.Watch(m.SystemPods, func(on bool) {
+	m.watch(m.SystemPods, func(u ggui.UI, on bool) ggui.Cleanup {
 		if !on {
-			if ref := ggui.Peek(m.PodOwner); ref != (WorkloadRef{}) && systemNamespace(ref.Namespace) {
-				m.PodOwner.Set(WorkloadRef{})
+			if ref := u.Peek(m.PodOwner); ref != (WorkloadRef{}) && systemNamespace(ref.Namespace) {
+				u.Set(m.PodOwner, WorkloadRef{})
 			}
 		}
+		return nil
 	})
 	m.PodLogContainer = ggui.Combine(m.Pod, m.PodContainer, podLogContainer)
-	m.Menus = ggui.Derived(func() MenuState {
-		ctrs := m.DockerContainers.Get()
-		s := menuState(m.Rows.Get(), ctrs, m.Pods.Get(), m.PodsWaiting.Get(), m.DockerLink.View.Get(), m.KubeLink.View.Get())
-		s.SandboxEngineStatus = m.SandboxEngineStatus.Get()
-		s.Forwards = menuForwards(m.Forwards.Get())
+	m.Menus = ggui.Derived(func(r ggui.Read) MenuState {
+		ctrs := r.Get(m.DockerContainers)
+		s := menuState(r.Get(m.Rows), ctrs, r.Get(m.Pods), r.Get(m.PodsWaiting), r.Get(m.DockerLink.View), r.Get(m.KubeLink.View))
+		s.SandboxEngineStatus = r.Get(m.SandboxEngineStatus)
+		s.Forwards = menuForwards(r.Get(m.Forwards))
 		return s
 	}).WithEqual(MenuState.Equal)
 	m.Active = m.States.Map(func(states map[string]sandbox.State) int {
@@ -1081,12 +1084,12 @@ func NewModel(st store.Store, dataDir string) *Model {
 		}
 		return ""
 	})
-	m.DraftWarning = ggui.Derived(func() string {
-		feat := m.RungvFeatures.Get()
-		if m.DraftError.Get() != "" || !m.Engine.Get().Ready() {
+	m.DraftWarning = ggui.Derived(func(r ggui.Read) string {
+		feat := r.Get(m.RungvFeatures)
+		if r.Get(m.DraftError) != "" || !r.Get(m.Engine).Ready() {
 			return ""
 		}
-		spec, err := m.Draft.Get().Spec()
+		spec, err := r.Get(m.Draft).Spec()
 		if err != nil {
 			return ""
 		}
@@ -1208,51 +1211,51 @@ func (m *Model) Client() *rungv.Client {
 	return &c
 }
 
-func (m *Model) post(fn func()) {
+func (m *Model) post(fn func(ggui.UI)) {
 	if m.host != nil {
-		m.host.Post(fn)
+		m.host.Post(func() { ggui.RunAction(fn) })
 	}
 }
 
 // async runs work on a goroutine and done with its error on the UI thread.
-func (m *Model) async(work func(ctx context.Context) error, done func(error)) {
+func (m *Model) async(work func(ctx context.Context) error, done func(ggui.UI, error)) {
 	m.asyncFor(10*time.Minute, work, done)
 }
 
-func (m *Model) toastError(title string, err error) {
+func (m *Model) toastError(u ggui.UI, title string, err error) {
 	desc := err.Error()
 	if advice := rungv.Diagnose(desc, 0); advice != "" {
 		desc += "\n" + advice
 	}
-	m.Toasts.Push(ui.Toast(title, desc).Error().Duration(8 * time.Second))
+	m.Toasts.Push(u, ui.Toast(title, desc).Error().Duration(8*time.Second))
 }
 
-func (m *Model) toastOK(title, desc string) {
-	m.Toasts.Push(ui.Toast(title, desc).Success())
+func (m *Model) toastOK(u ggui.UI, title, desc string) {
+	m.Toasts.Push(u, ui.Toast(title, desc).Success())
 }
 
 // Confirm asks before running action.
-func (m *Model) Confirm(title, text, label string, action func()) {
-	m.ConfirmTitle.Set(title)
-	m.ConfirmText.Set(text)
-	m.ConfirmLabel.Set(label)
+func (m *Model) Confirm(u ggui.UI, title, text, label string, action func(ggui.UI)) {
+	u.Set(m.ConfirmTitle, title)
+	u.Set(m.ConfirmText, text)
+	u.Set(m.ConfirmLabel, label)
 	m.confirmAction = action
-	m.ConfirmSafe.Set(false)
-	m.ConfirmOpen.Set(true)
+	u.Set(m.ConfirmSafe, false)
+	u.Set(m.ConfirmOpen, true)
 }
 
 // Offer asks before running an action that destroys nothing, such as
 // starting what another action needs.
-func (m *Model) Offer(title, text, label string, action func()) {
-	m.Confirm(title, text, label, action)
-	m.ConfirmSafe.Set(true)
+func (m *Model) Offer(u ggui.UI, title, text, label string, action func(ggui.UI)) {
+	m.Confirm(u, title, text, label, action)
+	u.Set(m.ConfirmSafe, true)
 }
 
 // RunConfirmed runs the pending confirmation.
-func (m *Model) RunConfirmed() {
+func (m *Model) RunConfirmed(u ggui.UI) {
 	if fn := m.confirmAction; fn != nil {
 		m.confirmAction = nil
-		fn()
+		fn(u)
 	}
 }
 
@@ -1268,72 +1271,72 @@ func homePage(s store.Settings) string {
 // Go switches the page. The Containers page opens only while the Docker
 // Engine runs, and the cluster's views, its pods among them, only while
 // the cluster does, as the sidebar and the menus that lead there say.
-func (m *Model) Go(page string) {
-	if page == PageDashboard && ggui.Peek(m.Settings).HideOverview {
+func (m *Model) Go(u ggui.UI, page string) {
+	if page == PageDashboard && u.Peek(m.Settings).HideOverview {
 		page = PageSandboxes
 	}
-	if (page == PageContainers || page == PageNetworks) && ggui.Peek(m.ContainersAccess) != ContainersOpen ||
-		clusterPage(page) && ggui.Peek(m.PodsAccess) != PodsOpen {
+	if (page == PageContainers || page == PageNetworks) && u.Peek(m.ContainersAccess) != ContainersOpen ||
+		clusterPage(page) && u.Peek(m.PodsAccess) != PodsOpen {
 		return
 	}
-	if prev := ggui.Peek(m.Page); prev != page && strings.HasPrefix(prev, PageExtensionPrefix) {
+	if prev := u.Peek(m.Page); prev != page && strings.HasPrefix(prev, PageExtensionPrefix) {
 		m.cancelExtensionStream()
 	}
 	if page != PageDashboard {
 		// Its tiles as they were changed are kept, as by Done.
-		m.DoneOverview()
+		m.DoneOverview(u)
 	}
-	m.Page.Set(page)
+	u.Set(m.Page, page)
 	switch page {
 	case PageImages:
-		m.LoadImages()
-		m.LoadDockerImages()
-		m.LoadLocalRegistry()
+		m.LoadImages(u)
+		m.LoadDockerImages(u)
+		m.LoadLocalRegistry(u)
 	case PageBuilds:
 		// The builder's state as it is now: its history is followed while
 		// it runs.
-		m.refreshBuilderState()
+		m.refreshBuilderState(u)
 	case PageVolumes:
-		m.LoadVolumes()
+		m.LoadVolumes(u)
 	case PageSnapshots:
-		m.LoadSnapshots()
+		m.LoadSnapshots(u)
 	case PageDashboard:
 		m.LoadDisk()
-		m.LoadSnapshots()
-		m.LoadDocker()
-		m.LoadDockerNetworks()
-		m.LoadPods()
+		m.LoadSnapshots(u)
+		m.LoadDocker(u)
+		m.LoadDockerNetworks(u)
+		m.LoadPods(u)
 	case PageSandboxes:
-		m.LoadDocker()
-		m.LoadPods()
+		m.LoadDocker(u)
+		m.LoadPods(u)
 	case PageSettings:
 		m.LoadDisk()
-		m.LoadLocalRegistry()
+		m.LoadLocalRegistry(u)
 	case PageLabs:
 		if amd64BuilderPlatform() {
-			m.CheckAmd64()
-			m.refreshAmd64State()
-			m.refreshMicroVMState()
+			m.CheckAmd64(u)
+			m.refreshAmd64State(u)
+			m.refreshMicroVMState(u)
 		}
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 	case PageExtensions:
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 	case PageDocker:
-		m.LoadDocker()
-		m.LoadDockerImages()
-		m.LoadDockerNetworks()
+		m.LoadDocker(u)
+		m.LoadDockerImages(u)
+		m.LoadDockerNetworks(u)
 	case PageContainers:
-		m.SheetOpen.Set(true)
-		m.raiseSheet()
-		m.LoadDocker()
+		u.Set(m.SheetOpen, true)
+		m.raiseSheet(u)
+		m.LoadDocker(u)
 	case PageNetworks:
-		m.LoadDocker()
-		m.LoadDockerNetworks()
+		m.LoadDocker(u)
+		m.LoadDockerNetworks(u)
 	case PageKubernetes:
-		m.CheckKubeconfig()
-		m.LoadPods()
+		m.CheckKubeconfig(u)
+		m.LoadPods(u)
 	case PagePods, PageWorkloads, PageServices:
-		m.LoadPods()
+		m.LoadPods(u)
 	}
 }
 
@@ -1344,22 +1347,22 @@ const connectTab = 1
 
 // Start locates rungv, loads everything and starts the autostart
 // sandboxes. Call it on the UI thread after Attach.
-func (m *Model) Start() {
-	m.refreshStates()
-	if specs := ggui.Peek(m.Specs); len(specs) > 0 {
-		m.Selected.Set(specs[0].ID)
+func (m *Model) Start(u ggui.UI) {
+	m.refreshStates(u)
+	if specs := u.Peek(m.Specs); len(specs) > 0 {
+		u.Set(m.Selected, specs[0].ID)
 	}
 	if !m.Offline {
-		m.SandboxEngineStatus.Set(SandboxEngineStatus{Opening: true})
+		u.Set(m.SandboxEngineStatus, SandboxEngineStatus{Opening: true})
 	}
-	m.DetectEngine(func(ok bool) {
+	m.DetectEngine(u, func(u ggui.UI, ok bool) {
 		if ok {
-			m.startWithApp()
+			m.startWithApp(u)
 		}
 	})
-	m.syncBundledDocker()
-	m.refreshRungvPathState()
-	m.startDockerProxy()
+	m.syncBundledDocker(u)
+	m.refreshRungvPathState(u)
+	m.startDockerProxy(u)
 	m.followLocalRegistry()
 	m.followLocalProxy()
 	m.followMCPServer()
@@ -1375,13 +1378,13 @@ func (m *Model) Start() {
 	m.followLinks()
 	// A registration to start at login names the program; one that has
 	// moved since is named again.
-	m.refreshAutostart()
-	if !ggui.Peek(m.Settings).NoUpdateCheck {
-		m.CheckUpdate(true)
+	m.refreshAutostart(u)
+	if !u.Peek(m.Settings).NoUpdateCheck {
+		m.CheckUpdate(u, true)
 	}
-	m.startAppUpdates()
+	m.startAppUpdates(u)
 	stopNow := make(chan struct{})
-	ggui.OnCleanup(func() { close(stopNow) })
+	m.onCleanup(func() { close(stopNow) })
 	go func() {
 		t := time.NewTicker(time.Second)
 		defer t.Stop()
@@ -1390,18 +1393,18 @@ func (m *Model) Start() {
 			case <-stopNow:
 				return
 			case <-t.C:
-				m.post(func() { m.Now.Set(time.Now()) })
+				m.post(func(u ggui.UI) { u.Set(m.Now, time.Now()) })
 			}
 		}
 	}()
 }
 
 // DetectEngine looks for rungv and asks it about the host.
-func (m *Model) DetectEngine(then func(ok bool)) {
-	set := ggui.Peek(m.Settings)
+func (m *Model) DetectEngine(u ggui.UI, then func(_ ggui.UI, ok bool)) {
+	set := u.Peek(m.Settings)
 	m.detectGen++
 	gen := m.detectGen
-	m.Engine.Update(func(e Engine) Engine { e.Loading = true; return e })
+	u.Update(m.Engine, func(e Engine) Engine { e.Loading = true; return e })
 	type result struct {
 		e        Engine
 		c        *rungv.Client
@@ -1433,7 +1436,7 @@ func (m *Model) DetectEngine(then func(ok bool)) {
 		r.e.GPURenderer = rungv.LocateGPURenderer(path)
 		r.e.GPURendererVersion = rungv.GPURendererVersion(path)
 		return nil
-	}, func(error) {
+	}, func(u ggui.UI, _ error) {
 		if m.detectGen != gen {
 			return
 		}
@@ -1444,47 +1447,47 @@ func (m *Model) DetectEngine(then func(ok bool)) {
 			m.client = nil
 		}
 		m.clientMu.Unlock()
-		m.RungvFeatures.Set(r.features)
-		m.Engine.Set(r.e)
-		m.refreshRungvPathState()
+		u.Set(m.RungvFeatures, r.features)
+		u.Set(m.Engine, r.e)
+		m.refreshRungvPathState(u)
 		ok := r.e.Path != "" && r.e.Err == ""
 		ready := ok && len(r.e.Info.AvailableBackends) > 0
 		if ok {
-			m.LoadImages()
-			m.LoadVolumes()
+			m.LoadImages(u)
+			m.LoadVolumes(u)
 			m.LoadDisk()
-			m.LoadSnapshots()
+			m.LoadSnapshots(u)
 		}
 		if ready {
-			m.openSandboxEngine()
+			m.openSandboxEngine(u)
 		} else {
-			m.SandboxEngineStatus.Set(SandboxEngineStatus{Opening: false})
+			u.Set(m.SandboxEngineStatus, SandboxEngineStatus{Opening: false})
 		}
 		if then != nil {
-			then(ready)
+			then(u, ready)
 		}
 	})
 }
 
 // SignRungv signs the binary with the hypervisor entitlement (macOS).
-func (m *Model) SignRungv() {
-	path := ggui.Peek(m.Engine).Path
+func (m *Model) SignRungv(u ggui.UI) {
+	path := u.Peek(m.Engine).Path
 	if path == "" {
 		return
 	}
 	m.async(func(ctx context.Context) error {
 		return rungv.Sign(ctx, path)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.toastError(tr("Signing failed"), err)
+			m.toastError(u, tr("Signing failed"), err)
 			return
 		}
 		rungv.ForgetFeatures(path)
 		if abs, err := filepath.Abs(path); err == nil && abs != path {
 			rungv.ForgetFeatures(abs)
 		}
-		m.toastOK(tr("rungvx signed"), tr("Hypervisor.framework access is granted."))
-		m.DetectEngine(nil)
+		m.toastOK(u, tr("rungvx signed"), tr("Hypervisor.framework access is granted."))
+		m.DetectEngine(u, nil)
 	})
 }
 
@@ -1493,15 +1496,15 @@ func (m *Model) SignRungv() {
 func (m *Model) onEvent(e sandbox.Event) {
 	switch e.Kind {
 	case sandbox.EventPortBusy:
-		m.post(func() { m.notePortBusy(e); m.announce(e) })
+		m.post(func(u ggui.UI) { m.notePortBusy(u, e); m.announce(u, e) })
 	case sandbox.EventReady, sandbox.EventExited:
-		m.post(func() {
-			if e.Kind == sandbox.EventExited && ggui.Peek(m.Selected) == e.ID {
-				m.DmesgMode.Set(false)
-				m.DmesgLines.Set(nil)
+		m.post(func(u ggui.UI) {
+			if e.Kind == sandbox.EventExited && u.Peek(m.Selected) == e.ID {
+				u.Set(m.DmesgMode, false)
+				u.Set(m.DmesgLines, nil)
 			}
-			m.refreshStates()
-			m.announce(e)
+			m.refreshStates(u)
+			m.announce(u, e)
 		})
 	default:
 		m.dirty.Store(true)
@@ -1516,7 +1519,7 @@ func (m *Model) onEvent(e sandbox.Event) {
 	}
 }
 
-func (m *Model) announce(e sandbox.Event) {
+func (m *Model) announce(u ggui.UI, e sandbox.Event) {
 	spec, ok := m.spec(e.ID)
 	if !ok || m.quitting {
 		return
@@ -1529,23 +1532,23 @@ func (m *Model) announce(e sandbox.Event) {
 		if err != nil {
 			return
 		}
-		m.Toasts.Push(ui.Toast(tr("Port %d is already in use on this computer", n),
+		m.Toasts.Push(u, ui.Toast(tr("Port %d is already in use on this computer", n),
 			tr("A container publishes it, and will not be reachable at 127.0.0.1:%d until what uses it stops.", n)).Warning().Duration(8*time.Second).
-			Action(tr("Logs"), func() { m.ShowSandbox(e.ID, 0) }))
+			Action(tr("Logs"), func(u ggui.UI) { m.ShowSandbox(u, e.ID, 0) }))
 	case sandbox.EventReady:
-		m.toastOK(tr("%s is ready", spec.Name), m.readyText(spec))
+		m.toastOK(u, tr("%s is ready", spec.Name), m.readyText(spec))
 		if spec.Recipe == recipes.Kubernetes {
-			m.CheckKubeconfig()
+			m.CheckKubeconfig(u)
 			m.CheckLink(m.KubeLink) // it has written its kubeconfig now
 		}
 	case sandbox.EventExited:
-		if m.restartNodeOverAddress(spec) {
+		if m.restartNodeOverAddress(u, spec) {
 			return
 		}
-		again, gaveUp := m.restartByPolicy(spec, e.State)
+		again, gaveUp := m.restartByPolicy(u, spec, e.State)
 		if again {
-			m.LoadVolumes()
-			m.LoadSnapshots()
+			m.LoadVolumes(u)
+			m.LoadSnapshots(u)
 			return
 		}
 		// An engine that ended before it was ever ready is not started again
@@ -1553,7 +1556,7 @@ func (m *Model) announce(e sandbox.Event) {
 		// is, as the user left it running: it may have been ended with the
 		// session at a logout.
 		if (e.State.Status == sandbox.Failed || e.State.Status == sandbox.Exited) && e.State.ReadyAt.IsZero() {
-			m.setResume(e.ID, false)
+			m.setResume(u, e.ID, false)
 		}
 		switch st.Status {
 		case sandbox.Failed:
@@ -1564,18 +1567,18 @@ func (m *Model) announce(e sandbox.Event) {
 			if gaveUp {
 				desc = tr("It ended %d times in a row soon after it started, and is not started again.", restartMaxTries) + "\n" + desc
 			}
-			m.Toasts.Push(ui.Toast(fmt.Sprintf(tr("%s failed (exit %d)"), spec.Name, st.ExitCode), desc).Error().Duration(10*time.Second).
-				Action(tr("Logs"), func() { m.ShowSandbox(e.ID, 0) }))
+			m.Toasts.Push(u, ui.Toast(fmt.Sprintf(tr("%s failed (exit %d)"), spec.Name, st.ExitCode), desc).Error().Duration(10*time.Second).
+				Action(tr("Logs"), func(u ggui.UI) { m.ShowSandbox(u, e.ID, 0) }))
 		case sandbox.Exited:
 			if gaveUp {
-				m.Toasts.Push(ui.Toast(tr("%s exited", spec.Name), tr("It ended %d times in a row soon after it started, and is not started again.", restartMaxTries)).Warning().Duration(10*time.Second).
-					Action(tr("Logs"), func() { m.ShowSandbox(e.ID, 0) }))
+				m.Toasts.Push(u, ui.Toast(tr("%s exited", spec.Name), tr("It ended %d times in a row soon after it started, and is not started again.", restartMaxTries)).Warning().Duration(10*time.Second).
+					Action(tr("Logs"), func(u ggui.UI) { m.ShowSandbox(u, e.ID, 0) }))
 				break
 			}
-			m.Toasts.Push(ui.Toast(tr("%s exited", spec.Name), tr("The guest command finished with code 0.")).Info())
+			m.Toasts.Push(u, ui.Toast(tr("%s exited", spec.Name), tr("The guest command finished with code 0.")).Info())
 		}
-		m.LoadVolumes()
-		m.LoadSnapshots()
+		m.LoadVolumes(u)
+		m.LoadSnapshots(u)
 	}
 }
 
@@ -1591,22 +1594,22 @@ func (m *Model) readyText(s sandbox.Spec) string {
 
 // refreshStates copies the supervisor's states and the selected logs into
 // signals.
-func (m *Model) refreshStates() {
-	specs := ggui.Peek(m.Specs)
+func (m *Model) refreshStates(u ggui.UI) {
+	specs := u.Peek(m.Specs)
 	states := make(map[string]sandbox.State, len(specs))
 	for _, s := range specs {
 		states[s.ID] = m.sup.State(s.ID)
 	}
-	m.States.Set(states)
-	m.refreshExtStates()
-	m.refreshLogs()
+	u.Set(m.States, states)
+	m.refreshExtStates(u)
+	m.refreshLogs(u)
 }
 
-func (m *Model) refreshLogs() {
-	id := ggui.Peek(m.Selected)
+func (m *Model) refreshLogs(u ggui.UI) {
+	id := u.Peek(m.Selected)
 	if id == "" {
 		if m.logSeq != -1 {
-			m.Logs.Set(nil)
+			u.Set(m.Logs, nil)
 			m.logSeq = -1
 		}
 		return
@@ -1614,33 +1617,33 @@ func (m *Model) refreshLogs() {
 	logs := m.sup.Logs(id)
 	if seq := logs.Seq(); seq != m.logSeq {
 		m.logSeq = seq
-		m.Logs.Set(logs.Snapshot())
+		u.Set(m.Logs, logs.Snapshot())
 	}
 }
 
 // Select shows a sandbox in the detail panel.
-func (m *Model) Select(id string) {
-	if ggui.Peek(m.Selected) == id {
+func (m *Model) Select(u ggui.UI, id string) {
+	if u.Peek(m.Selected) == id {
 		return
 	}
-	m.Selected.Set(id)
-	m.DmesgMode.Set(false)
-	m.DmesgLines.Set(nil)
+	u.Set(m.Selected, id)
+	u.Set(m.DmesgMode, false)
+	u.Set(m.DmesgLines, nil)
 	m.logSeq = -2
-	m.refreshLogs()
+	m.refreshLogs(u)
 }
 
 // ShowSandbox opens the sandboxes page on a sandbox and detail tab.
-func (m *Model) ShowSandbox(id string, tab int) {
-	m.Select(id)
-	m.Detail.Set(tab)
-	m.SheetOpen.Set(true)
-	m.raiseSheet()
-	m.Go(PageSandboxes)
+func (m *Model) ShowSandbox(u ggui.UI, id string, tab int) {
+	m.Select(u, id)
+	u.Set(m.Detail, tab)
+	u.Set(m.SheetOpen, true)
+	m.raiseSheet(u)
+	m.Go(u, PageSandboxes)
 }
 
 func (m *Model) spec(id string) (sandbox.Spec, bool) {
-	for _, s := range ggui.Peek(m.Specs) {
+	for _, s := range snapshot(m.Specs) {
 		if s.ID == id {
 			return s, true
 		}
@@ -1648,53 +1651,53 @@ func (m *Model) spec(id string) (sandbox.Spec, bool) {
 	return sandbox.Spec{}, false
 }
 
-func (m *Model) saveSpecs(specs []sandbox.Spec) {
-	m.Specs.Set(specs)
+func (m *Model) saveSpecs(u ggui.UI, specs []sandbox.Spec) {
+	u.Set(m.Specs, specs)
 	if err := m.store.SaveSandboxes(specs); err != nil {
-		m.toastError(tr("Could not save sandboxes"), err)
+		m.toastError(u, tr("Could not save sandboxes"), err)
 	}
-	m.refreshStates()
+	m.refreshStates(u)
 }
 
 // StartSandbox starts a saved sandbox.
-func (m *Model) StartSandbox(id string) {
+func (m *Model) StartSandbox(u ggui.UI, id string) {
 	m.forgetRestart(id)
-	m.startSandbox(id, true)
+	m.startSandbox(u, id, true)
 }
 
 // startSandbox is StartSandbox, the cluster's server with its agents when
 // whole says so: alone, they are started when they can join it.
-func (m *Model) startSandbox(id string, whole bool) {
+func (m *Model) startSandbox(u ggui.UI, id string, whole bool) {
 	spec, ok := m.spec(id)
 	if !ok || m.sup.State(id).Status.Active() {
 		return // a cluster's agent its server started already
 	}
-	if !ggui.Peek(m.Engine).Ready() {
-		m.toastError(tr("The engine is not ready"), errors.New(engineProblem(ggui.Peek(m.Engine))))
+	if !u.Peek(m.Engine).Ready() {
+		m.toastError(u, tr("The engine is not ready"), errors.New(engineProblem(u.Peek(m.Engine))))
 		return
 	}
 	if err := m.sup.Start(spec); err != nil {
-		m.toastError(tr("Could not start %s", spec.Name), err)
+		m.toastError(u, tr("Could not start %s", spec.Name), err)
 		return
 	}
-	m.setResume(id, true)
+	m.setResume(u, id, true)
 	if spec.Recipe == recipes.Kubernetes && whole {
 		// The cluster starts whole: its agents with its server.
-		m.forAgents(spec, func(a string, st sandbox.State) {
+		m.forAgents(u, spec, func(u ggui.UI, a string, st sandbox.State) {
 			if !st.Status.Active() {
-				m.StartSandbox(a)
+				m.StartSandbox(u, a)
 			}
 		})
 	}
-	m.refreshStates()
-	m.LoadVolumes()
+	m.refreshStates(u)
+	m.LoadVolumes(u)
 }
 
 // startWithApp starts what starts with the app: the sandboxes set to, and
 // the recipe sandboxes the user left running when the app last ended.
-func (m *Model) startWithApp() {
-	for _, id := range launchStarts(ggui.Peek(m.Specs), ggui.Peek(m.Settings).Resume) {
-		m.StartSandbox(id)
+func (m *Model) startWithApp(u ggui.UI) {
+	for _, id := range launchStarts(u.Peek(m.Specs), u.Peek(m.Settings).Resume) {
+		m.StartSandbox(u, id)
 	}
 }
 
@@ -1715,14 +1718,14 @@ func launchStarts(specs []sandbox.Spec, resume []string) []string {
 // start with the app instead. It is the user's will that counts: starting
 // and stopping one note it, and quitting, which stops every sandbox, does
 // not.
-func (m *Model) setResume(id string, on bool) {
+func (m *Model) setResume(u ggui.UI, id string, on bool) {
 	if spec, ok := m.spec(id); on && (!ok || spec.Recipe == "") {
 		return
 	}
-	if slices.Contains(ggui.Peek(m.Settings).Resume, id) == on {
+	if slices.Contains(u.Peek(m.Settings).Resume, id) == on {
 		return
 	}
-	m.UpdateSettings(func(s *store.Settings) {
+	m.UpdateSettings(u, func(s *store.Settings) {
 		s.Resume = slices.DeleteFunc(slices.Clone(s.Resume), func(r string) bool { return r == id })
 		if on {
 			s.Resume = append(s.Resume, id)
@@ -1742,16 +1745,16 @@ func engineProblem(e Engine) string {
 
 // StopSandbox stops a running sandbox, as the user asked: a recipe
 // sandbox is not started again with the app.
-func (m *Model) StopSandbox(id string) {
+func (m *Model) StopSandbox(u ggui.UI, id string) {
 	m.forgetRestart(id)
-	m.setResume(id, false)
-	timeout := time.Duration(ggui.Peek(m.Settings).StopTimeout) * time.Second
+	m.setResume(u, id, false)
+	timeout := time.Duration(u.Peek(m.Settings).StopTimeout) * time.Second
 	go func() { _ = m.sup.Stop(id, timeout) }()
 	if spec, ok := m.spec(id); ok && spec.Recipe == recipes.Kubernetes {
 		// and the cluster stops whole.
-		m.forAgents(spec, func(a string, st sandbox.State) {
+		m.forAgents(u, spec, func(u ggui.UI, a string, st sandbox.State) {
 			if st.Status.Active() {
-				m.StopSandbox(a)
+				m.StopSandbox(u, a)
 			}
 		})
 	}
@@ -1759,24 +1762,24 @@ func (m *Model) StopSandbox(id string) {
 
 // RestartSandbox stops and starts a sandbox.
 func (m *Model) RestartSandbox(id string) {
-	timeout := time.Duration(ggui.Peek(m.Settings).StopTimeout) * time.Second
+	timeout := time.Duration(snapshot(m.Settings).StopTimeout) * time.Second
 	m.async(func(context.Context) error {
 		return m.sup.Stop(id, timeout)
-	}, func(error) { m.StartSandbox(id) })
+	}, func(u ggui.UI, _ error) { m.StartSandbox(u, id) })
 }
 
 // PauseSandbox freezes a running sandbox over its control socket.
 // Any open terminal sessions in the sandbox are closed (and swept) first while
 // the guest can still accept exec calls.
-func (m *Model) PauseSandbox(id string) {
+func (m *Model) PauseSandbox(u ggui.UI, id string) {
 	spec, ok := m.spec(id)
 	if !ok {
 		return
 	}
 	if spec.Recipe == recipes.Kubernetes {
-		m.forAgents(spec, func(a string, st sandbox.State) {
+		m.forAgents(u, spec, func(u ggui.UI, a string, st sandbox.State) {
 			if st.Status == sandbox.Running && !st.Paused && st.Control {
-				m.PauseSandbox(a)
+				m.PauseSandbox(u, a)
 			}
 		})
 	}
@@ -1788,25 +1791,25 @@ func (m *Model) PauseSandbox(id string) {
 			return m.pauseSandboxFn(ctx, id)
 		}
 		return m.sup.Pause(ctx, id)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.toastError(tr("Could not pause %s", spec.Name), err)
+			m.toastError(u, tr("Could not pause %s", spec.Name), err)
 		}
-		m.refreshStates()
+		m.refreshStates(u)
 	})
 }
 
 // ResumeSandbox thaws a paused sandbox over its control socket and drains any
 // terminal sweeps that were deferred while it was paused.
-func (m *Model) ResumeSandbox(id string) {
+func (m *Model) ResumeSandbox(u ggui.UI, id string) {
 	spec, ok := m.spec(id)
 	if !ok {
 		return
 	}
 	if spec.Recipe == recipes.Kubernetes {
-		m.forAgents(spec, func(a string, st sandbox.State) {
+		m.forAgents(u, spec, func(u ggui.UI, a string, st sandbox.State) {
 			if st.Status.Active() && st.Paused {
-				m.ResumeSandbox(a)
+				m.ResumeSandbox(u, a)
 			}
 		})
 	}
@@ -1824,11 +1827,11 @@ func (m *Model) ResumeSandbox(id string) {
 		}
 		m.drainSandboxSweeps(ctx, id)
 		return nil
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.toastError(tr("Could not resume %s", spec.Name), err)
+			m.toastError(u, tr("Could not resume %s", spec.Name), err)
 		}
-		m.refreshStates()
+		m.refreshStates(u)
 	})
 }
 
@@ -1849,7 +1852,7 @@ func (m *Model) activeSpec(id string) (sandbox.Spec, bool) {
 		}
 	}
 	if m.Offline {
-		if s, ok := m.spec(id); ok && ggui.Peek(m.States)[id].Status.Active() {
+		if s, ok := m.spec(id); ok && snapshot(m.States)[id].Status.Active() {
 			return s, true
 		}
 	}
@@ -1884,14 +1887,14 @@ func liveDiffToastDesc(diff sandbox.LiveDiff) string {
 }
 
 // AskDelete confirms and removes a sandbox.
-func (m *Model) AskDelete(id string) {
+func (m *Model) AskDelete(u ggui.UI, id string) {
 	spec, ok := m.spec(id)
 	if !ok {
 		return
 	}
 	if spec.Recipe == recipes.KubernetesAgent {
 		// A node leaves its cluster as it goes, and takes its volumes.
-		m.AskRemoveNode(id)
+		m.AskRemoveNode(u, id)
 		return
 	}
 	text := tr("The sandbox definition and its logs are removed. Volumes and images stay.")
@@ -1901,13 +1904,13 @@ func (m *Model) AskDelete(id string) {
 	// The cluster's server goes with its agents.
 	gone := []string{id}
 	if spec.Recipe == recipes.Kubernetes {
-		if agents := agentsOfServer(ggui.Peek(m.Specs), spec); len(agents) > 0 {
+		if agents := agentsOfServer(u.Peek(m.Specs), spec); len(agents) > 0 {
 			gone = append(gone, agents...)
 			text = trn(len(agents), "Its %d other node is deleted with it. ", "Its %d other nodes are deleted with it. ") + text
 		}
 	}
-	m.Confirm(tr("Delete %s?", spec.Name), text, tr("Delete sandbox"), func() {
-		timeout := time.Duration(ggui.Peek(m.Settings).StopTimeout) * time.Second
+	m.Confirm(u, tr("Delete %s?", spec.Name), text, tr("Delete sandbox"), func(u ggui.UI) {
+		timeout := time.Duration(u.Peek(m.Settings).StopTimeout) * time.Second
 		for _, g := range gone {
 			m.forgetRestart(g)
 		}
@@ -1917,36 +1920,36 @@ func (m *Model) AskDelete(id string) {
 				errs = append(errs, m.sup.Stop(g, timeout))
 			}
 			return errors.Join(errs...)
-		}, func(error) {
+		}, func(u ggui.UI, _ error) {
 			for _, g := range gone {
 				m.sup.Forget(g)
-				m.setResume(g, false)
+				m.setResume(u, g, false)
 			}
-			specs := slices.DeleteFunc(slices.Clone(ggui.Peek(m.Specs)), func(s sandbox.Spec) bool { return slices.Contains(gone, s.ID) })
-			if slices.Contains(gone, ggui.Peek(m.Selected)) {
+			specs := slices.DeleteFunc(slices.Clone(u.Peek(m.Specs)), func(s sandbox.Spec) bool { return slices.Contains(gone, s.ID) })
+			if slices.Contains(gone, u.Peek(m.Selected)) {
 				next := ""
 				if len(specs) > 0 {
 					next = specs[0].ID
 				}
-				m.Select(next)
+				m.Select(u, next)
 			}
-			m.saveSpecs(specs)
-			m.Toasts.Push(ui.Toast(tr("Deleted %s", spec.Name), tr("Its volumes are still listed under Volumes.")).Info())
+			m.saveSpecs(u, specs)
+			m.Toasts.Push(u, ui.Toast(tr("Deleted %s", spec.Name), tr("Its volumes are still listed under Volumes.")).Info())
 		})
 	})
 }
 
 // Duplicate copies a sandbox into the editor as a new one.
-func (m *Model) Duplicate(id string) {
+func (m *Model) Duplicate(u ggui.UI, id string) {
 	spec, ok := m.spec(id)
 	if !ok {
 		return
 	}
 	c := spec.Clone()
 	c.ID = ""
-	c.Name = uniqueName(ggui.Peek(m.Specs), spec.Name+"-copy")
+	c.Name = uniqueName(u.Peek(m.Specs), spec.Name+"-copy")
 	c.AutoStart = false
-	m.OpenEditor(c)
+	m.OpenEditor(u, c)
 }
 
 func uniqueName(specs []sandbox.Spec, name string) string {
@@ -1965,80 +1968,80 @@ func uniqueName(specs []sandbox.Spec, name string) string {
 }
 
 // NewSandbox opens the editor on an empty sandbox, or one for image.
-func (m *Model) NewSandbox(image string) {
+func (m *Model) NewSandbox(u ggui.UI, image string) {
 	spec := sandbox.Spec{Image: image}
 	if image != "" {
-		spec.Name = uniqueName(ggui.Peek(m.Specs), sandbox.SuggestName(image))
+		spec.Name = uniqueName(u.Peek(m.Specs), sandbox.SuggestName(image))
 	}
-	m.OpenEditor(spec)
+	m.OpenEditor(u, spec)
 }
 
 // EditSandbox opens the editor on a saved sandbox.
-func (m *Model) EditSandbox(id string) {
+func (m *Model) EditSandbox(u ggui.UI, id string) {
 	if spec, ok := m.spec(id); ok {
-		m.OpenEditor(spec)
+		m.OpenEditor(u, spec)
 	}
 }
 
 // OpenEditor shows the editor sheet with spec.
-func (m *Model) OpenEditor(spec sandbox.Spec) {
+func (m *Model) OpenEditor(u ggui.UI, spec sandbox.Spec) {
 	d := DraftFrom(spec)
 	m.editorInitial = d
-	m.EditorTouched.Set(false)
-	m.MountForm.Set(MountForm{})
-	m.MountsAsText.Set(false)
-	m.Draft.Set(d)
-	m.EditorOpen.Set(true)
+	u.Set(m.EditorTouched, false)
+	u.Set(m.MountForm, MountForm{})
+	u.Set(m.MountsAsText, false)
+	u.Set(m.Draft, d)
+	u.Set(m.EditorOpen, true)
 }
 
 // EditorDirty reports whether the draft in the open editor differs from when
 // the editor opened.
-func (m *Model) EditorDirty() bool {
-	return ggui.Peek(m.Draft) != m.editorInitial
+func (m *Model) EditorDirty(u ggui.UI) bool {
+	return u.Peek(m.Draft) != m.editorInitial
 }
 
 // CloseEditor closes the editor sheet, asking for confirmation when the user
 // has unsaved changes.
-func (m *Model) CloseEditor() {
-	if !ggui.Peek(m.EditorOpen) {
+func (m *Model) CloseEditor(u ggui.UI) {
+	if !u.Peek(m.EditorOpen) {
 		return
 	}
-	if m.EditorDirty() {
-		m.Confirm(tr("Discard unsaved changes?"),
+	if m.EditorDirty(u) {
+		m.Confirm(u, tr("Discard unsaved changes?"),
 			tr("Your edits to the sandbox settings have not been saved."),
 			tr("Discard changes"),
-			func() { m.EditorOpen.Set(false) })
+			func(u ggui.UI) { u.Set(m.EditorOpen, false) })
 		return
 	}
-	m.EditorOpen.Set(false)
+	u.Set(m.EditorOpen, false)
 }
 
 // isBusy reports whether an asynchronous mutation keyed by k is in flight.
 func (m *Model) isBusy(k string) bool {
-	return ggui.Peek(m.BusyOps)[k]
+	return snapshot(m.BusyOps)[k]
 }
 
 // setBusy marks or clears an in-flight mutation key k for reactive UI buttons.
-func (m *Model) setBusy(k string, on bool) {
-	ggui.SetKeys(m.BusyOps, on, k)
+func (m *Model) setBusy(u ggui.UI, k string, on bool) {
+	setKeys(u, m.BusyOps, on, k)
 }
 
 // SaveDraft stores the editor's sandbox, and starts it with start.
-func (m *Model) SaveDraft(start bool) bool {
-	m.EditorTouched.Set(true)
-	d := ggui.Peek(m.Draft)
+func (m *Model) SaveDraft(u ggui.UI, start bool) bool {
+	u.Set(m.EditorTouched, true)
+	d := u.Peek(m.Draft)
 	spec, err := d.Spec()
 	if err == nil {
 		err = spec.Validate()
 	}
 	if err != nil {
-		m.toastError(tr("Check the sandbox settings"), err)
+		m.toastError(u, tr("Check the sandbox settings"), err)
 		return false
 	}
-	specs := slices.Clone(ggui.Peek(m.Specs))
+	specs := slices.Clone(u.Peek(m.Specs))
 	for _, s := range specs {
 		if s.Name == spec.Name && s.ID != spec.ID {
-			m.toastError(tr("Name in use"), errors.New(tr("another sandbox is called %s", spec.Name)))
+			m.toastError(u, tr("Name in use"), errors.New(tr("another sandbox is called %s", spec.Name)))
 			return false
 		}
 	}
@@ -2046,7 +2049,7 @@ func (m *Model) SaveDraft(start bool) bool {
 	if spec.ID != "" {
 		st = m.sup.State(spec.ID)
 		if !st.Status.Active() && m.Offline {
-			st = ggui.Peek(m.States)[spec.ID]
+			st = u.Peek(m.States)[spec.ID]
 		}
 	}
 	active := spec.ID != "" && st.Status.Active()
@@ -2076,32 +2079,32 @@ func (m *Model) SaveDraft(start bool) bool {
 			specs = append(specs, spec)
 		} else {
 			if active && !start && !liveChecked && !specs[i].Equal(spec) {
-				m.Toasts.Push(ui.Toast(tr("Saved %s", spec.Name), tr("Restart the sandbox to apply the changes: ports and mounts are fixed while it runs.")).Warning())
+				m.Toasts.Push(u, ui.Toast(tr("Saved %s", spec.Name), tr("Restart the sandbox to apply the changes: ports and mounts are fixed while it runs.")).Warning())
 			}
 			specs[i] = spec
 		}
 	}
-	m.saveSpecs(specs)
-	m.EditorOpen.Set(false)
-	m.Select(spec.ID)
+	m.saveSpecs(u, specs)
+	u.Set(m.EditorOpen, false)
+	m.Select(u, spec.ID)
 	if applyLive && start {
 		id, name, diff := spec.ID, spec.Name, liveDiff
 		m.async(func(ctx context.Context) error {
 			ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
 			return m.applyLiveSandbox(ctx, id, diff)
-		}, func(err error) {
+		}, func(u ggui.UI, err error) {
 			if err != nil {
-				m.toastError(tr("Could not change the running sandbox"), err)
+				m.toastError(u, tr("Could not change the running sandbox"), err)
 				return
 			}
-			m.toastOK(tr("Applied to %s", name), liveDiffToastDesc(diff))
-			m.refreshStates()
+			m.toastOK(u, tr("Applied to %s", name), liveDiffToastDesc(diff))
+			m.refreshStates(u)
 		})
 		return true
 	}
 	if applyLive && !start {
-		m.Toasts.Push(ui.Toast(tr("Saved %s", spec.Name), tr("Saved for the next start without changing the running sandbox.")).Info())
+		m.Toasts.Push(u, ui.Toast(tr("Saved %s", spec.Name), tr("Saved for the next start without changing the running sandbox.")).Info())
 		return true
 	}
 	if liveChecked {
@@ -2113,21 +2116,21 @@ func (m *Model) SaveDraft(start bool) bool {
 		if active {
 			m.RestartSandbox(spec.ID)
 		} else {
-			m.StartSandbox(spec.ID)
+			m.StartSandbox(u, spec.ID)
 		}
-		m.Detail.Set(0)
-		m.Go(PageSandboxes)
+		u.Set(m.Detail, 0)
+		m.Go(u, PageSandboxes)
 	}
 	return true
 }
 
 // CreateFromRecipe saves the preset's sandbox once and starts it.
-func (m *Model) CreateFromRecipe(key string) {
-	for _, s := range ggui.Peek(m.Specs) {
+func (m *Model) CreateFromRecipe(u ggui.UI, key string) {
+	for _, s := range u.Peek(m.Specs) {
 		if s.Recipe == key {
-			m.Select(s.ID)
+			m.Select(u, s.ID)
 			if !m.sup.State(s.ID).Status.Active() {
-				m.StartSandbox(s.ID)
+				m.StartSandbox(u, s.ID)
 			}
 			return
 		}
@@ -2135,22 +2138,22 @@ func (m *Model) CreateFromRecipe(key string) {
 	var spec sandbox.Spec
 	switch key {
 	case recipes.Kubernetes:
-		set := ggui.Peek(m.Settings)
+		set := u.Peek(m.Settings)
 		spec = recipes.KubernetesNodeWith(!set.K3sNoServiceLB)
 		if !set.K3sNoTraefik {
 			spec = recipes.WithTraefik(spec, true)
 		}
-		spec = m.onFreeWebPorts(spec)
-		spec = recipes.WithK3sImage(spec, m.DefaultK3sImage())
+		spec = m.onFreeWebPorts(u, spec)
+		spec = recipes.WithK3sImage(spec, compute(func(r ggui.Read) string { return m.DefaultK3sImage(r) }))
 	case recipes.Registry:
 		spec = recipes.ImageRegistry()
 	default:
 		return
 	}
-	spec.Name = uniqueName(ggui.Peek(m.Specs), spec.Name)
-	m.saveSpecs(append(slices.Clone(ggui.Peek(m.Specs)), spec))
-	m.Select(spec.ID)
-	m.StartSandbox(spec.ID)
+	spec.Name = uniqueName(u.Peek(m.Specs), spec.Name)
+	m.saveSpecs(u, append(slices.Clone(u.Peek(m.Specs)), spec))
+	m.Select(u, spec.ID)
+	m.StartSandbox(u, spec.ID)
 }
 
 // upgradeRecipes brings the recipe sandboxes an earlier version of the app
@@ -2170,15 +2173,15 @@ func upgradeRecipes(specs []sandbox.Spec) ([]sandbox.Spec, bool) {
 // OpenRecipe shows what a preset's sandbox runs: the Docker and Kubernetes
 // pages, and for the image registry, which has no page, its sandbox's
 // Connect tab.
-func (m *Model) OpenRecipe(key string) {
+func (m *Model) OpenRecipe(u ggui.UI, key string) {
 	switch key {
 	case recipes.Docker:
-		m.Go(PageDocker)
+		m.Go(u, PageDocker)
 	case recipes.Kubernetes:
-		m.Go(PageKubernetes)
+		m.Go(u, PageKubernetes)
 	default:
-		if r, ok := m.RecipeSandbox(ggui.Peek(m.Rows), key); ok {
-			m.ShowSandbox(r.Spec.ID, connectTab)
+		if r, ok := m.RecipeSandbox(u.Peek(m.Rows), key); ok {
+			m.ShowSandbox(u, r.Spec.ID, connectTab)
 		}
 	}
 }
@@ -2194,20 +2197,20 @@ func (m *Model) RecipeSandbox(rows []Row, key string) (Row, bool) {
 }
 
 // ClearLogs empties the logs of a sandbox.
-func (m *Model) ClearLogs(id string) {
+func (m *Model) ClearLogs(u ggui.UI, id string) {
 	m.sup.Logs(id).Clear()
 	m.logSeq = -2
-	m.refreshLogs()
+	m.refreshLogs(u)
 }
 
 // LoadSandboxDmesg fetches buffered guest kernel logs (rungvx dmesg) for id.
-func (m *Model) LoadSandboxDmesg(id string) {
+func (m *Model) LoadSandboxDmesg(u ggui.UI, id string) {
 	if id == "" {
 		return
 	}
 	m.dmesgGen++
 	gen := m.dmesgGen
-	m.DmesgLoading.Set(true)
+	u.Set(m.DmesgLoading, true)
 	var out string
 	m.async(func(ctx context.Context) error {
 		dCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -2215,16 +2218,16 @@ func (m *Model) LoadSandboxDmesg(id string) {
 		var err error
 		out, err = m.sup.Dmesg(dCtx, id, rungv.DmesgOptions{Tail: 500})
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if m.dmesgGen != gen {
 			return
 		}
-		m.DmesgLoading.Set(false)
-		if ggui.Peek(m.Selected) != id {
+		u.Set(m.DmesgLoading, false)
+		if u.Peek(m.Selected) != id {
 			return
 		}
 		if err != nil {
-			m.Toasts.Push(ui.Toast(tr("Could not read kernel logs"), err.Error()).Error())
+			m.Toasts.Push(u, ui.Toast(tr("Could not read kernel logs"), err.Error()).Error())
 			return
 		}
 		now := time.Now()
@@ -2240,33 +2243,33 @@ func (m *Model) LoadSandboxDmesg(id string) {
 				Text:   line,
 			})
 		}
-		m.DmesgLines.Set(lines)
+		u.Set(m.DmesgLines, lines)
 	})
 }
 
 // SetSandboxLogLevel updates the running sandbox's Sentry log verbosity
 // (rungvx debug --log-level warning|info|debug).
-func (m *Model) SetSandboxLogLevel(id, level string) {
+func (m *Model) SetSandboxLogLevel(_ ggui.UI, id, level string) {
 	spec, _ := m.spec(id)
 	m.async(func(ctx context.Context) error {
 		dCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		return m.sup.SetLogLevel(dCtx, id, level)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.Toasts.Push(ui.Toast(tr("Could not change log level"), err.Error()).Error())
+			m.Toasts.Push(u, ui.Toast(tr("Could not change log level"), err.Error()).Error())
 			return
 		}
-		m.Toasts.Push(ui.Toast(tr("Log level updated"), tr("%s now logs at %s level.", spec.Name, level)).Success())
+		m.Toasts.Push(u, ui.Toast(tr("Log level updated"), tr("%s now logs at %s level.", spec.Name, level)).Success())
 	})
 }
 
 // ---- Snapshots ----------------------------------------------------------
 
 // Checkpoint snapshots a running sandbox.
-func (m *Model) Checkpoint(id string, leaveRunning bool) {
+func (m *Model) Checkpoint(u ggui.UI, id string, leaveRunning bool) {
 	spec, _ := m.spec(id)
-	toast := m.Toasts.Push(ui.Toast(tr("Writing snapshot"), tr("Saving memory, tasks and volumes of %s…", spec.Name)).Loading())
+	toast := m.Toasts.Push(u, ui.Toast(tr("Writing snapshot"), tr("Saving memory, tasks and volumes of %s…", spec.Name)).Loading())
 	var dir string
 	m.async(func(ctx context.Context) error {
 		var err error
@@ -2274,28 +2277,28 @@ func (m *Model) Checkpoint(id string, leaveRunning bool) {
 			noteImageDigest(ctx, m.Client(), dir)
 		}
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.Toasts.Update(toast, ui.Toast(tr("Snapshot failed"), err.Error()).Error())
+			m.Toasts.Update(u, toast, ui.Toast(tr("Snapshot failed"), err.Error()).Error())
 			return
 		}
 		if !leaveRunning {
-			m.setResume(id, false) // the user stopped it with the snapshot
+			m.setResume(u, id, false) // the user stopped it with the snapshot
 		}
 		what := tr("The sandbox stopped after the snapshot.")
 		if leaveRunning {
 			what = tr("The sandbox keeps running.")
 		}
-		m.Toasts.Update(toast, ui.Toast(tr("Snapshot saved"), what+tr(" Restore it from the Snapshots page.")).Success())
+		m.Toasts.Update(u, toast, ui.Toast(tr("Snapshot saved"), what+tr(" Restore it from the Snapshots page.")).Success())
 		_ = dir
-		m.LoadSnapshots()
-		m.refreshStates()
+		m.LoadSnapshots(u)
+		m.refreshStates(u)
 	})
 }
 
 // LoadSnapshots lists the bundles of every sandbox.
-func (m *Model) LoadSnapshots() {
-	specs := ggui.Peek(m.Specs)
+func (m *Model) LoadSnapshots(u ggui.UI) {
+	specs := u.Peek(m.Specs)
 	var snaps []sandbox.Snapshot
 	m.async(func(context.Context) error {
 		for _, s := range specs {
@@ -2303,41 +2306,41 @@ func (m *Model) LoadSnapshots() {
 		}
 		slices.SortFunc(snaps, sandbox.CompareSnapshots)
 		return nil
-	}, func(error) {
-		m.Snapshots.Set(snaps)
-		m.SnapshotsLoaded.Set(true)
+	}, func(u ggui.UI, _ error) {
+		u.Set(m.Snapshots, snaps)
+		u.Set(m.SnapshotsLoaded, true)
 	})
 }
 
 // Restore resumes a snapshot.
-func (m *Model) Restore(snap sandbox.Snapshot) {
+func (m *Model) Restore(u ggui.UI, snap sandbox.Snapshot) {
 	spec, ok := m.spec(snap.SandboxID)
 	if !ok {
-		m.toastError(tr("Cannot restore"), errors.New(tr("the sandbox of this snapshot was deleted")))
+		m.toastError(u, tr("Cannot restore"), errors.New(tr("the sandbox of this snapshot was deleted")))
 		return
 	}
 	if m.sup.State(spec.ID).Status.Active() {
-		m.toastError(tr("Cannot restore"), errors.New(tr("stop %s first", spec.Name)))
+		m.toastError(u, tr("Cannot restore"), errors.New(tr("stop %s first", spec.Name)))
 		return
 	}
 	m.forgetRestart(spec.ID)
 	if err := m.sup.Restore(spec, snap.Dir); err != nil {
-		m.toastError(tr("Could not restore %s", spec.Name), err)
+		m.toastError(u, tr("Could not restore %s", spec.Name), err)
 		return
 	}
-	m.setResume(spec.ID, true)
-	m.ShowSandbox(spec.ID, 0)
-	m.refreshStates()
+	m.setResume(u, spec.ID, true)
+	m.ShowSandbox(u, spec.ID, 0)
+	m.refreshStates(u)
 }
 
 // DeleteSnapshot removes a bundle after confirmation.
-func (m *Model) DeleteSnapshot(snap sandbox.Snapshot) {
-	m.Confirm(tr("Delete snapshot?"), tr("The bundle %s (%s) is removed from disk.", snap.Name, formatBytes(snap.Size)), tr("Delete snapshot"), func() {
-		m.async(func(context.Context) error { return removeAll(snap.Dir) }, func(err error) {
+func (m *Model) DeleteSnapshot(u ggui.UI, snap sandbox.Snapshot) {
+	m.Confirm(u, tr("Delete snapshot?"), tr("The bundle %s (%s) is removed from disk.", snap.Name, formatBytes(snap.Size)), tr("Delete snapshot"), func(ggui.UI) {
+		m.async(func(context.Context) error { return removeAll(snap.Dir) }, func(u ggui.UI, err error) {
 			if err != nil {
-				m.toastError(tr("Could not delete the snapshot"), err)
+				m.toastError(u, tr("Could not delete the snapshot"), err)
 			}
-			m.LoadSnapshots()
+			m.LoadSnapshots(u)
 		})
 	})
 }

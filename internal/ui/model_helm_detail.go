@@ -283,48 +283,48 @@ func chosenHelm(list []kubeapi.HelmRelease, key string) (kubeapi.HelmRelease, bo
 }
 
 // helmOpen reports whether a release's details show.
-func (m *Model) helmOpen() bool {
-	if m.Page.Get() != PageHelm {
+func (m *Model) helmOpen(r ggui.Read) bool {
+	if r.Get(m.Page) != PageHelm {
 		return false
 	}
-	_, ok := chosenHelm(m.HelmReleases.Get().Items, m.HelmOpen.Get())
+	_, ok := chosenHelm(r.Get(m.HelmReleases).Items, r.Get(m.HelmOpen))
 	return ok
 }
 
 // OpenHelmRelease opens a release's details: on what its install does
 // while it is on its way or fails, and on what Helm has of it otherwise.
-func (m *Model) OpenHelmRelease(rel kubeapi.HelmRelease) {
+func (m *Model) OpenHelmRelease(u ggui.UI, rel kubeapi.HelmRelease) {
 	key := rel.Key()
-	if ggui.Peek(m.HelmOpen) != key {
-		m.HelmDetail.Set(HelmDetailState{Key: key})
-		m.HelmLog.Set(ContainerLogs{})
+	if u.Peek(m.HelmOpen) != key {
+		u.Set(m.HelmDetail, HelmDetailState{Key: key})
+		u.Set(m.HelmLog, ContainerLogs{})
 		tab := HelmTabOverview
-		if pr := helmProgressOf(rel, ggui.Peek(m.Pods).Items); pr.Stage != helmDone {
+		if pr := helmProgressOf(rel, u.Peek(m.Pods).Items); pr.Stage != helmDone {
 			tab = HelmTabInstall
 		}
-		m.HelmTab.Set(tab)
+		u.Set(m.HelmTab, tab)
 	}
-	m.HelmOpen.Set(key)
-	m.raiseSheet()
+	u.Set(m.HelmOpen, key)
+	m.raiseSheet(u)
 	// An install has its steps, what went wrong and what helm wrote to
 	// show: the sheet rises to have room for the lines.
-	if ggui.Peek(m.HelmTab) == HelmTabInstall && ggui.Peek(m.SheetHeight) < helmInstallHeight {
-		m.SheetHeight.Set(helmInstallHeight)
+	if u.Peek(m.HelmTab) == HelmTabInstall && u.Peek(m.SheetHeight) < helmInstallHeight {
+		u.Set(m.SheetHeight, helmInstallHeight)
 	}
-	m.Go(PageHelm)
-	m.LoadHelmDetail()
-	m.LoadHelmLog()
+	m.Go(u, PageHelm)
+	m.LoadHelmDetail(u)
+	m.LoadHelmLog(u)
 }
 
 // CloseHelmRelease puts a release's details away.
-func (m *Model) CloseHelmRelease() { m.HelmOpen.Set("") }
+func (m *Model) CloseHelmRelease(u ggui.UI) { u.Set(m.HelmOpen, "") }
 
 // LoadHelmDetail reads what Helm recorded of the release that is opened.
-func (m *Model) LoadHelmDetail() {
+func (m *Model) LoadHelmDetail(u ggui.UI) {
 	if m.Offline {
 		return
 	}
-	rel, ok := chosenHelm(ggui.Peek(m.HelmReleases).Items, ggui.Peek(m.HelmOpen))
+	rel, ok := chosenHelm(u.Peek(m.HelmReleases).Items, u.Peek(m.HelmOpen))
 	if !ok {
 		return
 	}
@@ -346,40 +346,40 @@ func (m *Model) LoadHelmDetail() {
 		defer cancel()
 		d, err = c.HelmReleaseDetail(ctx, rel.Namespace, rel.Name)
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		m.helmDetailLoading = false
 		if m.helmDetailAgain {
 			m.helmDetailAgain = false
-			m.LoadHelmDetail()
+			m.LoadHelmDetail(u)
 			return
 		}
-		if ggui.Peek(m.HelmOpen) != key {
+		if u.Peek(m.HelmOpen) != key {
 			return
 		}
 		st := HelmDetailState{Key: key, Loaded: true, Detail: d}
 		if err != nil {
 			st.Err = err.Error()
 		}
-		m.HelmDetail.Set(st)
+		u.Set(m.HelmDetail, st)
 	})
 }
 
 // LoadHelmLog reads what the opened release's install job wrote: the run
 // that is on, or while helm waits to run again the one that failed.
-func (m *Model) LoadHelmLog() {
+func (m *Model) LoadHelmLog(u ggui.UI) {
 	if m.Offline {
 		return
 	}
-	rel, ok := chosenHelm(ggui.Peek(m.HelmReleases).Items, ggui.Peek(m.HelmOpen))
+	rel, ok := chosenHelm(u.Peek(m.HelmReleases).Items, u.Peek(m.HelmOpen))
 	if !ok {
 		return
 	}
-	pod, ok := helmJobPod(rel, ggui.Peek(m.Pods).Items)
+	pod, ok := helmJobPod(rel, u.Peek(m.Pods).Items)
 	if !ok || len(pod.Spec.Containers) == 0 {
 		// Nothing wrote anything yet, or the job's pod is gone: what was
 		// read of it stays.
-		if cur := ggui.Peek(m.HelmLog); cur.ID == "" {
-			m.HelmLog.Set(ContainerLogs{ID: rel.Key(), Loaded: true})
+		if cur := u.Peek(m.HelmLog); cur.ID == "" {
+			u.Set(m.HelmLog, ContainerLogs{ID: rel.Key(), Loaded: true})
 		}
 		return
 	}
@@ -411,24 +411,24 @@ func (m *Model) LoadHelmLog() {
 			lines, err = c.LogsWithOptions(ctx, pod.Namespace(), pod.Name(), ctr, kubeapi.LogOptions{Tail: helmLogTail})
 		}
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		m.helmLogLoading = false
-		if ggui.Peek(m.HelmOpen) != key {
+		if u.Peek(m.HelmOpen) != key {
 			return
 		}
-		cur := ggui.Peek(m.HelmLog)
+		cur := u.Peek(m.HelmLog)
 		if err != nil {
 			// A pod that is starting has no log to read: the lines of the
 			// run before stay until it has.
 			if !cur.Loaded {
-				m.HelmLog.Set(ContainerLogs{ID: key, Loaded: true})
+				u.Set(m.HelmLog, ContainerLogs{ID: key, Loaded: true})
 			}
 			return
 		}
 		if len(lines) == 0 && len(cur.Lines) > 0 {
 			return
 		}
-		m.HelmLog.Set(ContainerLogs{ID: key, Lines: podLogLines(lines), Loaded: true})
+		u.Set(m.HelmLog, ContainerLogs{ID: key, Lines: podLogLines(lines), Loaded: true})
 	})
 }
 
@@ -443,17 +443,18 @@ func (m *Model) followHelm() {
 		key, status string
 		rev         int
 	}
-	record := ggui.Derived(func() seen {
-		if !m.helmOpen() {
+	record := ggui.Derived(func(r ggui.Read) seen {
+		if !m.helmOpen(r) {
 			return seen{}
 		}
-		rel, _ := chosenHelm(m.HelmReleases.Get().Items, m.HelmOpen.Get())
+		rel, _ := chosenHelm(r.Get(m.HelmReleases).Items, r.Get(m.HelmOpen))
 		return seen{rel.Key(), rel.Status, rel.Revision}
 	})
-	ggui.Watch(record, func(s seen) {
+	m.watch(record, func(u ggui.UI, s seen) ggui.Cleanup {
 		if s.key != "" {
-			m.LoadHelmDetail()
+			m.LoadHelmDetail(u)
 		}
+		return nil
 	})
 	// The pods are listed again and again while the page shows: each
 	// listing is a time to read the install's lines again.
@@ -461,28 +462,29 @@ func (m *Model) followHelm() {
 		key string
 		pr  helmProgress
 	}
-	install := ggui.Derived(func() run {
-		if !m.helmOpen() || m.HelmTab.Get() != HelmTabInstall {
+	install := ggui.Derived(func(r ggui.Read) run {
+		if !m.helmOpen(r) || r.Get(m.HelmTab) != HelmTabInstall {
 			return run{}
 		}
-		rel, _ := chosenHelm(m.HelmReleases.Get().Items, m.HelmOpen.Get())
-		return run{rel.Key(), helmProgressOf(rel, m.Pods.Get().Items)}
+		rel, _ := chosenHelm(r.Get(m.HelmReleases).Items, r.Get(m.HelmOpen))
+		return run{rel.Key(), helmProgressOf(rel, r.Get(m.Pods).Items)}
 	})
-	ggui.Watch(install, func(r run) {
+	m.watch(install, func(u ggui.UI, r run) ggui.Cleanup {
 		if r.key != "" {
-			m.LoadHelmLog()
+			m.LoadHelmLog(u)
 		}
+		return nil
 	})
-	m.helmInstallShown = func() bool {
-		r := ggui.Peek(install)
+	m.helmInstallShown = func(u ggui.UI) bool {
+		r := u.Peek(install)
 		return r.key != "" && r.pr.Stage != helmDone
 	}
 }
 
 // tickHelm reads the lines of an install that is on again: the pods' poll
 // calls it, as often as it lists them.
-func (m *Model) tickHelm() {
-	if m.helmInstallShown != nil && m.helmInstallShown() {
-		m.LoadHelmLog()
+func (m *Model) tickHelm(u ggui.UI) {
+	if m.helmInstallShown != nil && m.helmInstallShown(u) {
+		m.LoadHelmLog(u)
 	}
 }

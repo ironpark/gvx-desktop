@@ -97,21 +97,21 @@ func usageHistoryNext(prev UsageHistory, now time.Time, sandboxes, containers ma
 
 // recordUsage adds what runs uses now to the history, while a page shows
 // what is used.
-func (m *Model) recordUsage() {
+func (m *Model) recordUsage(u ggui.UI) {
 	if m.Offline || m.UsageHistory == nil {
 		return
 	}
-	if !ggui.Untrack(m.sandboxUsageShown) && !ggui.Untrack(m.containerUsageShown) {
+	if !compute(m.sandboxUsageShown) && !compute(m.containerUsageShown) {
 		return
 	}
-	m.UsageHistory.Set(usageHistoryNext(ggui.Peek(m.UsageHistory), time.Now(),
-		ggui.Peek(m.SandboxUsage), ggui.Peek(m.ContainerUsage), m.usageScopeOf()))
+	u.Set(m.UsageHistory, usageHistoryNext(u.Peek(m.UsageHistory), time.Now(),
+		u.Peek(m.SandboxUsage), u.Peek(m.ContainerUsage), m.usageScopeOf(u)))
 }
 
 // usageScopeOf tells the source a sandbox's usage is counted under.
-func (m *Model) usageScopeOf() func(sandboxID string) string {
+func (m *Model) usageScopeOf(u ggui.UI) func(sandboxID string) string {
 	scopes := map[string]string{}
-	for _, r := range ggui.Peek(m.Rows) {
+	for _, r := range u.Peek(m.Rows) {
 		scopes[r.Spec.ID] = sandboxScope(r.Spec)
 	}
 	return func(id string) string {
@@ -127,14 +127,14 @@ func (m *Model) usageScopeOf() func(sandboxID string) string {
 // sampling interval apart and the last of them at end, would have: used
 // says what the sandboxes and the containers used at the i-th. It is for
 // the pictures, which have no engine to sample.
-func (m *Model) SetUsageHistory(end time.Time, n int, used func(i int) (sandboxes, containers map[string]Usage)) {
-	scopeOf := m.usageScopeOf()
+func (m *Model) SetUsageHistory(u ggui.UI, end time.Time, n int, used func(i int) (sandboxes, containers map[string]Usage)) {
+	scopeOf := m.usageScopeOf(u)
 	var h UsageHistory
 	for i := range n {
 		sandboxes, containers := used(i)
 		h = usageHistoryNext(h, end.Add(-time.Duration(n-1-i)*usageInterval), sandboxes, containers, scopeOf)
 	}
-	m.UsageHistory.Set(h)
+	u.Set(m.UsageHistory, h)
 }
 
 // followUsageHistory keeps the history while a page shows what is used.
@@ -143,13 +143,13 @@ func (m *Model) followUsageHistory() {
 	if m.Offline {
 		return
 	}
-	every := ggui.Derived(func() time.Duration {
-		if m.sandboxUsageShown() || m.containerUsageShown() {
+	every := ggui.Derived(func(r ggui.Read) time.Duration {
+		if m.sandboxUsageShown(r) || m.containerUsageShown(r) {
 			return usageInterval
 		}
 		return 0
 	})
-	m.poll(every, func() {}, m.recordUsage)
+	m.poll(every, func(ggui.UI) {}, m.recordUsage)
 }
 
 // PortConflict is a port a sandbox could not have on this computer,
@@ -166,7 +166,7 @@ const portConflictsKept = 20
 
 // notePortBusy keeps a port conflict, newest first. One of the same port of
 // the same sandbox is told once, at its latest time.
-func (m *Model) notePortBusy(e sandbox.Event) {
+func (m *Model) notePortBusy(u ggui.UI, e sandbox.Event) {
 	if m.PortConflicts == nil || e.Port == "" {
 		return
 	}
@@ -175,7 +175,7 @@ func (m *Model) notePortBusy(e sandbox.Event) {
 		c.Name = spec.Name
 	}
 	list := []PortConflict{c}
-	for _, old := range ggui.Peek(m.PortConflicts) {
+	for _, old := range u.Peek(m.PortConflicts) {
 		if old.Sandbox == c.Sandbox && old.Port == c.Port {
 			continue
 		}
@@ -184,5 +184,5 @@ func (m *Model) notePortBusy(e sandbox.Event) {
 		}
 		list = append(list, old)
 	}
-	m.PortConflicts.Set(list)
+	u.Set(m.PortConflicts, list)
 }

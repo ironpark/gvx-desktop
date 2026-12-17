@@ -24,7 +24,7 @@ func appUpdateAlert(m *Model) ggui.Widget {
 		u := s.u
 		acts := []ggui.Widget{appUpdateButton(m, u, ui.ButtonDefault)}
 		if u.Install.Method != appupdate.Manual {
-			acts = append(acts, ui.Button(tr("Release notes"), func() { m.Open(u.page()) }).Outline().Icon(glyph(lucide.ExternalLink, 15)))
+			acts = append(acts, ui.Button(tr("Release notes"), func(uc ggui.UI) { m.Open(uc, u.page()) }).Outline().Leading(glyph(lucide.ExternalLink, 15)))
 		}
 		acts = append(acts, ui.Button(tr("Skip this version"), m.SkipAppVersion).Ghost().Disabled(u.Downloading))
 		return widget.Padding(noticeBanner(lucide.CircleFadingArrowUp, 0x3b82f6, false,
@@ -37,7 +37,7 @@ func appUpdateAlert(m *Model) ggui.Widget {
 func appUpdateButton(m *Model, u AppUpdate, size *ui.ButtonSizeVariant) *ui.ButtonWidget {
 	label := appUpdateVerb(u)
 	if u.Downloading {
-		return ui.ButtonWith(widget.Row(ui.Spinner().Size(12), widget.Text(tr("Downloading… %d%%", u.Percent))).Gap(6).Align(widget.AlignCenter), func() {}).
+		return ui.ButtonWith(widget.Row(ui.Spinner().Size(12), widget.Text(tr("Downloading… %d%%", u.Percent))).Gap(6).Align(widget.AlignCenter), func(ggui.UI) {}).
 			Name(label).Disabled(true).Size(size)
 	}
 	icon := lucide.Download
@@ -50,15 +50,15 @@ func appUpdateButton(m *Model, u AppUpdate, size *ui.ButtonSizeVariant) *ui.Butt
 	default:
 		icon = lucide.ExternalLink
 	}
-	return ui.Button(label, m.UpdateApp).Icon(glyph(icon, 14)).Size(size).Disabled(u.Checking)
+	return ui.Button(label, m.UpdateApp).Leading(glyph(icon, 14)).Size(size).Disabled(u.Checking)
 }
 
 // appUpdateSettings is the settings' group of the app's own updates: what
 // the newest release is, the button that looks again and the one that
 // updates, and whether the app looks by itself.
 func appUpdateSettings(m *Model) ggui.Widget {
-	auto := ggui.Bind(func() bool { return !m.Settings.Get().NoAppUpdateCheck }, func(v bool) {
-		m.UpdateSettings(func(s *storeSettings) { s.NoAppUpdateCheck = !v })
+	auto := ggui.Bind(func(r ggui.Read) bool { return !r.Get(m.Settings).NoAppUpdateCheck }, func(u ggui.UI, v bool) {
+		m.UpdateSettings(u, func(s *storeSettings) { s.NoAppUpdateCheck = !v })
 	})
 	return settingsGroup(lucide.CircleFadingArrowUp, tr("GVX Desktop updates"),
 		appUpdateRow(m),
@@ -102,7 +102,7 @@ func appUpdateRow(m *Model) ggui.Widget {
 			).Gap(8).Align(widget.AlignStart))
 		}
 		row = append(row,
-			ui.Button(tr("Check for updates"), func() { m.CheckAppUpdate(false) }).Outline().Size(ui.ButtonSmall).
+			ui.Button(tr("Check for updates"), func(u ggui.UI) { m.CheckAppUpdate(u, false) }).Outline().Size(ui.ButtonSmall).
 				Disabled(u.Checking || u.Downloading),
 			widget.Expanded(ui.Caption(text)),
 		)

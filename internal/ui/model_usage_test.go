@@ -151,25 +151,29 @@ func TestPodUsesAndSetDetails(t *testing.T) {
 	web.Containers[0].Name, web.Containers[0].Usage.CPU, web.Containers[0].Usage.Memory = "web", "2m", "6Mi"
 	web.Containers[1].Name, web.Containers[1].Usage.CPU, web.Containers[1].Usage.Memory = "exporter", "1500000n", "10Mi"
 
-	m.setDetails(clusterList{metrics: []kubeapi.PodMetrics{web}}, false, false, false, false, false, true, false)
+	ggui.RunAction(func(u ggui.UI) {
+		m.setDetails(u, clusterList{metrics: []kubeapi.PodMetrics{web}}, false, false, false, false, false, true, false)
+	})
 	p.Frame()
-	got := ggui.Peek(m.PodUsage)["default/web"]
+	got := snapshot(m.PodUsage)["default/web"]
 	if got.Total.MilliCPU != 3.5 || got.Total.Memory != 16<<20 || got.Containers["exporter"].MilliCPU != 1.5 {
 		t.Errorf("web %+v", got)
 	}
 	// Without metrics-server nothing is known, and nothing is said of it.
-	m.setDetails(clusterList{metricsErr: errors.New("the server could not find the requested resource")}, false, false, false, false, false, true, false)
-	if u := ggui.Peek(m.PodUsage); len(u) != 0 || u == nil {
+	ggui.RunAction(func(u ggui.UI) {
+		m.setDetails(u, clusterList{metricsErr: errors.New("the server could not find the requested resource")}, false, false, false, false, false, true, false)
+	})
+	if u := snapshot(m.PodUsage); len(u) != 0 || u == nil {
 		t.Errorf("no metrics-server: %v", u)
 	}
 	// Not asked for, what is known stays.
-	m.PodUsage.Set(podUses([]kubeapi.PodMetrics{web}))
-	m.setDetails(clusterList{}, false, false, false, false, false, false, false)
-	if len(ggui.Peek(m.PodUsage)) != 1 {
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PodUsage, podUses([]kubeapi.PodMetrics{web})) })
+	ggui.RunAction(func(u ggui.UI) { m.setDetails(u, clusterList{}, false, false, false, false, false, false, false) })
+	if len(snapshot(m.PodUsage)) != 1 {
 		t.Error("cleared when not read")
 	}
-	m.clearCluster()
-	if ggui.Peek(m.PodUsage) != nil {
+	ggui.RunAction(func(u ggui.UI) { m.clearCluster(u) })
+	if snapshot(m.PodUsage) != nil {
 		t.Error("kept past the cluster's stop")
 	}
 }
@@ -197,7 +201,7 @@ func usageModel(t *testing.T, dockerd http.HandlerFunc) (*Model, *ggui.Probe, sa
 		m = NewModel(st, dir)
 		m.dockerBackend = "tcp://127.0.0.1:" + port
 		m.Attach(p)
-		m.States.Set(map[string]sandbox.State{engine.ID: {Status: sandbox.Running}})
+		ggui.RunAction(func(u ggui.UI) { u.Set(m.States, map[string]sandbox.State{engine.ID: {Status: sandbox.Running}}) })
 	})
 	t.Cleanup(p.Close)
 	p.Frame()
@@ -223,7 +227,9 @@ func TestContainerUsageWhileThePageShows(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-	m.DockerContainers.Set(Listing[dockerapi.Container]{Loaded: true, Items: composeContainers()[:2]})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.DockerContainers, Listing[dockerapi.Container]{Loaded: true, Items: composeContainers()[:2]})
+	})
 	took := func() []string {
 		mu.Lock()
 		defer mu.Unlock()
@@ -231,37 +237,37 @@ func TestContainerUsageWhileThePageShows(t *testing.T) {
 	}
 
 	// A page that shows none of it: the Overview's tiles do.
-	m.Page.Set(PageSettings)
-	m.LoadContainerUsage()
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Page, PageSettings) })
+	ggui.RunAction(func(u ggui.UI) { m.LoadContainerUsage(u) })
 	p.Frame()
-	if len(took()) != 0 || ggui.Peek(m.ContainerUsage) != nil {
+	if len(took()) != 0 || snapshot(m.ContainerUsage) != nil {
 		t.Fatalf("read off the page: %v", took())
 	}
 	// Set rather than gone to: Go would list the containers too.
-	m.Page.Set(PageContainers)
-	m.LoadContainerUsage()
-	settle(t, p, func() bool { _, ok := ggui.Peek(m.ContainerUsage)["a1"]; return ok }, "the first reading")
-	u := ggui.Peek(m.ContainerUsage)["a1"]
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Page, PageContainers) })
+	ggui.RunAction(func(u ggui.UI) { m.LoadContainerUsage(u) })
+	settle(t, p, func() bool { _, ok := snapshot(m.ContainerUsage)["a1"]; return ok }, "the first reading")
+	u := snapshot(m.ContainerUsage)["a1"]
 	if u.Memory != 2<<20 || u.Limit != 1<<30 || u.HasCPU {
 		t.Errorf("first: %+v (the engine filled no precpu_stats)", u)
 	}
 	if got := took(); len(got) != 1 || got[0] != "/containers/a1/stats?stream=false" {
 		t.Errorf("first asked %v: only the running container, with the engine's two samples", got)
 	}
-	m.LoadContainerUsage()
-	settle(t, p, func() bool { return ggui.Peek(m.ContainerUsage)["a1"].HasCPU }, "the second reading")
+	ggui.RunAction(func(u ggui.UI) { m.LoadContainerUsage(u) })
+	settle(t, p, func() bool { return snapshot(m.ContainerUsage)["a1"].HasCPU }, "the second reading")
 	// 0.1 s of CPU over 2 s of the machine's two CPUs: 10% of one.
-	if u := ggui.Peek(m.ContainerUsage)["a1"]; u.CPU < 9.99 || u.CPU > 10.01 {
+	if u := snapshot(m.ContainerUsage)["a1"]; u.CPU < 9.99 || u.CPU > 10.01 {
 		t.Errorf("second: %+v", u)
 	}
 	if got := took(); got[1] != "/containers/a1/stats?stream=false&one-shot=true" {
 		t.Errorf("second asked %v", got)
 	}
 
-	m.Page.Set(PageSettings)
-	m.LoadContainerUsage()
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Page, PageSettings) })
+	ggui.RunAction(func(u ggui.UI) { m.LoadContainerUsage(u) })
 	p.Frame()
-	if ggui.Peek(m.ContainerUsage) != nil || m.containerStats != nil {
+	if snapshot(m.ContainerUsage) != nil || m.containerStats != nil {
 		t.Error("kept off the page")
 	}
 }
@@ -269,19 +275,19 @@ func TestContainerUsageWhileThePageShows(t *testing.T) {
 func TestSandboxUsageWhileThePageShows(t *testing.T) {
 	m, p, web := usageModel(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotFound) })
 	// The test's own process stands in for the sandbox's.
-	states := ggui.Peek(m.States)
+	states := snapshot(m.States)
 	states[web.ID] = sandbox.State{Status: sandbox.Running, PID: os.Getpid()}
-	m.States.Set(states)
-	m.Page.Set(PageImages)
-	m.LoadSandboxUsage()
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.States, states) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Page, PageImages) })
+	ggui.RunAction(func(u ggui.UI) { m.LoadSandboxUsage(u) })
 	p.Frame()
-	if ggui.Peek(m.SandboxUsage) != nil {
+	if snapshot(m.SandboxUsage) != nil {
 		t.Fatal("sampled off the page")
 	}
-	m.Page.Set(PageSandboxes)
-	m.LoadSandboxUsage()
-	settle(t, p, func() bool { _, ok := ggui.Peek(m.SandboxUsage)[web.ID]; return ok }, "a sample")
-	u := ggui.Peek(m.SandboxUsage)[web.ID]
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Page, PageSandboxes) })
+	ggui.RunAction(func(u ggui.UI) { m.LoadSandboxUsage(u) })
+	settle(t, p, func() bool { _, ok := snapshot(m.SandboxUsage)[web.ID]; return ok }, "a sample")
+	u := snapshot(m.SandboxUsage)[web.ID]
 	// Sampled twice at first, its CPU shows at once.
 	if !u.HasCPU || u.Memory <= 0 || u.Limit != 512<<20 {
 		t.Errorf("%+v", u)
@@ -289,9 +295,9 @@ func TestSandboxUsageWhileThePageShows(t *testing.T) {
 	if v := usageOf(u, true); !v.Known || !strings.HasSuffix(v.Line, " / 512.0 MiB") {
 		t.Errorf("%+v", v)
 	}
-	m.Page.Set(PageSettings)
-	m.LoadSandboxUsage()
-	if ggui.Peek(m.SandboxUsage) != nil || m.sandboxSamples != nil {
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Page, PageSettings) })
+	ggui.RunAction(func(u ggui.UI) { m.LoadSandboxUsage(u) })
+	if snapshot(m.SandboxUsage) != nil || m.sandboxSamples != nil {
 		t.Error("kept off the page")
 	}
 }
@@ -301,9 +307,13 @@ func TestSandboxUsageWhileThePageShows(t *testing.T) {
 func TestTheSandboxesTableGroupsSources(t *testing.T) {
 	m, p, _ := usageModel(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotFound) })
 	m.Offline = true
-	m.DockerContainers.Set(Listing[dockerapi.Container]{Loaded: true, Items: composeContainers()})
-	m.ContainerUsage.Set(map[string]Usage{"a1": {CPU: 3.2, HasCPU: true, Memory: 48 << 20}})
-	m.Go(PageSandboxes)
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.DockerContainers, Listing[dockerapi.Container]{Loaded: true, Items: composeContainers()})
+	})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.ContainerUsage, map[string]Usage{"a1": {CPU: 3.2, HasCPU: true, Memory: 48 << 20}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageSandboxes) })
 	for range 4 {
 		p.Frame()
 	}
@@ -350,22 +360,22 @@ func TestTheSandboxesTableGroupsSources(t *testing.T) {
 	}
 	p.Frame()
 	p.Frame()
-	if !row("shop-web-1") || ggui.Peek(m.SheetOpen) {
+	if !row("shop-web-1") || snapshot(m.SheetOpen) {
 		t.Errorf("a tap on the project should unfold it and open nothing:\n%s", p.Semantics())
 	}
 	// A search shows what it finds, whatever is folded.
-	m.ToggleSource("compose:shop")
-	m.Query.Set("redis")
+	ggui.RunAction(func(u ggui.UI) { m.ToggleSource(u, "compose:shop") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Query, "redis") })
 	p.Frame()
 	p.Frame()
 	if !row("shop-redis-1") || row("shop-web-1") || !row("Compose project shop") || row("Compose project blog") {
 		t.Errorf("searched:\n%s", p.Semantics())
 	}
-	m.Query.Set("")
-	m.ToggleSource("compose:shop")
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Query, "") })
+	ggui.RunAction(func(u ggui.UI) { m.ToggleSource(u, "compose:shop") })
 	p.Frame()
 	p.Frame()
-	m.ToggleSource(ScopeDocker)
+	ggui.RunAction(func(u ggui.UI) { m.ToggleSource(u, ScopeDocker) })
 	p.Frame()
 	p.Frame()
 	if row("shop-web-1") || row("blog-db-1") || !shows("Unfold Docker") || !row("Docker") {
@@ -380,8 +390,8 @@ func TestTheSandboxesTableGroupsSources(t *testing.T) {
 	p.Click(f.Center())
 	p.Frame()
 	p.Frame()
-	if got := ggui.Peek(m.Page); got != PageSandboxes || ggui.Peek(m.SheetOpen) {
-		t.Errorf("after the head: page %s, sheet open %v", got, ggui.Peek(m.SheetOpen))
+	if got := snapshot(m.Page); got != PageSandboxes || snapshot(m.SheetOpen) {
+		t.Errorf("after the head: page %s, sheet open %v", got, snapshot(m.SheetOpen))
 	}
 	if !row("shop-web-1") {
 		t.Errorf("clicking folded head did not unfold Docker:\n%s", p.Semantics())
@@ -401,7 +411,7 @@ func TestTheSandboxesTableGroupsSources(t *testing.T) {
 
 	// The flat list has no heads, and says the source in full: a project
 	// keeps its row there, and its containers under it.
-	m.GroupSources.Set(false)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.GroupSources, false) })
 	p.Frame()
 	p.Frame()
 	if row("Docker") || !shows("Docker · Compose") || !row("migrate") || !row("Compose project shop") || !row("shop-web-1") {
@@ -416,8 +426,8 @@ func TestTheSandboxesTableGroupsSources(t *testing.T) {
 	p.Click(f.Center())
 	p.Frame()
 	p.Frame()
-	if got := ggui.Peek(m.Container).ID; got != "d4" || ggui.Peek(m.Page) != PageContainers {
-		t.Errorf("chosen %s on %s after the row", got, ggui.Peek(m.Page))
+	if got := snapshot(m.Container).ID; got != "d4" || snapshot(m.Page) != PageContainers {
+		t.Errorf("chosen %s on %s after the row", got, snapshot(m.Page))
 	}
 	if !shows("Close the details") || !row("shop-web-1") {
 		t.Errorf("the sheet did not open beside the list:\n%s", p.Semantics())
@@ -425,7 +435,7 @@ func TestTheSandboxesTableGroupsSources(t *testing.T) {
 	p.Tap("Close the details")
 	p.Frame()
 	p.Frame()
-	if ggui.Peek(m.Page) != PageSandboxes || shows("Close the details") {
-		t.Errorf("the sheet did not close: page %s", ggui.Peek(m.Page))
+	if snapshot(m.Page) != PageSandboxes || shows("Close the details") {
+		t.Errorf("the sheet did not close: page %s", snapshot(m.Page))
 	}
 }

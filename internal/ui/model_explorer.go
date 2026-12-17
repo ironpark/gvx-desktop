@@ -131,46 +131,46 @@ func (s *explorerSession) nextFileCtx() (gen, fileGen int, ctx context.Context, 
 
 // CloseExplorer cancels any in-flight explorer work and releases open layer
 // files.
-func (m *Model) CloseExplorer() {
+func (m *Model) CloseExplorer(u ggui.UI) {
 	m.explorer.close()
-	if ggui.Peek(m.ExploreOpen) {
-		m.ExploreOpen.Set(false)
+	if u.Peek(m.ExploreOpen) {
+		u.Set(m.ExploreOpen, false)
 	}
 }
 
-func (m *Model) beginExplore(title, source string, tab int) (int, context.Context) {
+func (m *Model) beginExplore(u ggui.UI, title, source string, tab int) (int, context.Context) {
 	gen, ctx := m.explorer.reset()
-	m.ExploreTitle.Set(title)
-	m.ExploreSource.Set(source)
-	m.ExploreTab.Set(tab)
-	m.ExploreLoading.Set(true)
-	m.ExploreProgress.Set("")
-	m.ExploreErr.Set("")
-	m.ExploreDirErr.Set("")
-	m.ExploreFilesNote.Set("")
-	m.ExploreLayers.Set(nil)
-	m.ExploreLayer.Set(0)
-	m.ExplorePath.Set("/")
-	m.ExploreQuery.Set("")
-	m.ExploreEntries.Set(nil)
-	m.ExploreSelected.Set("")
-	m.ExplorePreview.Set(FilePreview{})
-	m.ExploreInspect.Set(tr("Loading…"))
-	m.ExploreOpen.Set(true)
+	u.Set(m.ExploreTitle, title)
+	u.Set(m.ExploreSource, source)
+	u.Set(m.ExploreTab, tab)
+	u.Set(m.ExploreLoading, true)
+	u.Set(m.ExploreProgress, "")
+	u.Set(m.ExploreErr, "")
+	u.Set(m.ExploreDirErr, "")
+	u.Set(m.ExploreFilesNote, "")
+	u.Set(m.ExploreLayers, nil)
+	u.Set(m.ExploreLayer, 0)
+	u.Set(m.ExplorePath, "/")
+	u.Set(m.ExploreQuery, "")
+	u.Set(m.ExploreEntries, nil)
+	u.Set(m.ExploreSelected, "")
+	u.Set(m.ExplorePreview, FilePreview{})
+	u.Set(m.ExploreInspect, tr("Loading…"))
+	u.Set(m.ExploreOpen, true)
 	return gen, ctx
 }
 
 // ExploreGVXImage opens the image explorer for a cached gvx sandbox image on tab.
-func (m *Model) ExploreGVXImage(img rungv.Image, tab int) {
+func (m *Model) ExploreGVXImage(u ggui.UI, img rungv.Image, tab int) {
 	ref := img.Ref()
-	gen, ctx := m.beginExplore(ref, "GVX", tab)
+	gen, ctx := m.beginExplore(u, ref, "GVX", tab)
 	if m.Offline {
-		m.ExploreLoading.Set(false)
+		u.Set(m.ExploreLoading, false)
 		return
 	}
-	cacheDir := ggui.Peek(m.Engine).Info.LayerCacheDir
+	cacheDir := u.Peek(m.Engine).Info.LayerCacheDir
 	if cacheDir == "" {
-		cacheDir = rungv.ExpandHome(ggui.Peek(m.Settings).CacheDir)
+		cacheDir = rungv.ExpandHome(u.Peek(m.Settings).CacheDir)
 	}
 	c := m.Client()
 
@@ -182,10 +182,10 @@ func (m *Model) ExploreGVXImage(img rungv.Image, tab int) {
 		if err != nil {
 			body = err.Error()
 		}
-		m.post(func() {
+		m.post(func(u ggui.UI) {
 			curGen, _ := m.explorer.getFS()
 			if curGen == gen {
-				m.ExploreInspect.Set(body)
+				u.Set(m.ExploreInspect, body)
 			}
 		})
 	}()
@@ -194,11 +194,11 @@ func (m *Model) ExploreGVXImage(img rungv.Image, tab int) {
 	go func() {
 		fs, err := imagefs.OpenGVX(cacheDir, img.ID, img.Digest)
 		if err != nil {
-			m.post(func() {
+			m.post(func(u ggui.UI) {
 				curGen, _ := m.explorer.getFS()
 				if curGen == gen {
-					m.ExploreLoading.Set(false)
-					m.ExploreErr.Set(err.Error())
+					u.Set(m.ExploreLoading, false)
+					u.Set(m.ExploreErr, err.Error())
 				}
 			})
 			return
@@ -208,34 +208,34 @@ func (m *Model) ExploreGVXImage(img rungv.Image, tab int) {
 		}
 		entries, derr := fs.ReadDir(ctx, "/", 0)
 		layers := fs.Layers()
-		m.post(func() {
+		m.post(func(u ggui.UI) {
 			curGen, _ := m.explorer.getFS()
 			if curGen != gen {
 				return
 			}
-			m.ExploreLoading.Set(false)
+			u.Set(m.ExploreLoading, false)
 			if derr != nil {
-				m.ExploreErr.Set(derr.Error())
+				u.Set(m.ExploreErr, derr.Error())
 				return
 			}
-			m.ExploreLayers.Set(layers)
-			m.ExploreEntries.Set(entries)
+			u.Set(m.ExploreLayers, layers)
+			u.Set(m.ExploreEntries, entries)
 		})
 	}()
 }
 
 // ExploreDockerImage opens the image explorer for a Docker image on tab.
-func (m *Model) ExploreDockerImage(img DockerImageRow, tab int) {
+func (m *Model) ExploreDockerImage(u ggui.UI, img DockerImageRow, tab int) {
 	ref := img.Ref()
-	gen, ctx := m.beginExplore(ref, "Docker", tab)
+	gen, ctx := m.beginExplore(u, ref, "Docker", tab)
 	if m.Offline {
-		m.ExploreLoading.Set(false)
+		u.Set(m.ExploreLoading, false)
 		return
 	}
-	host := m.dockerBackendHost()
-	cacheDir := ggui.Peek(m.Engine).Info.LayerCacheDir
+	host := compute(func(r ggui.Read) string { return m.dockerBackendHost(r) })
+	cacheDir := u.Peek(m.Engine).Info.LayerCacheDir
 	if cacheDir == "" {
-		cacheDir = rungv.ExpandHome(ggui.Peek(m.Settings).CacheDir)
+		cacheDir = rungv.ExpandHome(u.Peek(m.Settings).CacheDir)
 	}
 
 	// Load inspect JSON in parallel.
@@ -253,10 +253,10 @@ func (m *Model) ExploreDockerImage(img DockerImageRow, tab int) {
 				body = err.Error()
 			}
 		}
-		m.post(func() {
+		m.post(func(u ggui.UI) {
 			curGen, _ := m.explorer.getFS()
 			if curGen == gen {
-				m.ExploreInspect.Set(body)
+				u.Set(m.ExploreInspect, body)
 			}
 		})
 	}()
@@ -280,10 +280,10 @@ func (m *Model) ExploreDockerImage(img DockerImageRow, tab int) {
 				if now := time.Now(); now.Sub(last) > 120*time.Millisecond {
 					last = now
 					msg := tr("Indexing image… %d entries", n)
-					m.post(func() {
+					m.post(func(u ggui.UI) {
 						curGen, _ := m.explorer.getFS()
 						if curGen == gen {
-							m.ExploreProgress.Set(msg)
+							u.Set(m.ExploreProgress, msg)
 						}
 					})
 				}
@@ -299,20 +299,20 @@ func (m *Model) ExploreDockerImage(img DockerImageRow, tab int) {
 			} else if len(layers) > 0 && err != nil {
 				filesNote = err.Error()
 			}
-			m.post(func() {
+			m.post(func(u ggui.UI) {
 				curGen, _ := m.explorer.getFS()
 				if curGen != gen {
 					return
 				}
-				m.ExploreLoading.Set(false)
-				m.ExploreProgress.Set("")
+				u.Set(m.ExploreLoading, false)
+				u.Set(m.ExploreProgress, "")
 				if filesNote != "" {
-					m.ExploreLayers.Set(layers)
-					m.ExploreFilesNote.Set(filesNote)
+					u.Set(m.ExploreLayers, layers)
+					u.Set(m.ExploreFilesNote, filesNote)
 					return
 				}
 				if err != nil {
-					m.ExploreErr.Set(err.Error())
+					u.Set(m.ExploreErr, err.Error())
 				}
 			})
 			return
@@ -322,19 +322,19 @@ func (m *Model) ExploreDockerImage(img DockerImageRow, tab int) {
 		}
 		entries, derr := fs.ReadDir(ctx, "/", 0)
 		layers := fs.Layers()
-		m.post(func() {
+		m.post(func(u ggui.UI) {
 			curGen, _ := m.explorer.getFS()
 			if curGen != gen {
 				return
 			}
-			m.ExploreLoading.Set(false)
-			m.ExploreProgress.Set("")
-			m.ExploreLayers.Set(layers)
+			u.Set(m.ExploreLoading, false)
+			u.Set(m.ExploreProgress, "")
+			u.Set(m.ExploreLayers, layers)
 			if derr != nil {
-				m.ExploreDirErr.Set(derr.Error())
+				u.Set(m.ExploreDirErr, derr.Error())
 				return
 			}
-			m.ExploreEntries.Set(entries)
+			u.Set(m.ExploreEntries, entries)
 		})
 	}()
 }
@@ -372,78 +372,78 @@ func fetchDockerImageLayers(ctx context.Context, host, imageID string) []imagefs
 }
 
 // ExploreOpenDir navigates to dir in the active image filesystem.
-func (m *Model) ExploreOpenDir(dir string) {
+func (m *Model) ExploreOpenDir(u ggui.UI, dir string) {
 	dir = imagefs.CleanPath(dir)
 	gen, fs := m.explorer.getFS()
 	if fs == nil {
 		return
 	}
-	layer := ggui.Peek(m.ExploreLayer)
-	m.ExplorePath.Set(dir)
-	m.ExploreQuery.Set("")
-	m.ExploreDirErr.Set("")
-	m.ExploreSelected.Set("")
-	m.ExplorePreview.Set(FilePreview{})
+	layer := u.Peek(m.ExploreLayer)
+	u.Set(m.ExplorePath, dir)
+	u.Set(m.ExploreQuery, "")
+	u.Set(m.ExploreDirErr, "")
+	u.Set(m.ExploreSelected, "")
+	u.Set(m.ExplorePreview, FilePreview{})
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		entries, err := fs.ReadDir(ctx, dir, layer)
-		m.post(func() {
+		m.post(func(u ggui.UI) {
 			curGen, _ := m.explorer.getFS()
-			if curGen != gen || ggui.Peek(m.ExplorePath) != dir || ggui.Peek(m.ExploreLayer) != layer {
+			if curGen != gen || u.Peek(m.ExplorePath) != dir || u.Peek(m.ExploreLayer) != layer {
 				return
 			}
 			if err != nil {
-				m.ExploreDirErr.Set(err.Error())
-				m.ExploreEntries.Set(nil)
+				u.Set(m.ExploreDirErr, err.Error())
+				u.Set(m.ExploreEntries, nil)
 				return
 			}
-			m.ExploreDirErr.Set("")
-			m.ExploreEntries.Set(entries)
+			u.Set(m.ExploreDirErr, "")
+			u.Set(m.ExploreEntries, entries)
 		})
 	}()
 }
 
 // ExploreUp moves to the parent directory.
-func (m *Model) ExploreUp() {
-	cur := ggui.Peek(m.ExplorePath)
+func (m *Model) ExploreUp(u ggui.UI) {
+	cur := u.Peek(m.ExplorePath)
 	if cur == "" || cur == "/" {
 		return
 	}
-	m.ExploreOpenDir(path.Dir(cur))
+	m.ExploreOpenDir(u, path.Dir(cur))
 }
 
 // ExploreSetLayer filters the Files view to layer (0 for merged all-layers)
 // and reloads the current directory.
-func (m *Model) ExploreSetLayer(layer int) {
-	m.ExploreLayer.Set(layer)
-	m.ExploreOpenDir(ggui.Peek(m.ExplorePath))
+func (m *Model) ExploreSetLayer(u ggui.UI, layer int) {
+	u.Set(m.ExploreLayer, layer)
+	m.ExploreOpenDir(u, u.Peek(m.ExplorePath))
 }
 
 // ExploreBrowseLayer jumps from the Layers tab to the Files tab filtered to layer.
-func (m *Model) ExploreBrowseLayer(layer int) {
-	m.ExploreLayer.Set(layer)
-	m.ExploreTab.Set(ExploreFiles)
-	m.ExploreOpenDir("/")
+func (m *Model) ExploreBrowseLayer(u ggui.UI, layer int) {
+	u.Set(m.ExploreLayer, layer)
+	u.Set(m.ExploreTab, ExploreFiles)
+	m.ExploreOpenDir(u, "/")
 }
 
 // ExploreSelectEntry opens a directory or previews a file/symlink.
-func (m *Model) ExploreSelectEntry(e imagefs.Entry) {
+func (m *Model) ExploreSelectEntry(u ggui.UI, e imagefs.Entry) {
 	if e.Kind == imagefs.KindDir {
-		m.ExploreOpenDir(e.Path)
+		m.ExploreOpenDir(u, e.Path)
 		return
 	}
-	m.ExploreSelected.Set(e.Path)
+	u.Set(m.ExploreSelected, e.Path)
 	if e.Kind != imagefs.KindFile {
-		m.ExplorePreview.Set(FilePreview{HasEntry: true, Entry: e})
+		u.Set(m.ExplorePreview, FilePreview{HasEntry: true, Entry: e})
 		return
 	}
 	gen, fileGen, ctx, fs := m.explorer.nextFileCtx()
 	if fs == nil {
 		return
 	}
-	layer := ggui.Peek(m.ExploreLayer)
-	m.ExplorePreview.Set(FilePreview{HasEntry: true, Entry: e, Loading: true, TotalSize: e.Size})
+	layer := u.Peek(m.ExploreLayer)
+	u.Set(m.ExplorePreview, FilePreview{HasEntry: true, Entry: e, Loading: true, TotalSize: e.Size})
 	go func() {
 		fc, err := fs.ReadFile(ctx, e.Path, layer, previewMaxBytes)
 		var prev FilePreview
@@ -466,19 +466,19 @@ func (m *Model) ExploreSelectEntry(e imagefs.Entry) {
 				prev.Language = imagefs.DetectLanguage(e.Name)
 			}
 		}
-		m.post(func() {
+		m.post(func(u ggui.UI) {
 			m.explorer.mu.Lock()
 			ok := m.explorer.gen == gen && m.explorer.fileGen == fileGen
 			m.explorer.mu.Unlock()
 			if ok {
-				m.ExplorePreview.Set(prev)
+				u.Set(m.ExplorePreview, prev)
 			}
 		})
 	}()
 }
 
 // ExploreFollowSymlink navigates to the resolved target of a symlink entry.
-func (m *Model) ExploreFollowSymlink(e imagefs.Entry) {
+func (m *Model) ExploreFollowSymlink(u ggui.UI, e imagefs.Entry) {
 	if e.Kind != imagefs.KindSymlink || e.Target == "" {
 		return
 	}
@@ -487,7 +487,7 @@ func (m *Model) ExploreFollowSymlink(e imagefs.Entry) {
 	if fs == nil {
 		return
 	}
-	layer := ggui.Peek(m.ExploreLayer)
+	layer := u.Peek(m.ExploreLayer)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -495,20 +495,20 @@ func (m *Model) ExploreFollowSymlink(e imagefs.Entry) {
 		parent := path.Dir(target)
 		base := path.Base(target)
 		if target == "/" {
-			m.post(func() {
+			m.post(func(u ggui.UI) {
 				curGen, _ := m.explorer.getFS()
 				if curGen == gen {
-					m.ExploreOpenDir("/")
+					m.ExploreOpenDir(u, "/")
 				}
 			})
 			return
 		}
 		siblings, err := fs.ReadDir(ctx, parent, layer)
 		if err != nil {
-			m.post(func() {
+			m.post(func(u ggui.UI) {
 				curGen, _ := m.explorer.getFS()
 				if curGen == gen {
-					m.toastError(tr("Could not open %s", target), err)
+					m.toastError(u, tr("Could not open %s", target), err)
 				}
 			})
 			return
@@ -520,23 +520,23 @@ func (m *Model) ExploreFollowSymlink(e imagefs.Entry) {
 				break
 			}
 		}
-		m.post(func() {
+		m.post(func(u ggui.UI) {
 			curGen, _ := m.explorer.getFS()
 			if curGen != gen {
 				return
 			}
 			if found == nil {
-				m.toastError(tr("Could not open %s", target), fmt.Errorf("%s", tr("Target not found in image.")))
+				m.toastError(u, tr("Could not open %s", target), fmt.Errorf("%s", tr("Target not found in image.")))
 				return
 			}
 			if found.Kind == imagefs.KindDir {
-				m.ExploreOpenDir(found.Path)
+				m.ExploreOpenDir(u, found.Path)
 				return
 			}
-			m.ExplorePath.Set(parent)
-			m.ExploreQuery.Set("")
-			m.ExploreEntries.Set(siblings)
-			m.ExploreSelectEntry(*found)
+			u.Set(m.ExplorePath, parent)
+			u.Set(m.ExploreQuery, "")
+			u.Set(m.ExploreEntries, siblings)
+			m.ExploreSelectEntry(u, *found)
 		})
 	}()
 }

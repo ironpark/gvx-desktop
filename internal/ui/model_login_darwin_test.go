@@ -79,15 +79,15 @@ func TestDarwinBundleRegisterLoginRoundTrip(t *testing.T) {
 
 	// Enable autostart for a .app bundle: must skip ggui.SetOpenAtLogin(true)
 	// and perform a single atomic write under ggui.AppID()'s sanitized name.
-	m.SetAutostart(true)
+	ggui.RunAction(func(u ggui.UI) { m.SetAutostart(u, true) })
 	if setTrueCalls != 0 {
 		t.Fatalf("ggui.SetOpenAtLogin(true) called %d times for .app bundle, want 0", setTrueCalls)
 	}
-	if !ggui.Peek(m.Autostart) {
+	if !snapshot(m.Autostart) {
 		t.Fatal("Autostart is false after enabling for .app bundle")
 	}
 	wantCmd1 := "/usr/bin/open -g -a " + bundle1 + " --args -" + HiddenFlag
-	if got := ggui.Peek(m.Settings).LoginCommand; got != wantCmd1 {
+	if got := snapshot(m.Settings).LoginCommand; got != wantCmd1 {
 		t.Fatalf("Settings.LoginCommand = %q, want %q", got, wantCmd1)
 	}
 	path, data := readSinglePlist()
@@ -117,7 +117,7 @@ func TestDarwinBundleRegisterLoginRoundTrip(t *testing.T) {
 	if err := os.WriteFile(path, []byte("left alone"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m.refreshAutostart()
+	ggui.RunAction(func(u ggui.UI) { m.refreshAutostart(u) })
 	if _, data := readSinglePlist(); data != "left alone" {
 		t.Fatalf("up-to-date bundle plist was rewritten:\n%s", data)
 	}
@@ -125,7 +125,7 @@ func TestDarwinBundleRegisterLoginRoundTrip(t *testing.T) {
 	// Moving the .app bundle triggers an atomic rewrite to the new bundle path,
 	// still without invoking ggui.SetOpenAtLogin(true).
 	currentExe = exe2
-	m.refreshAutostart()
+	ggui.RunAction(func(u ggui.UI) { m.refreshAutostart(u) })
 	if setTrueCalls != 0 {
 		t.Fatalf("ggui.SetOpenAtLogin(true) called %d times on bundle move, want 0", setTrueCalls)
 	}
@@ -135,12 +135,12 @@ func TestDarwinBundleRegisterLoginRoundTrip(t *testing.T) {
 
 	// Disabling autostart delegates to ggui.SetOpenAtLogin(false) and removes
 	// the exact same plist file, leaving zero plists behind.
-	m.SetAutostart(false)
+	ggui.RunAction(func(u ggui.UI) { m.SetAutostart(u, false) })
 	if setFalseCalls != 1 {
 		t.Fatalf("ggui.SetOpenAtLogin(false) called %d times, want 1", setFalseCalls)
 	}
-	if ggui.Peek(m.Autostart) || ggui.Peek(m.Settings).LoginCommand != "" {
-		t.Fatalf("after disable: Autostart=%v LoginCommand=%q", ggui.Peek(m.Autostart), ggui.Peek(m.Settings).LoginCommand)
+	if snapshot(m.Autostart) || snapshot(m.Settings).LoginCommand != "" {
+		t.Fatalf("after disable: Autostart=%v LoginCommand=%q", snapshot(m.Autostart), snapshot(m.Settings).LoginCommand)
 	}
 	if found, _ := filepath.Glob(plistGlob); len(found) != 0 {
 		t.Fatalf("disable left behind plists: %v", found)
@@ -150,7 +150,7 @@ func TestDarwinBundleRegisterLoginRoundTrip(t *testing.T) {
 	// falling back to a direct-exec plist.
 	wantErr := errors.New("executable path unavailable")
 	exeErr = wantErr
-	if err := m.registerLogin(true); !errors.Is(err, wantErr) {
+	if err := call(func(u ggui.UI) error { return m.registerLogin(u, true) }); !errors.Is(err, wantErr) {
 		t.Fatalf("registerLogin(true) with os.Executable error = %v, want %v", err, wantErr)
 	}
 	if setTrueCalls != 0 {

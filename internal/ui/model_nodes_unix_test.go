@@ -81,20 +81,20 @@ func TestAddNode(t *testing.T) {
 	m.sup.StopGrace = nil // the stand-in ends at its interrupt
 	m.controlOf = func(string) (sandbox.Control, bool) { return tokenControl{token: "K10cafe::server:secret"}, true }
 
-	m.CreateFromRecipe(recipes.Kubernetes)
-	server, _ := m.RecipeSandbox(ggui.Peek(m.Rows), recipes.Kubernetes)
+	ggui.RunAction(func(u ggui.UI) { m.CreateFromRecipe(u, recipes.Kubernetes) })
+	server, _ := m.RecipeSandbox(snapshot(m.Rows), recipes.Kubernetes)
 	id := server.Spec.ID
-	until(t, p, "the server to be up, as the model shows it", func() bool { return AddNodeBlocked(ggui.Peek(m.Rows)) == "" })
+	until(t, p, "the server to be up, as the model shows it", func() bool { return AddNodeBlocked(snapshot(m.Rows)) == "" })
 	firstPID := m.sup.State(id).PID
 
-	m.AddNode()
-	if !ggui.Peek(m.ConfirmOpen) {
+	ggui.RunAction(func(u ggui.UI) { m.AddNode(u) })
+	if !snapshot(m.ConfirmOpen) {
 		t.Fatal("the first node did not ask before restarting the server")
 	}
-	m.RunConfirmed()
+	ggui.RunAction(func(u ggui.UI) { m.RunConfirmed(u) })
 	var agent sandbox.Spec
 	until(t, p, "the agent to be up", func() bool {
-		agents := recipes.Agents(ggui.Peek(m.Specs))
+		agents := recipes.Agents(snapshot(m.Specs))
 		if len(agents) != 1 {
 			return false
 		}
@@ -158,29 +158,29 @@ func TestAddNode(t *testing.T) {
 	}
 
 	// A second node needs no restart.
-	m.ConfirmOpen.Set(false) // as the dialog closes
-	m.AddNode()
-	if ggui.Peek(m.ConfirmOpen) {
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ConfirmOpen, false) }) // as the dialog closes
+	ggui.RunAction(func(u ggui.UI) { m.AddNode(u) })
+	if snapshot(m.ConfirmOpen) {
 		t.Fatal("the second node asked again")
 	}
 	until(t, p, "the second agent", func() bool {
-		agents := recipes.Agents(ggui.Peek(m.Specs))
+		agents := recipes.Agents(snapshot(m.Specs))
 		return len(agents) == 2 && m.sup.State(agents[1].ID).Status == sandbox.Running
 	})
 
 	// The cluster stops and starts whole.
-	m.StopSandbox(id)
+	ggui.RunAction(func(u ggui.UI) { m.StopSandbox(u, id) })
 	until(t, p, "the cluster to stop", func() bool {
-		for _, s := range ggui.Peek(m.Specs) {
+		for _, s := range snapshot(m.Specs) {
 			if recipes.IsKubernetesNode(s) && m.sup.State(s.ID).Status.Active() {
 				return false
 			}
 		}
 		return true
 	})
-	m.StartSandbox(id)
+	ggui.RunAction(func(u ggui.UI) { m.StartSandbox(u, id) })
 	until(t, p, "the cluster to start", func() bool {
-		for _, s := range ggui.Peek(m.Specs) {
+		for _, s := range snapshot(m.Specs) {
 			if recipes.IsKubernetesNode(s) && m.sup.State(s.ID).Status != sandbox.Running {
 				return false
 			}
@@ -192,10 +192,10 @@ func TestAddNode(t *testing.T) {
 	// it: the agents start again with the new one, once it can be read.
 	m.controlOf = func(string) (sandbox.Control, bool) { return tokenControl{token: "K10beef::server:other"}, true }
 	m.Offline = false // the reset is the real one, against the stand-in rungv
-	m.resetCluster(id)
+	ggui.RunAction(func(u ggui.UI) { m.resetCluster(u, id) })
 	m.Offline = true
 	until(t, p, "the agents to join the new cluster", func() bool {
-		agents := recipes.Agents(ggui.Peek(m.Specs))
+		agents := recipes.Agents(snapshot(m.Specs))
 		for _, a := range agents {
 			if !slices.Contains(a.Env, "K3S_TOKEN=K10beef::server:other") || slices.Contains(a.Env, "K3S_TOKEN=K10cafe::server:secret") ||
 				m.sup.State(a.ID).Status != sandbox.Running {
@@ -207,9 +207,9 @@ func TestAddNode(t *testing.T) {
 
 	// A node goes alone, and leaves its cluster whichever way it is
 	// deleted: as a node, or as the sandbox it is.
-	m.AskDelete(agent.ID)
-	m.RunConfirmed()
-	until(t, p, "the node to go", func() bool { return len(recipes.Agents(ggui.Peek(m.Specs))) == 1 })
+	ggui.RunAction(func(u ggui.UI) { m.AskDelete(u, agent.ID) })
+	ggui.RunAction(func(u ggui.UI) { m.RunConfirmed(u) })
+	until(t, p, "the node to go", func() bool { return len(recipes.Agents(snapshot(m.Specs))) == 1 })
 	if m.sup.State(agent.ID).Status.Active() {
 		t.Error("the removed node still runs")
 	}
@@ -218,10 +218,10 @@ func TestAddNode(t *testing.T) {
 	}
 
 	// Deleting the server deletes the cluster.
-	m.AskDelete(id)
-	m.RunConfirmed()
+	ggui.RunAction(func(u ggui.UI) { m.AskDelete(u, id) })
+	ggui.RunAction(func(u ggui.UI) { m.RunConfirmed(u) })
 	until(t, p, "the cluster to go", func() bool {
-		return !slices.ContainsFunc(ggui.Peek(m.Specs), recipes.IsKubernetesNode)
+		return !slices.ContainsFunc(snapshot(m.Specs), recipes.IsKubernetesNode)
 	})
 }
 
@@ -246,15 +246,15 @@ esac`)
 	m.sup.StopGrace = nil // the stand-in ends at its interrupt
 	m.controlOf = func(string) (sandbox.Control, bool) { return tokenControl{token: "K10cafe::server:secret"}, true }
 
-	m.CreateFromRecipe(recipes.Kubernetes)
-	server, _ := m.RecipeSandbox(ggui.Peek(m.Rows), recipes.Kubernetes)
+	ggui.RunAction(func(u ggui.UI) { m.CreateFromRecipe(u, recipes.Kubernetes) })
+	server, _ := m.RecipeSandbox(snapshot(m.Rows), recipes.Kubernetes)
 	id := server.Spec.ID
-	until(t, p, "the server to be up, as the model shows it", func() bool { return AddNodeBlocked(ggui.Peek(m.Rows)) == "" })
+	until(t, p, "the server to be up, as the model shows it", func() bool { return AddNodeBlocked(snapshot(m.Rows)) == "" })
 
-	m.AddNode()
-	m.RunConfirmed()
+	ggui.RunAction(func(u ggui.UI) { m.AddNode(u) })
+	ggui.RunAction(func(u ggui.UI) { m.RunConfirmed(u) })
 	until(t, p, "the server to be up again and the agent with it", func() bool {
-		agents := recipes.Agents(ggui.Peek(m.Specs))
+		agents := recipes.Agents(snapshot(m.Specs))
 		if len(agents) != 1 || m.sup.State(agents[0].ID).Status != sandbox.Running {
 			return false
 		}
@@ -267,7 +267,7 @@ esac`)
 	}
 
 	// A server the user stops stays stopped, whatever its log says.
-	m.StopSandbox(id)
+	ggui.RunAction(func(u ggui.UI) { m.StopSandbox(u, id) })
 	until(t, p, "the server to stop", func() bool { return !m.sup.State(id).Status.Active() })
 	for range 5 {
 		p.Frame()

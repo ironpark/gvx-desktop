@@ -20,17 +20,19 @@ func TestAskRestartToUpdateCountsEngineContainers(t *testing.T) {
 	fake := &fakeSandboxEngine{running: 2}
 	m.sandboxEngine = fake
 	m.dockerProxy.SetLocal(fake.Handler())
-	m.AppUpdate.Set(AppUpdate{Tag: "v0.6.0", Install: appupdate.Install{Method: appupdate.Bundle}, Ready: true})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.AppUpdate, AppUpdate{Tag: "v0.6.0", Install: appupdate.Install{Method: appupdate.Bundle}, Ready: true})
+	})
 
-	m.AskRestartToUpdate()
-	if !ggui.Peek(m.ConfirmOpen) {
+	ggui.RunAction(func(u ggui.UI) { m.AskRestartToUpdate(u) })
+	if !snapshot(m.ConfirmOpen) {
 		t.Fatal("expected confirmation dialog")
 	}
-	if ggui.Peek(m.ConfirmSafe) {
+	if snapshot(m.ConfirmSafe) {
 		t.Error("expected destructive confirmation when sandbox-engine containers are running")
 	}
-	if !strings.Contains(ggui.Peek(m.ConfirmText), "2 sandboxes are running") {
-		t.Errorf("confirm text = %q, want mention of 2 running sandboxes", ggui.Peek(m.ConfirmText))
+	if !strings.Contains(snapshot(m.ConfirmText), "2 sandboxes are running") {
+		t.Errorf("confirm text = %q, want mention of 2 running sandboxes", snapshot(m.ConfirmText))
 	}
 }
 
@@ -56,9 +58,9 @@ func TestDraftLiveDuplicateAndSaveAndRestartButton(t *testing.T) {
 	p.Frame()
 
 	// Creating a new sandbox with an existing name flags DraftError live.
-	m.OpenEditor(sandbox.Spec{Name: "web", Image: "alpine:3.20"})
+	ggui.RunAction(func(u ggui.UI) { m.OpenEditor(u, sandbox.Spec{Name: "web", Image: "alpine:3.20"}) })
 	p.Frame()
-	if got := ggui.Peek(m.DraftError); !strings.Contains(got, "another sandbox is called web") {
+	if got := snapshot(m.DraftError); !strings.Contains(got, "another sandbox is called web") {
 		t.Fatalf("DraftError = %q, want duplicate name error", got)
 	}
 	if btn, ok := p.Semantics().Find(ggui.RoleButton, "Save and start"); !ok || !btn.Disabled {
@@ -66,10 +68,10 @@ func TestDraftLiveDuplicateAndSaveAndRestartButton(t *testing.T) {
 	}
 
 	// Editing a running sandbox offers "Save and restart".
-	m.States.Set(map[string]sandbox.State{web.ID: {Status: sandbox.Running}})
-	m.EditSandbox(web.ID)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.States, map[string]sandbox.State{web.ID: {Status: sandbox.Running}}) })
+	ggui.RunAction(func(u ggui.UI) { m.EditSandbox(u, web.ID) })
 	p.Frame()
-	if got := ggui.Peek(m.DraftError); got != "" {
+	if got := snapshot(m.DraftError); got != "" {
 		t.Fatalf("editing own name produced DraftError = %q", got)
 	}
 	if _, ok := p.Find("Save and restart"); !ok {
@@ -110,40 +112,44 @@ func TestSandboxesStatusFilterAndVolumesFilter(t *testing.T) {
 		return false
 	}
 
-	m.States.Set(map[string]sandbox.State{
-		web.ID: {Status: sandbox.Running},
-		db.ID:  {Status: sandbox.Stopped},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.States, map[string]sandbox.State{
+			web.ID: {Status: sandbox.Running},
+			db.ID:  {Status: sandbox.Stopped},
+		})
 	})
-	m.Go(PageSandboxes)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageSandboxes) })
 	p.Frame()
 	if !shows("web") || !shows("postgres") {
 		t.Fatalf("expected both sandboxes under All:\n%s", p.Semantics())
 	}
 
-	m.SandboxStatus.Set("running")
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.SandboxStatus, "running") })
 	p.Frame()
 	if !shows("web") || shows("postgres") {
 		t.Errorf("Running filter did not hide stopped sandbox:\n%s", p.Semantics())
 	}
 
-	m.SandboxStatus.Set("stopped")
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.SandboxStatus, "stopped") })
 	p.Frame()
 	if shows("web") || !shows("postgres") {
 		t.Errorf("Stopped filter did not isolate stopped sandbox:\n%s", p.Semantics())
 	}
 
 	// Volumes page shows sandbox user alongside In use and filters by sandbox name.
-	m.Volumes.Set(Listing[rungv.Volume]{Loaded: true, Items: []rungv.Volume{
-		{Name: "pgdata", Driver: "ext4lite", Size: "64MB", InUse: true, Mountpoint: "/tmp/pgdata.ext4"},
-		{Name: "scratch", Driver: "hostfs", Size: "1MB", InUse: false},
-	}})
-	m.Go(PageVolumes)
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Volumes, Listing[rungv.Volume]{Loaded: true, Items: []rungv.Volume{
+			{Name: "pgdata", Driver: "ext4lite", Size: "64MB", InUse: true, Mountpoint: "/tmp/pgdata.ext4"},
+			{Name: "scratch", Driver: "hostfs", Size: "1MB", InUse: false},
+		}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageVolumes) })
 	p.Frame()
 	if !shows("In use") || !shows("postgres") || !shows("scratch") {
 		t.Fatalf("volumes table missing expected rows or user:\n%s", p.Semantics())
 	}
 
-	m.VolumeQuery.Set("postgres")
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.VolumeQuery, "postgres") })
 	p.Frame()
 	if !shows("pgdata") || shows("scratch") {
 		t.Errorf("volume filter by sandbox name failed:\n%s", p.Semantics())
@@ -168,11 +174,11 @@ func TestSettingsFieldsSyncWithModelUpdates(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	m.GoSettings(SettingsRuntime)
+	ggui.RunAction(func(u ggui.UI) { m.GoSettings(u, SettingsRuntime) })
 	p.Frame()
 
 	// Updating RungvPath externally (as InstallRungv does) syncs the TextField.
-	m.UpdateSettings(func(s *store.Settings) { s.RungvPath = "/custom/bin/rungvx" })
+	ggui.RunAction(func(u ggui.UI) { m.UpdateSettings(u, func(s *store.Settings) { s.RungvPath = "/custom/bin/rungvx" }) })
 	p.Frame()
 	found := false
 	for _, n := range p.Semantics().All() {
@@ -205,7 +211,7 @@ func TestCommandPaletteHasRecipesAndSandboxes(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	m.PaletteOpen.Set(true)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
 	p.Frame()
 	names := map[string]bool{}
 	for _, n := range p.Semantics().Nodes(ggui.RoleMenuItem) {
@@ -296,14 +302,16 @@ func TestSidebarSourcesHaveNoSubmenus(t *testing.T) {
 	// sandbox running; the cluster's start changes nothing of the sidebar.
 	check("sandboxes stopped", true)
 
-	m.States.Set(map[string]sandbox.State{
-		dind.ID: {Status: sandbox.Running},
-		k3s.ID:  {Status: sandbox.Running},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.States, map[string]sandbox.State{
+			dind.ID: {Status: sandbox.Running},
+			k3s.ID:  {Status: sandbox.Running},
+		})
 	})
 	p.Frame()
 	check("sandboxes running", true)
 
-	m.SandboxEngineStatus.Set(SandboxEngineStatus{Opening: true})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.SandboxEngineStatus, SandboxEngineStatus{Opening: true}) })
 	p.Frame()
 	check("the engine opening", false)
 

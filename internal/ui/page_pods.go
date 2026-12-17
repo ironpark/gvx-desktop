@@ -42,12 +42,12 @@ func kubeViewBody(m *Model, v int, view func(*Model) ggui.Widget) ggui.Widget {
 		stage int
 		err   string
 	}
-	state := ggui.Derived(func() pageState {
-		l := m.Pods.Get()
+	state := ggui.Derived(func(r ggui.Read) pageState {
+		l := r.Get(m.Pods)
 		switch {
-		case m.PodsAccess.Get() != PodsOpen:
+		case r.Get(m.PodsAccess) != PodsOpen:
 			return pageState{stage: 0}
-		case m.PodsWaiting.Get():
+		case r.Get(m.PodsWaiting):
 			return pageState{stage: podsWaiting}
 		case l.Err != "":
 			return pageState{stage: podsFailed, err: l.Err}
@@ -64,7 +64,7 @@ func kubeViewBody(m *Model, v int, view func(*Model) ggui.Widget) ggui.Widget {
 		case podsWaiting:
 			return ui.EmptyState(tr("The cluster is starting…"), kubeWaitingText(v)).
 				Media(ui.Spinner().Size(28).Color(colorAmber)).
-				Action(ui.Button(tr("Open Kubernetes"), func() { m.Go(PageKubernetes) }).Outline()).Outline()
+				Action(ui.Button(tr("Open Kubernetes"), func(u ggui.UI) { m.Go(u, PageKubernetes) }).Outline()).Outline()
 		case podsFailed:
 			return ui.Alert(tr("Could not reach the API server"), s.err).Destructive().Icon(icons.Alert)
 		case podsLoading:
@@ -73,7 +73,7 @@ func kubeViewBody(m *Model, v int, view func(*Model) ggui.Widget) ggui.Widget {
 		return kubeView(m, view(m))
 	})
 	// What the view lists, in a line under it.
-	foot := widget.Box(widget.TextOf(ggui.Derived(func() string { return kubeViewSummary(m, v) })).Size(12.5).Color(colorDim)).Pad(14, 0, 0, 0)
+	foot := widget.Box(widget.TextOf(ggui.Derived(func(r ggui.Read) string { return kubeViewSummary(r, m, v) })).Size(12.5).Color(colorDim)).Pad(14, 0, 0, 0)
 	return widget.Box(widget.Column(body, foot).Stretch()).Pad(12, 0, 0, 0)
 }
 
@@ -89,18 +89,18 @@ func kubeWaitingText(v int) string {
 
 // kubeViewSummary is the line under the page's title on a view: what it
 // counts, once the cluster has answered.
-func kubeViewSummary(m *Model, v int) string {
-	answered := m.PodsOpen.Get() && m.Pods.Get().Loaded && m.Pods.Get().Err == ""
+func kubeViewSummary(r ggui.Read, m *Model, v int) string {
+	answered := r.Get(m.PodsOpen) && r.Get(m.Pods).Loaded && r.Get(m.Pods).Err == ""
 	switch v {
 	case KubeWorkloads:
-		l := m.Workloads.Get()
+		l := r.Get(m.Workloads)
 		if !answered || !l.Loaded || l.Err != "" {
 			return tr("Deployments, StatefulSets, DaemonSets and Jobs make the cluster's pods and keep them running.")
 		}
 		return trn(len(l.Items), "%d workload in all. Deployments, StatefulSets, DaemonSets and Jobs make the cluster's pods and keep them running.",
 			"%d workloads in all. Deployments, StatefulSets, DaemonSets and Jobs make the cluster's pods and keep them running.")
 	case KubeIngresses:
-		spec := m.clusterSpec()
+		spec := m.clusterSpec(r)
 		if !recipes.TraefikOf(spec) {
 			return tr("Ingresses route HTTP and HTTPS traffic to services in the cluster. Enable Traefik in Settings → Kubernetes to handle Ingress resources.")
 		}
@@ -114,7 +114,7 @@ func kubeViewSummary(m *Model, v int) string {
 	case KubeHelm:
 		return tr("Installs via k3s's built-in helm-controller (supports HTTPS repositories and oci:// charts).")
 	case KubeServices:
-		spec := m.clusterSpec()
+		spec := m.clusterSpec(r)
 		ranges := recipes.NodePortRanges(spec)
 		var lb []string
 		for _, p := range recipes.LoadBalancerPorts(spec) {
@@ -131,7 +131,7 @@ func kubeViewSummary(m *Model, v int) string {
 		return tr("Services give pods one address in the cluster. NodePorts %s and load balancer ports %s reach this computer; forward a port for any other.",
 			strings.Join(ranges, ", "), strings.Join(lb, ", "))
 	}
-	if l := m.Pods.Get(); answered {
+	if l := r.Get(m.Pods); answered {
 		running, total, namespaces := podCounts(l.Items)
 		return tr("%d running · %d total in %d namespaces. Pods run on the cluster's nodes, each in a sandbox of its own.", running, total, namespaces)
 	}
@@ -140,9 +140,9 @@ func kubeViewSummary(m *Model, v int) string {
 
 // clusterSpec is the spec of the cluster's sandbox, whose ports say which
 // NodePorts reach this computer.
-func (m *Model) clusterSpec() sandbox.Spec {
-	m.ActiveCluster.Get()
-	r, _ := m.activeClusterRow(m.Rows.Get())
+func (m *Model) clusterSpec(rd ggui.Read) sandbox.Spec {
+	rd.Get(m.ActiveCluster)
+	r, _ := m.activeClusterRow(rd, rd.Get(m.Rows))
 	return r.Spec
 }
 
@@ -208,19 +208,19 @@ func podStatusLabel(p kubeapi.Pod) ggui.Widget {
 
 // podMenu is what can be done to a pod.
 func podMenu(m *Model, p kubeapi.Pod) ggui.Widget {
-	link := ggui.Peek(m.KubeLink.View)
-	ctr := podLogContainer(p, ggui.Peek(m.PodContainer))
+	link := snapshot(m.KubeLink.View)
+	ctr := podLogContainer(p, snapshot(m.PodContainer))
 	return moreMenu(tr("More actions for %s", p.Name()),
-		ui.MenuItem(tr("Logs"), func() { m.ShowPodLogs(p) }),
-		ui.MenuItem(tr("View YAML"), func() { m.OpenResourceYAML("Pod", p.Namespace(), p.Name()) }),
-		ui.MenuItem(tr("Copy name"), func() { m.Copy(p.Name(), p.Name()) }),
-		ui.MenuItem(tr("Copy kubectl logs command"), func() { m.Copy(kubectlLogs(link, p, ctr), "kubectl logs") }),
-		ui.MenuItem(tr("Copy kubectl exec command"), func() { m.Copy(kubectlExec(link, p, ctr), "kubectl exec") }),
-		ui.MenuItem(tr("Copy kubectl describe command"), func() { m.Copy(kubectlDescribe(link, p), "kubectl describe") }),
+		ui.MenuItem(tr("Logs"), func(u ggui.UI) { m.ShowPodLogs(u, p) }),
+		ui.MenuItem(tr("View YAML"), func(u ggui.UI) { m.OpenResourceYAML(u, "Pod", p.Namespace(), p.Name()) }),
+		ui.MenuItem(tr("Copy name"), func(u ggui.UI) { m.Copy(u, p.Name(), p.Name()) }),
+		ui.MenuItem(tr("Copy kubectl logs command"), func(u ggui.UI) { m.Copy(u, kubectlLogs(link, p, ctr), "kubectl logs") }),
+		ui.MenuItem(tr("Copy kubectl exec command"), func(u ggui.UI) { m.Copy(u, kubectlExec(link, p, ctr), "kubectl exec") }),
+		ui.MenuItem(tr("Copy kubectl describe command"), func(u ggui.UI) { m.Copy(u, kubectlDescribe(link, p), "kubectl describe") }),
 		ui.MenuSeparator(),
-		ui.MenuItem(tr("Forward a port…"), func() { m.AskForwardPod(p) }).Disabled(!podForwardable(p)),
+		ui.MenuItem(tr("Forward a port…"), func(u ggui.UI) { m.AskForwardPod(u, p) }).Disabled(!podForwardable(p)),
 		ui.MenuSeparator(),
-		ui.MenuItem(tr("Delete…"), func() { m.AskDeletePod(p) }).Destructive().Disabled(p.Metadata.Deleted != nil),
+		ui.MenuItem(tr("Delete…"), func(u ggui.UI) { m.AskDeletePod(u, p) }).Destructive().Disabled(p.Metadata.Deleted != nil),
 	)
 }
 
@@ -279,8 +279,8 @@ func podHeader(m *Model, p kubeapi.Pod) ggui.Widget {
 	}))
 	state := widget.Row(podStatusLabel(p), usage).Gap(16).Align(widget.AlignCenter)
 	return sheetHead(p.Name(), state, meta,
-		ui.Button(tr("Forward a port…"), func() { m.AskForwardPod(p) }).Outline().Icon(glyph(lucide.ArrowLeftRight, 14)).Disabled(!podForwardable(p)),
-		ui.Button(tr("Delete"), func() { m.AskDeletePod(p) }).Outline().Icon(glyph(lucide.Trash, 14)).Disabled(p.Metadata.Deleted != nil),
+		ui.Button(tr("Forward a port…"), func(u ggui.UI) { m.AskForwardPod(u, p) }).Outline().Leading(glyph(lucide.ArrowLeftRight, 14)).Disabled(!podForwardable(p)),
+		ui.Button(tr("Delete"), func(u ggui.UI) { m.AskDeletePod(u, p) }).Outline().Leading(glyph(lucide.Trash, 14)).Disabled(p.Metadata.Deleted != nil),
 		podMenu(m, p),
 	)
 }
@@ -294,17 +294,17 @@ func podLogsView(m *Model) ggui.Widget {
 		}
 		return false
 	})
-	prevBind := ggui.Bind(func() bool { return m.PodLogPrevious.Get() }, func(on bool) {
+	prevBind := ggui.Bind(func(r ggui.Read) bool { return r.Get(m.PodLogPrevious) }, func(u ggui.UI, on bool) {
 		if on {
-			m.PodLogFollow.Set(false)
+			u.Set(m.PodLogFollow, false)
 		}
-		m.PodLogPrevious.Set(on)
+		u.Set(m.PodLogPrevious, on)
 	})
-	followBind := ggui.Bind(func() bool { return m.PodLogFollow.Get() }, func(on bool) {
+	followBind := ggui.Bind(func(r ggui.Read) bool { return r.Get(m.PodLogFollow) }, func(u ggui.UI, on bool) {
 		if on {
-			m.PodLogPrevious.Set(false)
+			u.Set(m.PodLogPrevious, false)
 		}
-		m.PodLogFollow.Set(on)
+		u.Set(m.PodLogFollow, on)
 	})
 	prevBtn := ggui.View(hasPrev, func(avail bool) ggui.Widget {
 		if !avail {
@@ -329,7 +329,7 @@ func podLogsView(m *Model) ggui.Widget {
 	})
 	return engineLogsView(m, m.PodLogs,
 		tr("The last %d lines, as kubectl logs shows them.", podLogTail), tr("The container has written nothing yet."),
-		podContainerPicker(m, m.PodLogContainer.Get, false),
+		podContainerPicker(m, get(m.PodLogContainer), false),
 		prevBtn,
 		followBtn,
 		tip(iconButton(lucide.RefreshCw, tr("Refresh logs"), m.LoadPodLogs), tr("Refresh")))
@@ -399,11 +399,11 @@ func podYAMLView(m *Model) ggui.Widget {
 	toolbar := widget.Row(
 		ui.Caption(tr("Live Kubernetes manifest (managedFields omitted).")).Size(12),
 		widget.Spacer(),
-		ui.Button(tr("Copy YAML"), func() {
-			if txt := ggui.Peek(m.PodYAML).Text; txt != "" {
-				m.Copy(txt, "YAML")
+		ui.Button(tr("Copy YAML"), func(u ggui.UI) {
+			if txt := u.Peek(m.PodYAML).Text; txt != "" {
+				m.Copy(u, txt, "YAML")
 			}
-		}).Outline().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.Copy, 13)).BindDisabled(ggui.Map(m.PodYAML, func(s YAMLState) bool { return s.Text == "" })),
+		}).Outline().Size(ui.ButtonExtraSmall).Leading(glyph(lucide.Copy, 13)).BindDisabled(ggui.Map(m.PodYAML, func(s YAMLState) bool { return s.Text == "" })),
 		tip(iconButton(lucide.RefreshCw, tr("Refresh YAML"), m.LoadPodYAML), tr("Refresh")),
 	).Gap(8).Align(widget.AlignCenter)
 
@@ -416,7 +416,7 @@ func podYAMLView(m *Model) ggui.Widget {
 		}
 		return widget.Box(widget.Scroll(
 			widget.Box(yamlText(st.Text)).Pad(8, 10),
-		)).Radius(8).Fill(uitheme.Muted).Border(1, colorBorder)
+		)).Radius(8).Fill(uitheme.Muted).Outline(1, colorBorder)
 	})
 	return widget.Box(widget.Column(toolbar, widget.Expanded(body)).Gap(8).Stretch()).Pad(10, 0, 8, 0)
 }
@@ -424,7 +424,7 @@ func podYAMLView(m *Model) ggui.Widget {
 // podContainerPicker chooses a container of the chosen pod, when it has
 // more than one, showing chosen as the one chosen; running leaves out
 // those that do not run.
-func podContainerPicker(m *Model, chosen func() string, running bool) ggui.Widget {
+func podContainerPicker(m *Model, chosen func(ggui.Read) string, running bool) ggui.Widget {
 	names := ggui.Map(m.Pod, func(p kubeapi.Pod) []string {
 		if !running {
 			return p.ContainerNames()
@@ -435,8 +435,8 @@ func podContainerPicker(m *Model, chosen func() string, running bool) ggui.Widge
 		if len(list) < 2 {
 			return ggui.Empty()
 		}
-		p := ggui.Peek(m.Pod)
-		pick := ggui.Bind(chosen, m.PodContainer.Set)
+		p := snapshot(m.Pod)
+		pick := ggui.Bind(chosen, set(m.PodContainer))
 		return ui.Select(pick).Options(list).Format(func(n string) string {
 			if p.IsInit(n) {
 				return tr("%s (init)", n)
@@ -450,12 +450,12 @@ func podContainerPicker(m *Model, chosen func() string, running bool) ggui.Widge
 // kubectl exec -it runs one, with a choice of its running containers.
 func podTerminal(m *Model) ggui.Widget {
 	shellCtr := ggui.Combine(m.Pod, m.PodContainer, podShellContainer)
-	copyCmd := func() {
-		cmd := kubectlExec(ggui.Peek(m.KubeLink.View), ggui.Peek(m.Pod), ggui.Peek(shellCtr))
-		m.Copy(cmd, "kubectl exec")
+	copyCmd := func(u ggui.UI) {
+		cmd := kubectlExec(u.Peek(m.KubeLink.View), u.Peek(m.Pod), u.Peek(shellCtr))
+		m.Copy(u, cmd, "kubectl exec")
 	}
 	return terminalTab(m, m.podShell(), tr("A shell in the container, as kubectl exec -it runs one."),
-		podContainerPicker(m, shellCtr.Get, true),
+		podContainerPicker(m, get(shellCtr), true),
 		tip(iconButton(lucide.Copy, tr("Copy kubectl exec command"), copyCmd), tr("Copy")))
 }
 
@@ -589,12 +589,12 @@ func podContainerRow(m *Model, p kubeapi.Pod, c kubeapi.Container) ggui.Widget {
 // forwards that run, in a line of the cluster's facts, and leads to the
 // Pods view, which lists the pods.
 func podsFact(m *Model) ggui.Widget {
-	line := ggui.Derived(func() [3]string {
-		a, l := m.PodsAccess.Get(), m.Pods.Get()
+	line := ggui.Derived(func(r ggui.Read) [3]string {
+		a, l := r.Get(m.PodsAccess), r.Get(m.Pods)
 		switch {
 		case a != PodsOpen:
 			return [3]string{a.Reason()}
-		case m.PodsWaiting.Get():
+		case r.Get(m.PodsWaiting):
 			return [3]string{tr("The cluster is starting…"), tr("Its pods show here once the API server answers. k3s takes up to two minutes to come up.")}
 		case l.Err != "":
 			return [3]string{tr("Could not reach the API server"), l.Err}
@@ -606,7 +606,7 @@ func podsFact(m *Model) ggui.Widget {
 		for _, p := range userPods(l.Items, false) {
 			mine = append(mine, p.Name())
 		}
-		return [3]string{tr("%d running · %d total", running, total), clusterCounts(m.Workloads.Get(), m.Services.Get(), m.Forwards.Get()), strings.Join(mine, ", ")}
+		return [3]string{tr("%d running · %d total", running, total), clusterCounts(r.Get(m.Workloads), r.Get(m.Services), r.Get(m.Forwards)), strings.Join(mine, ", ")}
 	})
 	return ggui.View(line, func(t [3]string) ggui.Widget {
 		cells := []ggui.Widget{

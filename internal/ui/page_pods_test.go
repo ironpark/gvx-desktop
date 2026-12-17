@@ -206,11 +206,11 @@ func TestThePodsItemFollowsTheCluster(t *testing.T) {
 	p.Frame()
 
 	status := func(s sandbox.Status) {
-		m.States.Set(map[string]sandbox.State{k3s.ID: {Status: s}})
+		ggui.RunAction(func(u ggui.UI) { u.Set(m.States, map[string]sandbox.State{k3s.ID: {Status: s}}) })
 		p.Frame()
 	}
 	// The cluster's pods are the Kubernetes page's Pods view while it runs.
-	listed := func() bool { return ggui.Peek(m.PodsOpen) }
+	listed := func() bool { return snapshot(m.PodsOpen) }
 	shows := func(text string) bool {
 		for _, n := range p.Semantics().All() {
 			if n.Name == text {
@@ -225,10 +225,10 @@ func TestThePodsItemFollowsTheCluster(t *testing.T) {
 		if listed() {
 			t.Errorf("%v: the cluster's pods are open", s)
 		}
-		m.Go(PagePods)
-		if ggui.Peek(m.Page) == PagePods {
+		ggui.RunAction(func(u ggui.UI) { m.Go(u, PagePods) })
+		if snapshot(m.Page) == PagePods {
 			t.Errorf("%v: Go opened the page", s)
-			m.Page.Set(PageDashboard)
+			ggui.RunAction(func(u ggui.UI) { u.Set(m.Page, PageDashboard) })
 		}
 	}
 
@@ -237,9 +237,9 @@ func TestThePodsItemFollowsTheCluster(t *testing.T) {
 		t.Fatalf("running: the cluster's pods are not open:\n%s", p.Semantics())
 	}
 	// k3s has yet to answer.
-	m.PodsWaiting.Set(true)
-	m.Go(PagePods)
-	if ggui.Peek(m.Page) != PagePods {
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PodsWaiting, true) })
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PagePods) })
+	if snapshot(m.Page) != PagePods {
 		t.Fatal("running: Go did not open the page")
 	}
 	p.Frame()
@@ -247,47 +247,53 @@ func TestThePodsItemFollowsTheCluster(t *testing.T) {
 		t.Errorf("the page does not say the cluster is starting:\n%s", p.Semantics())
 	}
 
-	m.PodsWaiting.Set(false)
-	m.Pods.Set(Listing[kubeapi.Pod]{Loaded: true, Items: sortPods([]kubeapi.Pod{
-		testPod("default", "web-1", "Running"),
-		testPod("kube-system", "coredns-ccb96694c-7xk2m", "Running"),
-	})})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PodsWaiting, false) })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Pods, Listing[kubeapi.Pod]{Loaded: true, Items: sortPods([]kubeapi.Pod{
+			testPod("default", "web-1", "Running"),
+			testPod("kube-system", "coredns-ccb96694c-7xk2m", "Running"),
+		})})
+	})
 	p.Frame()
-	if n := ggui.Peek(m.RunningPods); n != 2 {
+	if n := snapshot(m.RunningPods); n != 2 {
 		t.Errorf("the item's badge counts %d running pods", n)
 	}
 	if !shows("web-1") || shows("coredns-ccb96694c-7xk2m") {
 		t.Errorf("the page shows the system's pods, or not the user's:\n%s", p.Semantics())
 	}
 	// The system's pods show with the System switch on.
-	m.SystemPods.Set(true)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.SystemPods, true) })
 	p.Frame()
 	if !shows("coredns-ccb96694c-7xk2m") {
 		t.Errorf("System on, the view does not show coredns:\n%s", p.Semantics())
 	}
-	m.SystemPods.Set(false)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.SystemPods, false) })
 
 	// Only system pods, hidden: the view says how many, with the way to
 	// show them.
-	m.Pods.Set(Listing[kubeapi.Pod]{Loaded: true, Items: []kubeapi.Pod{testPod("kube-system", "coredns-ccb96694c-7xk2m", "Running")}})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Pods, Listing[kubeapi.Pod]{Loaded: true, Items: []kubeapi.Pod{testPod("kube-system", "coredns-ccb96694c-7xk2m", "Running")}})
+	})
 	p.Frame()
 	if shows("coredns-ccb96694c-7xk2m") || !shows("1 system pod hidden by the switch above.") {
 		t.Errorf("expected the system's pod hidden and counted:\n%s", p.Semantics())
 	}
 	p.Tap("Show system")
 	p.Frame()
-	if !shows("coredns-ccb96694c-7xk2m") || !ggui.Peek(m.SystemPods) {
+	if !shows("coredns-ccb96694c-7xk2m") || !snapshot(m.SystemPods) {
 		t.Errorf("Show system should show coredns:\n%s", p.Semantics())
 	}
-	m.SystemPods.Set(false)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.SystemPods, false) })
 
 	// Workloads and Services say the same of a list the switch emptied:
 	// that there is none of the user's, how many of the system's are
 	// behind the switch, and the ways on from there.
-	m.Workloads.Set(Listing[kubeapi.Workload]{Loaded: true, Items: []kubeapi.Workload{
-		{Kind: kubeapi.KindDeployment, Metadata: kubeapi.Meta{Namespace: "kube-system", Name: "coredns"}, Desired: 1, Ready: 1, UpToDate: 1},
-	}})
-	m.GoKube(KubeWorkloads)
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Workloads, Listing[kubeapi.Workload]{Loaded: true, Items: []kubeapi.Workload{
+			{Kind: kubeapi.KindDeployment, Metadata: kubeapi.Meta{Namespace: "kube-system", Name: "coredns"}, Desired: 1, Ready: 1, UpToDate: 1},
+		}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.GoKube(u, KubeWorkloads) })
 	p.Frame()
 	if shows("coredns") || !shows("No workloads yet") || !shows("1 system workload hidden by the switch above.") {
 		t.Errorf("Workloads with the system's alone:\n%s", p.Semantics())
@@ -295,32 +301,34 @@ func TestThePodsItemFollowsTheCluster(t *testing.T) {
 	if _, ok := p.Semantics().Find(ggui.RoleButton, "Show system"); !ok {
 		t.Errorf("Workloads should offer to show the system's:\n%s", p.Semantics())
 	}
-	m.SystemPods.Set(true)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.SystemPods, true) })
 	p.Frame()
 	if !shows("coredns") || shows("No workloads yet") {
 		t.Errorf("with the switch on Workloads should show coredns:\n%s", p.Semantics())
 	}
-	m.SystemPods.Set(false)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.SystemPods, false) })
 
-	m.Services.Set(Listing[kubeapi.Service]{Loaded: true, Items: []kubeapi.Service{
-		{Metadata: kubeapi.Meta{Namespace: "kube-system", Name: "kube-dns"}, Spec: kubeapi.ServiceSpec{Type: "ClusterIP"}},
-	}})
-	m.GoKube(KubeServices)
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Services, Listing[kubeapi.Service]{Loaded: true, Items: []kubeapi.Service{
+			{Metadata: kubeapi.Meta{Namespace: "kube-system", Name: "kube-dns"}, Spec: kubeapi.ServiceSpec{Type: "ClusterIP"}},
+		}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.GoKube(u, KubeServices) })
 	p.Frame()
 	if shows("kube-dns") || !shows("No services yet") || !shows("1 system service hidden by the switch above.") {
 		t.Errorf("Services with the system's alone:\n%s", p.Semantics())
 	}
 	// A cluster with nothing in it says how something comes to be there.
-	m.Services.Set(Listing[kubeapi.Service]{Loaded: true})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Services, Listing[kubeapi.Service]{Loaded: true}) })
 	p.Frame()
 	if !shows("Give a workload a Service, and it shows here with the ports that reach this computer.") || !shows("Apply YAML…") {
 		t.Errorf("Services of an empty cluster:\n%s", p.Semantics())
 	}
-	m.Go(PagePods)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PagePods) })
 	p.Frame()
 
 	// The palette's entry is open too, and is greyed out with the item.
-	m.PaletteOpen.Set(true)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
 	entry := func() ggui.SemNode {
 		for _, n := range p.Semantics().Nodes(ggui.RoleMenuItem) {
 			if n.Name == "Pods" {
@@ -337,20 +345,20 @@ func TestThePodsItemFollowsTheCluster(t *testing.T) {
 	if !entry().Disabled {
 		t.Error("stopping: the palette's entry is enabled")
 	}
-	m.PaletteOpen.Set(false)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, false) })
 
 	// The cluster stopped under the view: it stays, with the way to start
 	// the cluster and none of its pods.
-	m.Pods.Set(Listing[kubeapi.Pod]{})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Pods, Listing[kubeapi.Pod]{}) })
 	status(sandbox.Stopped)
-	if ggui.Peek(m.Page) != PagePods {
-		t.Errorf("the page closed: %s", ggui.Peek(m.Page))
+	if snapshot(m.Page) != PagePods {
+		t.Errorf("the page closed: %s", snapshot(m.Page))
 	}
 	if !shows("Kubernetes is not running") || !shows("Start Kubernetes") || shows("web-1") {
 		t.Errorf("the view does not say the cluster stopped:\n%s", p.Semantics())
 	}
 	// Its node is a sandbox, which the Sandboxes page lists to start it by.
-	m.ShowScope(ScopeKubernetes)
+	ggui.RunAction(func(u ggui.UI) { m.ShowScope(u, ScopeKubernetes) })
 	p.Frame()
 	if !shows(k3s.Name) || !shows("Start "+k3s.Name) || shows("web-1") {
 		t.Errorf("the Sandboxes page does not show the stopped node alone:\n%s", p.Semantics())
@@ -371,7 +379,7 @@ func TestLoadPodsWaitsForTheCluster(t *testing.T) {
 		t.Fatal(err)
 	}
 	var m *Model
-	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Box() }, ggui.Sz(100, 100))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return Mounted(m, widget.EmptyBox()) }, ggui.Sz(100, 100))
 	p.Setup(func() {
 		m = NewModel(st, dir)
 		m.Attach(p)
@@ -380,10 +388,12 @@ func TestLoadPodsWaitsForTheCluster(t *testing.T) {
 	p.Frame()
 	load := func(started time.Time) {
 		t.Helper()
-		m.States.Set(map[string]sandbox.State{k3s.ID: {Status: sandbox.Running, StartedAt: started}})
-		m.Pods.Set(Listing[kubeapi.Pod]{})
-		m.PodsWaiting.Set(false)
-		m.LoadPods()
+		ggui.RunAction(func(u ggui.UI) {
+			u.Set(m.States, map[string]sandbox.State{k3s.ID: {Status: sandbox.Running, StartedAt: started}})
+		})
+		ggui.RunAction(func(u ggui.UI) { u.Set(m.Pods, Listing[kubeapi.Pod]{}) })
+		ggui.RunAction(func(u ggui.UI) { u.Set(m.PodsWaiting, false) })
+		ggui.RunAction(func(u ggui.UI) { m.LoadPods(u) })
 		for i := 0; m.podsLoading; i++ {
 			if i > 500 {
 				t.Fatal("LoadPods did not finish")
@@ -394,8 +404,8 @@ func TestLoadPodsWaitsForTheCluster(t *testing.T) {
 	}
 
 	load(time.Now())
-	if !ggui.Peek(m.PodsWaiting) || ggui.Peek(m.KubeconfigReady) {
-		t.Errorf("no kubeconfig: waiting %v, ready %v", ggui.Peek(m.PodsWaiting), ggui.Peek(m.KubeconfigReady))
+	if !snapshot(m.PodsWaiting) || snapshot(m.KubeconfigReady) {
+		t.Errorf("no kubeconfig: waiting %v, ready %v", snapshot(m.PodsWaiting), snapshot(m.KubeconfigReady))
 	}
 
 	// A kubeconfig, and nothing answers at its server.
@@ -407,19 +417,19 @@ func TestLoadPodsWaitsForTheCluster(t *testing.T) {
 		t.Fatal(err)
 	}
 	load(time.Now().Add(-30 * time.Second))
-	if !ggui.Peek(m.PodsWaiting) || !ggui.Peek(m.KubeconfigReady) || ggui.Peek(m.Pods).Err != "" {
-		t.Errorf("just started: waiting %v, error %q", ggui.Peek(m.PodsWaiting), ggui.Peek(m.Pods).Err)
+	if !snapshot(m.PodsWaiting) || !snapshot(m.KubeconfigReady) || snapshot(m.Pods).Err != "" {
+		t.Errorf("just started: waiting %v, error %q", snapshot(m.PodsWaiting), snapshot(m.Pods).Err)
 	}
 	load(time.Now().Add(-10 * time.Minute))
-	if ggui.Peek(m.PodsWaiting) || ggui.Peek(m.Pods).Err == "" {
-		t.Errorf("long started: waiting %v, error %q", ggui.Peek(m.PodsWaiting), ggui.Peek(m.Pods).Err)
+	if snapshot(m.PodsWaiting) || snapshot(m.Pods).Err == "" {
+		t.Errorf("long started: waiting %v, error %q", snapshot(m.PodsWaiting), snapshot(m.Pods).Err)
 	}
 
 	// The cluster stopped: nothing is listed, nor waited for.
-	m.States.Set(map[string]sandbox.State{k3s.ID: {Status: sandbox.Stopped}})
-	m.PodsWaiting.Set(true)
-	m.LoadPods()
-	if ggui.Peek(m.PodsWaiting) || ggui.Peek(m.Pods).Loaded || ggui.Peek(m.Pods).Err != "" {
-		t.Errorf("stopped: %+v", ggui.Peek(m.Pods))
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.States, map[string]sandbox.State{k3s.ID: {Status: sandbox.Stopped}}) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PodsWaiting, true) })
+	ggui.RunAction(func(u ggui.UI) { m.LoadPods(u) })
+	if snapshot(m.PodsWaiting) || snapshot(m.Pods).Loaded || snapshot(m.Pods).Err != "" {
+		t.Errorf("stopped: %+v", snapshot(m.Pods))
 	}
 }

@@ -25,12 +25,12 @@ func TestExtInstallFromLocalFolderFailure(t *testing.T) {
 	})
 	defer p.Close()
 	defer m.CloseExtensions(2 * time.Second)
-	m.SetExtensionsEnabled(true)
+	ggui.RunAction(func(u ggui.UI) { m.SetExtensionsEnabled(u, true) })
 	extUISettle(t, p, func() bool { return m.extMgrPtr.Load() != nil }, "manager")
-	m.Go(PageExtensions)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageExtensions) })
 	p.Frame()
-	m.OpenExtInstall()
-	m.ExtInstallFrom.Set(ExtFromFolder)
+	ggui.RunAction(func(u ggui.UI) { m.OpenExtInstall(u) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ExtInstallFrom, ExtFromFolder) })
 	extUISettle(t, p, func() bool { return extUISemHasText(p.Semantics(), "Install from local folder") }, "folder field")
 	extUITapSem(t, p, ggui.RoleTextField, "Local extension folder")
 	p.Text(bad)
@@ -49,10 +49,10 @@ func TestExtInstallFromLocalFolderFailure(t *testing.T) {
 	extUISettle(t, p, func() bool { return extUISemHasText(p.Semantics(), "Install failed") }, "the failure is told")
 	// The dialog can be left, and the page works again.
 	click("Cancel")
-	extUISettle(t, p, func() bool { return !ggui.Peek(m.ExtInstallOpen) }, "the dialog closed")
+	extUISettle(t, p, func() bool { return !snapshot(m.ExtInstallOpen) }, "the dialog closed")
 	p.Settle(2 * time.Second)
 	click("Install extension…")
-	extUISettle(t, p, func() bool { return ggui.Peek(m.ExtInstallOpen) }, "the dialog opens again")
+	extUISettle(t, p, func() bool { return snapshot(m.ExtInstallOpen) }, "the dialog opens again")
 }
 
 // TestExtReinstallFromLocalFolderByHand walks what a person does, every
@@ -79,9 +79,9 @@ func TestExtReinstallFromLocalFolderByHand(t *testing.T) {
 	m, p := extUINewProbe(t, dataDir, nil, ggui.Sz(1280, 860), setup)
 	defer p.Close()
 	defer m.CloseExtensions(2 * time.Second)
-	m.SetExtensionsEnabled(true)
+	ggui.RunAction(func(u ggui.UI) { m.SetExtensionsEnabled(u, true) })
 	extUISettle(t, p, func() bool { return m.extMgrPtr.Load() != nil }, "manager")
-	m.Go(PageExtensions)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageExtensions) })
 	p.Frame()
 
 	// click presses the last node of the role with the name: what is on
@@ -109,7 +109,7 @@ func TestExtReinstallFromLocalFolderByHand(t *testing.T) {
 		p.Frame()
 		click(ggui.RoleButton, "Install")
 		extUISettle(t, p, func() bool {
-			return !ggui.Peek(m.ExtInstallOpen) && extUISemHasText(p.Semantics(), "Allow & Build")
+			return !snapshot(m.ExtInstallOpen) && extUISemHasText(p.Semantics(), "Allow & Build")
 		}, "installed, "+round)
 		p.Settle(2 * time.Second)
 	}
@@ -125,5 +125,5 @@ func TestExtReinstallFromLocalFolderByHand(t *testing.T) {
 
 	// The window is used as before.
 	click(ggui.RoleTab, "Labs")
-	extUISettle(t, p, func() bool { return ggui.Peek(m.Page) == PageLabs }, "the sidebar takes a click")
+	extUISettle(t, p, func() bool { return snapshot(m.Page) == PageLabs }, "the sidebar takes a click")
 }

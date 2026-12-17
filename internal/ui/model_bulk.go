@@ -23,14 +23,14 @@ import (
 
 // AskRemoveCachedImages confirms and removes multiple selected cached images
 // in the unified list.
-func (m *Model) AskRemoveCachedImages(rows []cachedImageRow, onDone func()) {
+func (m *Model) AskRemoveCachedImages(u ggui.UI, rows []cachedImageRow, onDone func(ggui.UI)) {
 	const busyKey = "dimg:bulk"
 	if len(rows) == 0 || m.isBusy(busyKey) {
 		return
 	}
 
-	ctrs := ggui.Peek(m.DockerContainers).Items
-	sbRows := ggui.Peek(m.Rows)
+	ctrs := u.Peek(m.DockerContainers).Items
+	sbRows := u.Peek(m.Rows)
 	var removable []cachedImageRow
 	skippedRunning := 0
 	anySandboxUser := false
@@ -56,10 +56,10 @@ func (m *Model) AskRemoveCachedImages(rows []cachedImageRow, onDone func()) {
 		removable = append(removable, row)
 	}
 	if len(removable) == 0 {
-		m.Toasts.Push(ui.Toast(
+		m.Toasts.Push(u, ui.Toast(
 			tr("Could not remove some images"),
 			tr("All selected images are currently used by running containers. Stop those containers first."),
-		).Warning().Duration(8 * time.Second))
+		).Warning().Duration(8*time.Second))
 		return
 	}
 
@@ -78,18 +78,18 @@ func (m *Model) AskRemoveCachedImages(rows []cachedImageRow, onDone func()) {
 		notes = append(notes, tr("Some selected images are used by containers. Force removing untags or deletes them."))
 	}
 
-	m.Confirm(
+	m.Confirm(u,
 		trn(len(removable), "Remove %d image?", "Remove %d images?"),
 		strings.Join(notes, " "),
 		tr("Remove images"),
-		func() {
+		func(u ggui.UI) {
 			if m.isBusy(busyKey) {
 				return
 			}
-			m.setBusy(busyKey, true)
-			host := m.dockerBackendHost()
+			m.setBusy(u, busyKey, true)
+			host := compute(func(r ggui.Read) string { return m.dockerBackendHost(r) })
 			rungvClient := m.Client()
-			sbSnap := slices.Clone(ggui.Peek(m.Rows))
+			sbSnap := slices.Clone(u.Peek(m.Rows))
 			removed := 0
 			m.async(func(ctx context.Context) error {
 				var dc *dockerapi.Client
@@ -125,19 +125,19 @@ func (m *Model) AskRemoveCachedImages(rows []cachedImageRow, onDone func()) {
 					removed++
 				}
 				return errors.Join(errs...)
-			}, func(err error) {
-				m.setBusy(busyKey, false)
+			}, func(u ggui.UI, err error) {
+				m.setBusy(u, busyKey, false)
 				if onDone != nil {
-					onDone()
+					onDone(u)
 				}
 				if err != nil {
-					m.toastError(tr("Could not remove some images"), err)
+					m.toastError(u, tr("Could not remove some images"), err)
 				} else if removed > 0 {
-					m.toastOK(trn(removed, "Removed %d image", "Removed %d images"), "")
+					m.toastOK(u, trn(removed, "Removed %d image", "Removed %d images"), "")
 				}
-				m.LoadImages()
-				m.LoadDockerImages()
-				m.LoadDocker()
+				m.LoadImages(u)
+				m.LoadDockerImages(u)
+				m.LoadDocker(u)
 				m.LoadDisk()
 			})
 		},
@@ -146,7 +146,7 @@ func (m *Model) AskRemoveCachedImages(rows []cachedImageRow, onDone func()) {
 
 // AskDeleteLocalRegistryImages confirms and deletes multiple tagged images from
 // the built-in local registry.
-func (m *Model) AskDeleteLocalRegistryImages(imgs []localreg.ImageEntry, onDone func()) {
+func (m *Model) AskDeleteLocalRegistryImages(u ggui.UI, imgs []localreg.ImageEntry, onDone func(ggui.UI)) {
 	const busyKey = "lreg:bulk"
 	if len(imgs) == 0 || m.isBusy(busyKey) {
 		return
@@ -156,7 +156,7 @@ func (m *Model) AskDeleteLocalRegistryImages(imgs []localreg.ImageEntry, onDone 
 	for _, img := range imgs {
 		totalBytes += img.Size
 	}
-	m.Confirm(
+	m.Confirm(u,
 		trn(len(imgs), "Delete %d image?", "Delete %d images?"),
 		trn(len(imgs),
 			"%d selected tag is removed from the local registry (%s) and unused layers are reclaimed.",
@@ -164,7 +164,7 @@ func (m *Model) AskDeleteLocalRegistryImages(imgs []localreg.ImageEntry, onDone 
 			formatBytes(totalBytes),
 		),
 		tr("Delete images"),
-		func() {
+		func(u ggui.UI) {
 			if m.isBusy(busyKey) {
 				return
 			}
@@ -172,7 +172,7 @@ func (m *Model) AskDeleteLocalRegistryImages(imgs []localreg.ImageEntry, onDone 
 			if srv == nil {
 				return
 			}
-			m.setBusy(busyKey, true)
+			m.setBusy(u, busyKey, true)
 			deleted := 0
 			var reclaimed int64
 			m.async(func(context.Context) error {
@@ -187,21 +187,21 @@ func (m *Model) AskDeleteLocalRegistryImages(imgs []localreg.ImageEntry, onDone 
 					reclaimed += res.ReclaimedBytes
 				}
 				return errors.Join(errs...)
-			}, func(err error) {
-				m.setBusy(busyKey, false)
+			}, func(u ggui.UI, err error) {
+				m.setBusy(u, busyKey, false)
 				if onDone != nil {
-					onDone()
+					onDone(u)
 				}
 				if err != nil {
-					m.toastError(tr("Could not delete some images"), err)
+					m.toastError(u, tr("Could not delete some images"), err)
 				} else if deleted > 0 {
 					detail := ""
 					if reclaimed > 0 {
 						detail = tr("Reclaimed %s.", formatBytes(reclaimed))
 					}
-					m.toastOK(trn(deleted, "Deleted %d image", "Deleted %d images"), detail)
+					m.toastOK(u, trn(deleted, "Deleted %d image", "Deleted %d images"), detail)
 				}
-				m.LoadLocalRegistry()
+				m.LoadLocalRegistry(u)
 			})
 		},
 	)
@@ -210,14 +210,14 @@ func (m *Model) AskDeleteLocalRegistryImages(imgs []localreg.ImageEntry, onDone 
 // ---- Bulk Container Actions ---------------------------------------------
 
 // BulkContainerAction runs start or stop across all eligible selected containers.
-func (m *Model) BulkContainerAction(action string, items []dockerapi.Container, onDone func()) {
+func (m *Model) BulkContainerAction(u ggui.UI, action string, items []dockerapi.Container, onDone func(ggui.UI)) {
 	targets := projectTargets(action, items)
 	const busyKey = "ctr:bulk"
 	if len(targets) == 0 || m.Offline || m.isBusy(busyKey) {
 		return
 	}
-	m.setBusy(busyKey, true)
-	host := m.dockerBackendHost()
+	m.setBusy(u, busyKey, true)
+	host := compute(func(r ggui.Read) string { return m.dockerBackendHost(r) })
 	doneCount := 0
 	m.async(func(ctx context.Context) error {
 		c, err := dockerapi.New(host)
@@ -252,51 +252,51 @@ func (m *Model) BulkContainerAction(action string, items []dockerapi.Container, 
 		}
 		wg.Wait()
 		return errors.Join(errs...)
-	}, func(err error) {
-		m.setBusy(busyKey, false)
+	}, func(u ggui.UI, err error) {
+		m.setBusy(u, busyKey, false)
 		if onDone != nil {
-			onDone()
+			onDone(u)
 		}
 		if err != nil {
 			title := tr("Could not stop some containers")
 			if action == "start" {
 				title = tr("Could not start some containers")
 			}
-			m.toastError(title, err)
+			m.toastError(u, title, err)
 		} else if doneCount > 0 {
 			if action == "start" {
-				m.toastOK(trn(doneCount, "Started %d container", "Started %d containers"), "")
+				m.toastOK(u, trn(doneCount, "Started %d container", "Started %d containers"), "")
 			} else {
-				m.toastOK(trn(doneCount, "Stopped %d container", "Stopped %d containers"), "")
+				m.toastOK(u, trn(doneCount, "Stopped %d container", "Stopped %d containers"), "")
 			}
 		}
-		m.LoadDocker()
-		if ggui.Peek(m.Page) == PageContainers {
-			m.LoadContainerLogs()
+		m.LoadDocker(u)
+		if u.Peek(m.Page) == PageContainers {
+			m.LoadContainerLogs(u)
 		}
 	})
 }
 
 // AskRemoveContainers confirms and stops/removes multiple selected containers.
-func (m *Model) AskRemoveContainers(items []dockerapi.Container, onDone func()) {
+func (m *Model) AskRemoveContainers(u ggui.UI, items []dockerapi.Container, onDone func(ggui.UI)) {
 	const busyKey = "ctr:bulk"
 	if len(items) == 0 || m.isBusy(busyKey) {
 		return
 	}
 
-	m.Confirm(
+	m.Confirm(u,
 		trn(len(items), "Remove %d container?", "Remove %d containers?"),
 		trn(len(items),
 			"%d selected container is stopped and removed from the engine. Its volumes, networks and images stay.",
 			"%d selected containers are stopped and removed from the engine. Their volumes, networks and images stay.",
 		),
 		tr("Remove containers"),
-		func() {
+		func(u ggui.UI) {
 			if m.Offline || m.isBusy(busyKey) {
 				return
 			}
-			m.setBusy(busyKey, true)
-			host := m.dockerBackendHost()
+			m.setBusy(u, busyKey, true)
+			host := compute(func(r ggui.Read) string { return m.dockerBackendHost(r) })
 			removed := 0
 			m.async(func(ctx context.Context) error {
 				c, err := dockerapi.New(host)
@@ -324,19 +324,19 @@ func (m *Model) AskRemoveContainers(items []dockerapi.Container, onDone func()) 
 				}
 				wg.Wait()
 				return errors.Join(errs...)
-			}, func(err error) {
-				m.setBusy(busyKey, false)
+			}, func(u ggui.UI, err error) {
+				m.setBusy(u, busyKey, false)
 				if onDone != nil {
-					onDone()
+					onDone(u)
 				}
 				if err != nil {
-					m.toastError(tr("Could not remove some containers"), err)
+					m.toastError(u, tr("Could not remove some containers"), err)
 				} else if removed > 0 {
-					m.toastOK(trn(removed, "Removed %d container", "Removed %d containers"), "")
+					m.toastOK(u, trn(removed, "Removed %d container", "Removed %d containers"), "")
 				}
-				m.LoadDocker()
-				if ggui.Peek(m.Page) == PageContainers {
-					m.LoadContainerLogs()
+				m.LoadDocker(u)
+				if u.Peek(m.Page) == PageContainers {
+					m.LoadContainerLogs(u)
 				}
 			})
 		},
@@ -346,36 +346,36 @@ func (m *Model) AskRemoveContainers(items []dockerapi.Container, onDone func()) 
 // ---- Bulk Sandbox Actions -----------------------------------------------
 
 // BulkStartSandboxes starts every stopped sandbox in ids.
-func (m *Model) BulkStartSandboxes(ids []string, onDone func()) {
+func (m *Model) BulkStartSandboxes(u ggui.UI, ids []string, onDone func(ggui.UI)) {
 	for _, id := range ids {
 		if !m.sup.State(id).Status.Active() {
-			m.StartSandbox(id)
+			m.StartSandbox(u, id)
 		}
 	}
 	if onDone != nil {
-		onDone()
+		onDone(u)
 	}
 }
 
 // BulkStopSandboxes stops every active sandbox in ids.
-func (m *Model) BulkStopSandboxes(ids []string, onDone func()) {
+func (m *Model) BulkStopSandboxes(u ggui.UI, ids []string, onDone func(ggui.UI)) {
 	for _, id := range ids {
 		if m.sup.State(id).Status.Active() {
-			m.StopSandbox(id)
+			m.StopSandbox(u, id)
 		}
 	}
 	if onDone != nil {
-		onDone()
+		onDone(u)
 	}
 }
 
 // AskDeleteSandboxes confirms and deletes multiple selected sandboxes.
-func (m *Model) AskDeleteSandboxes(ids []string, onDone func()) {
+func (m *Model) AskDeleteSandboxes(u ggui.UI, ids []string, onDone func(ggui.UI)) {
 	if len(ids) == 0 {
 		return
 	}
 
-	specsAll := ggui.Peek(m.Specs)
+	specsAll := u.Peek(m.Specs)
 	var gone []string
 	seen := map[string]bool{}
 	anyRunning := false
@@ -418,12 +418,12 @@ func (m *Model) AskDeleteSandboxes(ids []string, onDone func()) {
 		text = trn(extraAgents, "Its %d other node is deleted with it. ", "Its %d other nodes are deleted with it. ") + text
 	}
 
-	m.Confirm(
+	m.Confirm(u,
 		trn(len(gone), "Delete %d sandbox?", "Delete %d sandboxes?"),
 		text,
 		tr("Delete sandboxes"),
-		func() {
-			timeout := time.Duration(ggui.Peek(m.Settings).StopTimeout) * time.Second
+		func(u ggui.UI) {
+			timeout := time.Duration(u.Peek(m.Settings).StopTimeout) * time.Second
 			for _, g := range gone {
 				m.forgetRestart(g)
 			}
@@ -433,26 +433,26 @@ func (m *Model) AskDeleteSandboxes(ids []string, onDone func()) {
 					errs = append(errs, m.sup.Stop(g, timeout))
 				}
 				return errors.Join(errs...)
-			}, func(error) {
+			}, func(u ggui.UI, _ error) {
 				for _, g := range gone {
 					m.sup.Forget(g)
-					m.setResume(g, false)
+					m.setResume(u, g, false)
 				}
-				specs := slices.DeleteFunc(slices.Clone(ggui.Peek(m.Specs)), func(s sandbox.Spec) bool {
+				specs := slices.DeleteFunc(slices.Clone(u.Peek(m.Specs)), func(s sandbox.Spec) bool {
 					return slices.Contains(gone, s.ID)
 				})
-				if slices.Contains(gone, ggui.Peek(m.Selected)) {
+				if slices.Contains(gone, u.Peek(m.Selected)) {
 					next := ""
 					if len(specs) > 0 {
 						next = specs[0].ID
 					}
-					m.Select(next)
+					m.Select(u, next)
 				}
-				m.saveSpecs(specs)
+				m.saveSpecs(u, specs)
 				if onDone != nil {
-					onDone()
+					onDone(u)
 				}
-				m.Toasts.Push(ui.Toast(
+				m.Toasts.Push(u, ui.Toast(
 					trn(len(gone), "Deleted %d sandbox", "Deleted %d sandboxes"),
 					tr("Its volumes are still listed under Volumes."),
 				).Info())
@@ -464,7 +464,7 @@ func (m *Model) AskDeleteSandboxes(ids []string, onDone func()) {
 // ---- Bulk Volume Removal ------------------------------------------------
 
 // AskRemoveVolumes confirms and deletes multiple selected unused volumes.
-func (m *Model) AskRemoveVolumes(vols []rungv.Volume, onDone func()) {
+func (m *Model) AskRemoveVolumes(u ggui.UI, vols []rungv.Volume, onDone func(ggui.UI)) {
 	const busyKey = "vol:bulk"
 	if len(vols) == 0 || m.isBusy(busyKey) {
 		return
@@ -479,18 +479,18 @@ func (m *Model) AskRemoveVolumes(vols []rungv.Volume, onDone func()) {
 		return
 	}
 
-	m.Confirm(
+	m.Confirm(u,
 		trn(len(targets), "Delete %d volume?", "Delete %d volumes?"),
 		trn(len(targets),
 			"All data in %d selected volume is deleted. This cannot be undone.",
 			"All data in %d selected volumes is deleted. This cannot be undone.",
 		),
 		tr("Delete volumes"),
-		func() {
+		func(u ggui.UI) {
 			if m.isBusy(busyKey) {
 				return
 			}
-			m.setBusy(busyKey, true)
+			m.setBusy(u, busyKey, true)
 			c := m.Client()
 			deleted := 0
 			m.async(func(ctx context.Context) error {
@@ -503,17 +503,17 @@ func (m *Model) AskRemoveVolumes(vols []rungv.Volume, onDone func()) {
 					deleted++
 				}
 				return errors.Join(errs...)
-			}, func(err error) {
-				m.setBusy(busyKey, false)
+			}, func(u ggui.UI, err error) {
+				m.setBusy(u, busyKey, false)
 				if onDone != nil {
-					onDone()
+					onDone(u)
 				}
 				if err != nil {
-					m.toastError(tr("Could not delete some volumes"), err)
+					m.toastError(u, tr("Could not delete some volumes"), err)
 				} else if deleted > 0 {
-					m.toastOK(trn(deleted, "Deleted %d volume", "Deleted %d volumes"), "")
+					m.toastOK(u, trn(deleted, "Deleted %d volume", "Deleted %d volumes"), "")
 				}
-				m.LoadVolumes()
+				m.LoadVolumes(u)
 				m.LoadDisk()
 			})
 		},
@@ -523,7 +523,7 @@ func (m *Model) AskRemoveVolumes(vols []rungv.Volume, onDone func()) {
 // ---- Bulk Network Removal -----------------------------------------------
 
 // AskRemoveNetworks confirms and removes multiple selected removable networks.
-func (m *Model) AskRemoveNetworks(nets []dockerapi.Network, onDone func()) {
+func (m *Model) AskRemoveNetworks(u ggui.UI, nets []dockerapi.Network, onDone func(ggui.UI)) {
 	const busyKey = "net:bulk"
 	if len(nets) == 0 || m.isBusy(busyKey) {
 		return
@@ -538,16 +538,16 @@ func (m *Model) AskRemoveNetworks(nets []dockerapi.Network, onDone func()) {
 		return
 	}
 
-	m.Confirm(
+	m.Confirm(u,
 		trn(len(targets), "Remove %d network?", "Remove %d networks?"),
 		trn(len(targets),
 			"%d selected network is removed from the engine.",
 			"%d selected networks are removed from the engine.",
 		),
 		tr("Remove networks"),
-		func() {
+		func(u ggui.UI) {
 			removed := 0
-			m.networkCall(busyKey, func(ctx context.Context, c *dockerapi.Client) error {
+			m.networkCall(u, busyKey, func(ctx context.Context, c *dockerapi.Client) error {
 				var errs []error
 				for _, n := range targets {
 					if err := c.RemoveNetwork(ctx, n.ID); err != nil {
@@ -557,12 +557,12 @@ func (m *Model) AskRemoveNetworks(nets []dockerapi.Network, onDone func()) {
 					removed++
 				}
 				return errors.Join(errs...)
-			}, tr("Could not remove some networks"), func() {
+			}, tr("Could not remove some networks"), func(u ggui.UI) {
 				if onDone != nil {
-					onDone()
+					onDone(u)
 				}
 				if removed > 0 {
-					m.toastOK(trn(removed, "Removed %d network", "Removed %d networks"), "")
+					m.toastOK(u, trn(removed, "Removed %d network", "Removed %d networks"), "")
 				}
 			})
 		},
@@ -572,7 +572,7 @@ func (m *Model) AskRemoveNetworks(nets []dockerapi.Network, onDone func()) {
 // ---- Bulk Snapshot Deletion ---------------------------------------------
 
 // AskDeleteSnapshots confirms and removes multiple selected snapshot bundles.
-func (m *Model) AskDeleteSnapshots(snaps []sandbox.Snapshot, onDone func()) {
+func (m *Model) AskDeleteSnapshots(u ggui.UI, snaps []sandbox.Snapshot, onDone func(ggui.UI)) {
 	if len(snaps) == 0 {
 		return
 	}
@@ -580,7 +580,7 @@ func (m *Model) AskDeleteSnapshots(snaps []sandbox.Snapshot, onDone func()) {
 	for _, s := range snaps {
 		totalBytes += s.Size
 	}
-	m.Confirm(
+	m.Confirm(u,
 		trn(len(snaps), "Delete %d snapshot?", "Delete %d snapshots?"),
 		trn(len(snaps),
 			"%d selected snapshot bundle (%s) is removed from disk.",
@@ -588,7 +588,7 @@ func (m *Model) AskDeleteSnapshots(snaps []sandbox.Snapshot, onDone func()) {
 			formatBytes(totalBytes),
 		),
 		tr("Delete snapshots"),
-		func() {
+		func(ggui.UI) {
 			deleted := 0
 			m.async(func(context.Context) error {
 				var errs []error
@@ -600,16 +600,16 @@ func (m *Model) AskDeleteSnapshots(snaps []sandbox.Snapshot, onDone func()) {
 					deleted++
 				}
 				return errors.Join(errs...)
-			}, func(err error) {
+			}, func(u ggui.UI, err error) {
 				if onDone != nil {
-					onDone()
+					onDone(u)
 				}
 				if err != nil {
-					m.toastError(tr("Could not delete some snapshots"), err)
+					m.toastError(u, tr("Could not delete some snapshots"), err)
 				} else if deleted > 0 {
-					m.toastOK(trn(deleted, "Deleted %d snapshot", "Deleted %d snapshots"), "")
+					m.toastOK(u, trn(deleted, "Deleted %d snapshot", "Deleted %d snapshots"), "")
 				}
-				m.LoadSnapshots()
+				m.LoadSnapshots(u)
 			})
 		},
 	)

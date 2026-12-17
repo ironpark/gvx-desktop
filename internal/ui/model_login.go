@@ -199,16 +199,16 @@ func writeBundleLaunchAgent(home, appID, exe string, args ...string) error {
 // SetAutostart registers the app to start when the user logs in, or takes
 // the registration away. The system's record is what is true, so the
 // switch follows it rather than the settings.
-func (m *Model) SetAutostart(on bool) {
-	if err := m.registerLogin(on); err != nil {
-		m.toastError(tr("Could not change what starts at login"), err)
+func (m *Model) SetAutostart(u ggui.UI, on bool) {
+	if err := m.registerLogin(u, on); err != nil {
+		m.toastError(u, tr("Could not change what starts at login"), err)
 	}
-	m.readAutostart()
+	m.readAutostart(u)
 }
 
 // registerLogin registers the start at login, or takes it away, and
 // remembers what it registered.
-func (m *Model) registerLogin(on bool) error {
+func (m *Model) registerLogin(u ggui.UI, on bool) error {
 	if on {
 		handled, err := setDarwinBundleLoginItem("-" + HiddenFlag)
 		if err != nil {
@@ -228,16 +228,16 @@ func (m *Model) registerLogin(on bool) error {
 	if on {
 		cmd = loginCommand()
 	}
-	if ggui.Peek(m.Settings).LoginCommand != cmd {
-		m.UpdateSettings(func(s *store.Settings) { s.LoginCommand = cmd })
+	if u.Peek(m.Settings).LoginCommand != cmd {
+		m.UpdateSettings(u, func(s *store.Settings) { s.LoginCommand = cmd })
 	}
 	return nil
 }
 
 // readAutostart has the switch show whether the system will start the app.
-func (m *Model) readAutostart() {
+func (m *Model) readAutostart(u ggui.UI) {
 	on, _ := platform.OpenAtLogin(loginAppIDFunc())
-	m.Autostart.Set(on)
+	u.Set(m.Autostart, on)
 }
 
 // isEphemeralDarwinBundlePath reports whether bundle lives under a macOS
@@ -256,7 +256,7 @@ func isEphemeralDarwinBundlePath(bundle string) bool {
 // path, which moving or updating the app elsewhere leaves behind. One that
 // is up to date is not written again, which macOS could take for a new
 // login item and tell the user of.
-func (m *Model) refreshAutostart() {
+func (m *Model) refreshAutostart(u ggui.UI) {
 	on, _ := platform.OpenAtLogin(loginAppIDFunc())
 	ephemeral := false
 	if goruntime.GOOS == "darwin" {
@@ -264,10 +264,10 @@ func (m *Model) refreshAutostart() {
 			ephemeral = isEphemeralDarwinBundlePath(appBundleForExecutable(exe))
 		}
 	}
-	if removeOldAutostartEntry() || (on && !ephemeral && ggui.Peek(m.Settings).LoginCommand != loginCommand()) {
-		_ = m.registerLogin(true)
+	if removeOldAutostartEntry() || (on && !ephemeral && u.Peek(m.Settings).LoginCommand != loginCommand()) {
+		_ = m.registerLogin(u, true)
 	}
-	m.readAutostart()
+	m.readAutostart(u)
 }
 
 // removeOldAutostartEntry removes the XDG autostart entry that builds of

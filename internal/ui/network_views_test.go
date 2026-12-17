@@ -231,18 +231,18 @@ func TestOverviewTilesWithOptions(t *testing.T) {
 	}
 
 	// Set outside the editor, an option is kept at once.
-	m.SetTileOption(TileTop, "by", MetricNetwork)
+	ggui.RunAction(func(u ggui.UI) { m.SetTileOption(u, TileTop, "by", MetricNetwork) })
 	p.Frame()
 	if !strings.Contains(saved(), "top:s:by=network") || !named("Options of Top by network") {
 		t.Fatalf("kept %q after the ranking was set to the network", saved())
 	}
 
 	// Another chart is added, set to something else, and taken off again.
-	m.AddTile(TileGraph)
-	m.AddTile(TileGraph)
+	ggui.RunAction(func(u ggui.UI) { m.AddTile(u, TileGraph) })
+	ggui.RunAction(func(u ggui.UI) { m.AddTile(u, TileGraph) })
 	keys := func() []string {
 		var out []string
-		for _, tl := range ggui.Peek(m.Overview) {
+		for _, tl := range snapshot(m.Overview) {
 			if tl.ID == TileGraph {
 				out = append(out, tl.Key())
 			}
@@ -252,10 +252,10 @@ func TestOverviewTilesWithOptions(t *testing.T) {
 	if got := keys(); !slices.Equal(got, []string{"graph", "graph#1", "graph#2"}) {
 		t.Fatalf("the charts on the page: %v", got)
 	}
-	m.SetTileOption("graph#1", "metric", MetricNetwork)
-	m.SetTileOption("graph#1", "of", ScopeDocker)
-	m.SetTileOption("graph#2", "metric", MetricMemory)
-	m.ToggleTile(TileMap)
+	ggui.RunAction(func(u ggui.UI) { m.SetTileOption(u, "graph#1", "metric", MetricNetwork) })
+	ggui.RunAction(func(u ggui.UI) { m.SetTileOption(u, "graph#1", "of", ScopeDocker) })
+	ggui.RunAction(func(u ggui.UI) { m.SetTileOption(u, "graph#2", "metric", MetricMemory) })
+	ggui.RunAction(func(u ggui.UI) { m.ToggleTile(u, TileMap) })
 	p.Frame()
 	if !named("Options of Network · Docker") || !named("Options of Memory") || !named("Options of Connections") {
 		t.Fatalf("the tiles set to something else:\n%s", p.Semantics())
@@ -263,12 +263,12 @@ func TestOverviewTilesWithOptions(t *testing.T) {
 	if line := saved(); !strings.Contains(line, "graph#1:m:metric=network&of=docker") || !strings.Contains(line, "graph#2:m:metric=memory") || !strings.Contains(line, "map:l") {
 		t.Fatalf("kept %q", line)
 	}
-	m.RemoveTile("graph#1")
-	m.AddTile(TileGraph)
+	ggui.RunAction(func(u ggui.UI) { m.RemoveTile(u, "graph#1") })
+	ggui.RunAction(func(u ggui.UI) { m.AddTile(u, TileGraph) })
 	if got := keys(); !slices.Equal(got, []string{"graph", "graph#2", "graph#1"}) {
 		t.Fatalf("a chart added after one was taken off: %v", got)
 	}
-	if again := parseOverview(saved()); !slices.Equal(again, ggui.Peek(m.Overview)) {
+	if again := parseOverview(saved()); !slices.Equal(again, snapshot(m.Overview)) {
 		t.Fatalf("the page read back from %q is %+v", saved(), again)
 	}
 
@@ -280,7 +280,7 @@ func TestOverviewTilesWithOptions(t *testing.T) {
 			map[string]Usage{"a": {CPU: float64(i), HasCPU: true, Memory: 1 << 20, Rx: 2048, Tx: 512, HasNet: true}}, nil,
 			func(string) string { return ScopeStandalone })
 	}
-	m.UsageHistory.Set(h)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.UsageHistory, h) })
 	p.Frame()
 	if named("Collecting samples…") && !named("CPU · %") {
 		t.Fatalf("the chart does not draw its samples:\n%s", p.Semantics())
@@ -392,11 +392,15 @@ func TestOverviewDrawsTheMapAndSetsOptionsFromTheMenu(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 	web := sandbox.Spec{ID: "s1", Name: "web-demo", Image: "nginx"}
-	m.Specs.Set([]sandbox.Spec{web})
-	m.States.Set(map[string]sandbox.State{web.ID: {Status: sandbox.Running,
-		Ports: []sandbox.PublishedPort{{Host: "127.0.0.1:8080", Guest: 80, Proto: "tcp"}}}})
-	m.LocalRoutes.Set([]localproxy.Route{{Host: "web.localhost", Target: "127.0.0.1:8080"}})
-	m.ToggleTile(TileMap)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Specs, []sandbox.Spec{web}) })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.States, map[string]sandbox.State{web.ID: {Status: sandbox.Running,
+			Ports: []sandbox.PublishedPort{{Host: "127.0.0.1:8080", Guest: 80, Proto: "tcp"}}}})
+	})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.LocalRoutes, []localproxy.Route{{Host: "web.localhost", Target: "127.0.0.1:8080"}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.ToggleTile(u, TileMap) })
 	var labels []string
 	p.OnInspect(func(f *inspect.Frame) {
 		f.DescribeAll()
@@ -421,7 +425,7 @@ func TestOverviewDrawsTheMapAndSetsOptionsFromTheMenu(t *testing.T) {
 	p.Frame()
 	p.Tap("Memory")
 	p.Frame()
-	if got := ggui.Peek(m.Overview)[tileAt(ggui.Peek(m.Overview), TileTop)].Option("by"); got != MetricMemory {
+	if got := snapshot(m.Overview)[tileAt(snapshot(m.Overview), TileTop)].Option("by"); got != MetricMemory {
 		t.Fatalf("after choosing Memory in the menu the ranking is by %q", got)
 	}
 	s, err := st.Settings()
@@ -441,10 +445,14 @@ func TestSandboxNetworkColumnAndTab(t *testing.T) {
 		}
 		m, p := extUINewProbe(t, t.TempDir(), nil, size, nil)
 		web := sandbox.Spec{ID: "s1", Name: "web-demo", Image: "nginx", NetRXBPS: 10_000_000, NetTXBPS: 10_000_000}
-		m.Specs.Set([]sandbox.Spec{web})
-		m.States.Set(map[string]sandbox.State{web.ID: {Status: sandbox.Running, PID: 7, Control: true}})
-		m.SandboxUsage.Set(map[string]Usage{web.ID: {Memory: 1 << 20, HasNet: true, Counted: true, Rx: 2048, Tx: 0, RxTotal: 5 << 20, TxTotal: 1 << 20}})
-		m.Go(PageSandboxes)
+		ggui.RunAction(func(u ggui.UI) { u.Set(m.Specs, []sandbox.Spec{web}) })
+		ggui.RunAction(func(u ggui.UI) {
+			u.Set(m.States, map[string]sandbox.State{web.ID: {Status: sandbox.Running, PID: 7, Control: true}})
+		})
+		ggui.RunAction(func(u ggui.UI) {
+			u.Set(m.SandboxUsage, map[string]Usage{web.ID: {Memory: 1 << 20, HasNet: true, Counted: true, Rx: 2048, Tx: 0, RxTotal: 5 << 20, TxTotal: 1 << 20}})
+		})
+		ggui.RunAction(func(u ggui.UI) { m.Go(u, PageSandboxes) })
 		var labels []string
 		p.OnInspect(func(f *inspect.Frame) {
 			f.DescribeAll()
@@ -463,12 +471,16 @@ func TestSandboxNetworkColumnAndTab(t *testing.T) {
 			continue
 		}
 
-		m.NATPolicies.Set(map[string]NATPolicyView{web.ID: {Loaded: true, PID: 7,
-			Egress:  NATDirection{Default: "deny", Rules: []NATRule{{Action: "allow", CIDR: "10.0.2.2/32", Protocol: "tcp", Ports: "18900"}}},
-			Ingress: NATDirection{Default: "deny"}}})
-		m.PortConflicts.Set([]PortConflict{{At: time.Now(), Sandbox: web.ID, Name: web.Name, Port: "127.0.0.1:9000"}})
-		m.OpenUnit(unitSandboxPrefix + web.ID)
-		m.Detail.Set(5)
+		ggui.RunAction(func(u ggui.UI) {
+			u.Set(m.NATPolicies, map[string]NATPolicyView{web.ID: {Loaded: true, PID: 7,
+				Egress:  NATDirection{Default: "deny", Rules: []NATRule{{Action: "allow", CIDR: "10.0.2.2/32", Protocol: "tcp", Ports: "18900"}}},
+				Ingress: NATDirection{Default: "deny"}}})
+		})
+		ggui.RunAction(func(u ggui.UI) {
+			u.Set(m.PortConflicts, []PortConflict{{At: time.Now(), Sandbox: web.ID, Name: web.Name, Port: "127.0.0.1:9000"}})
+		})
+		ggui.RunAction(func(u ggui.UI) { m.OpenUnit(u, unitSandboxPrefix+web.ID) })
+		ggui.RunAction(func(u ggui.UI) { u.Set(m.Detail, 5) })
 		p.Frame()
 		all = strings.Join(labels, "\n") + "\n" + p.Semantics().String()
 		for _, want := range []string{"Traffic", "Since it started", "5.0 MiB", "Limit", "10 Mbit/s", "Firewall", "Outbound", "10.0.2.2/32", "18900", "Port conflicts", "127.0.0.1:9000"} {

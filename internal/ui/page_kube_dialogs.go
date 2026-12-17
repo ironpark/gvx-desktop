@@ -20,11 +20,11 @@ func yamlViewDialog(m *Model) ggui.Widget {
 		text    string
 		err     string
 	}
-	st := ggui.Derived(func() viewState {
+	st := ggui.Derived(func(r ggui.Read) viewState {
 		return viewState{
-			loading: m.YAMLViewLoading.Get(),
-			text:    m.YAMLViewText.Get(),
-			err:     m.YAMLViewErr.Get(),
+			loading: r.Get(m.YAMLViewLoading),
+			text:    r.Get(m.YAMLViewText),
+			err:     r.Get(m.YAMLViewErr),
 		}
 	})
 	body := ggui.View(st, func(s viewState) ggui.Widget {
@@ -36,24 +36,24 @@ func yamlViewDialog(m *Model) ggui.Widget {
 		}
 		return widget.Box(widget.Scroll(
 			widget.Box(yamlText(s.text)).Pad(10, 12),
-		)).Height(420).Radius(8).Fill(uitheme.Muted).Border(1, colorBorder)
+		)).Height(420).Radius(8).Fill(uitheme.Muted).Outline(1, colorBorder)
 	})
-	return ui.Dialog(m.YAMLViewOpen, widget.Column(
+	return presented(m.YAMLViewOpen, ui.Dialog("", widget.Column(
 		ui.HeadingOf(m.YAMLViewTitle).Size(16),
 		body,
 	).Gap(12).Stretch()).Width(680).Name(tr("Resource YAML")).Footer(
-		ui.Button(tr("Copy YAML"), func() {
-			if txt := ggui.Peek(m.YAMLViewText); txt != "" {
-				m.Copy(txt, "YAML")
+		ui.Button(tr("Copy YAML"), func(u ggui.UI) {
+			if txt := u.Peek(m.YAMLViewText); txt != "" {
+				m.Copy(u, txt, "YAML")
 			}
-		}).Outline().Icon(glyph(lucide.Copy, 14)).BindDisabled(ggui.Map(m.YAMLViewText, func(s string) bool { return s == "" })),
-		ui.Button(tr("Close"), func() { m.YAMLViewOpen.Set(false) }),
-	)
+		}).Outline().Leading(glyph(lucide.Copy, 14)).BindDisabled(ggui.Map(m.YAMLViewText, func(s string) bool { return s == "" })),
+		ui.Button(tr("Close"), func(u ggui.UI) { u.Set(m.YAMLViewOpen, false) }),
+	))
 }
 
 // applyYAMLDialog applies one or more Kubernetes YAML documents via Server-Side Apply.
 func applyYAMLDialog(m *Model) ggui.Widget {
-	pathSink := ggui.Bind(func() string { return "" }, func(p string) { m.LoadApplyYAMLFile(p) })
+	pathSink := ggui.Bind(func(ggui.Read) string { return "" }, func(u ggui.UI, p string) { m.LoadApplyYAMLFile(u, p) })
 	errBox := ggui.View(m.ApplyYAMLErr, func(err string) ggui.Widget {
 		if err == "" {
 			return ggui.Empty()
@@ -65,34 +65,34 @@ func applyYAMLDialog(m *Model) ggui.Widget {
 	})
 	// An object's namespace is one of the cluster's, as its views list them.
 	namespaces := func() []string {
-		return kubeNamespaces(ggui.Peek(m.Pods).Items, ggui.Peek(m.Workloads).Items, ggui.Peek(m.Services).Items, true)
+		return kubeNamespaces(snapshot(m.Pods).Items, snapshot(m.Workloads).Items, snapshot(m.Services).Items, true)
 	}
-	return ui.Dialog(m.ApplyYAMLOpen, widget.Column(
+	return presented(m.ApplyYAMLOpen, ui.Dialog("", widget.Column(
 		widget.Row(
 			widget.Expanded(widget.Column(
 				ui.Heading(tr("Apply YAML")).Size(16),
 				ui.Caption(tr("Paste one or more Kubernetes manifests (separated by ---), or load a YAML file.")).Size(12.5),
 			).Gap(3).Stretch()),
-			ui.Button(tr("Choose file…"), func() { browseFile(m, pathSink, nil) }).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.FolderOpen, 14)),
+			ui.Button(tr("Choose file…"), func(u ggui.UI) { browseFile(u, m, pathSink, nil) }).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.FolderOpen, 14)),
 		).Gap(12).Align(widget.AlignCenter),
 		yamlEditor(m.ApplyYAMLText, 18,
 			"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: example\n  namespace: default\ndata:\n  key: value",
 			tr("YAML manifest"), kubeYAMLChoices(namespaces), nil),
 		errBox,
 	).Gap(12).Stretch()).Width(660).Name(tr("Apply YAML")).Footer(
-		ui.Button(tr("Cancel"), func() { m.ApplyYAMLOpen.Set(false) }).Outline(),
+		ui.Button(tr("Cancel"), func(u ggui.UI) { u.Set(m.ApplyYAMLOpen, false) }).Outline(),
 		ui.Button(tr("Apply"), m.SubmitApplyYAML).BindDisabled(disabled),
-	)
+	))
 }
 
 // kubeNamespacePicker renders a compact namespace dropdown for Kubernetes views.
 func kubeNamespacePicker(m *Model) ggui.Widget {
-	opts := ggui.Derived(func() []string {
+	opts := ggui.Derived(func(r ggui.Read) []string {
 		all := kubeNamespaces(
-			m.Pods.Get().Items,
-			m.Workloads.Get().Items,
-			m.Services.Get().Items,
-			m.SystemPods.Get(),
+			r.Get(m.Pods).Items,
+			r.Get(m.Workloads).Items,
+			r.Get(m.Services).Items,
+			r.Get(m.SystemPods),
 		)
 		return append([]string{""}, all...)
 	}).WithEqual(slicesEqualStr)
@@ -129,8 +129,8 @@ func kubeClusterPicker(m *Model) ggui.Widget {
 		if len(list) <= 1 {
 			return ggui.Empty()
 		}
-		sel := ggui.Bind(func() string {
-			cur := m.ActiveCluster.Get()
+		sel := ggui.Bind(func(r ggui.Read) string {
+			cur := r.Get(m.ActiveCluster)
 			if cur == "" {
 				return list[0]
 			}
@@ -154,20 +154,20 @@ func k3sVersionPicker(m *Model, sel ggui.Binding[string], minWidth float64) ggui
 	// One fact of the engine, so that the picker is not built again each
 	// time the engine is looked at.
 	oldRungvx := ggui.Map(m.Engine, func(e Engine) bool { return recipes.OldRungvxForK3s(e.Version.Version) })
-	state := ggui.Derived(func() pickerState {
-		cur := sel.Get()
+	state := ggui.Derived(func(r ggui.Read) pickerState {
+		cur := r.Get(sel)
 		var local []string
-		for _, img := range m.Images.Get().Items {
+		for _, img := range r.Get(m.Images).Items {
 			repo := strings.TrimPrefix(img.Repository, "docker.io/")
 			if repo == recipes.K3sImageRepo && img.Tag != "" && img.Tag != "<none>" {
 				local = append(local, recipes.K3sImageRepo+":"+img.Tag)
 			}
 		}
 		return pickerState{
-			versions: recipes.MergeK3sVersions(m.K3sVersions.Get(), local, cur),
-			loading:  m.K3sVersionsLoading.Get(),
-			err:      m.K3sVersionsErr.Get(),
-			old:      oldRungvx.Get() && recipes.K3sNeedsRungvx(cur),
+			versions: recipes.MergeK3sVersions(r.Get(m.K3sVersions), local, cur),
+			loading:  r.Get(m.K3sVersionsLoading),
+			err:      r.Get(m.K3sVersionsErr),
+			old:      r.Get(oldRungvx) && recipes.K3sNeedsRungvx(cur),
 		}
 	}).WithEqual(nil)
 
@@ -195,7 +195,7 @@ func k3sVersionPicker(m *Model, sel ggui.Binding[string], minWidth float64) ggui
 			if st.err != "" {
 				tipText = tipText + " — " + st.err
 			}
-			trailing = tip(iconButton(lucide.RefreshCw, tr("Refresh Kubernetes versions"), func() { m.LoadK3sVersions(true) }), tipText)
+			trailing = tip(iconButton(lucide.RefreshCw, tr("Refresh Kubernetes versions"), func(u ggui.UI) { m.LoadK3sVersions(u, true) }), tipText)
 		}
 		row := widget.Row(dropdown, trailing).Gap(6).Align(widget.AlignCenter)
 		if !st.old {
@@ -212,7 +212,7 @@ func k3sVersionPicker(m *Model, sel ggui.Binding[string], minWidth float64) ggui
 // and whether it starts clean.
 func clusterVersionDialog(m *Model) ggui.Widget {
 	plan := ggui.Derived(m.clusterVersionPlan)
-	sel := ggui.Bind(m.ClusterVersionImage.Get, m.PickClusterVersion)
+	sel := ggui.Bind(get(m.ClusterVersionImage), m.PickClusterVersion)
 	head := ggui.View(plan, func(p ClusterVersionPlan) ggui.Widget {
 		runs := tr("Cluster %s is on %s.", p.Cluster, recipes.K3sTagOf(p.From))
 		if p.Running {
@@ -232,7 +232,7 @@ func clusterVersionDialog(m *Model) ggui.Widget {
 		return struct {
 			p    ClusterVersionPlan
 			next string
-		}{p, nextMinorImage(vs, p.From, recipes.OldRungvxForK3s(ggui.Peek(m.Engine).Version.Version))}
+		}{p, nextMinorImage(vs, p.From, recipes.OldRungvxForK3s(snapshot(m.Engine).Version.Version))}
 	}).WithEqual(nil), func(s struct {
 		p    ClusterVersionPlan
 		next string
@@ -249,7 +249,7 @@ func clusterVersionDialog(m *Model) ggui.Widget {
 				tr("Kubernetes upgrades one minor version at a time: %s to %s is more than that. It often works for a development cluster, but is not supported: take the next minor version first, or start clean.",
 					recipes.K3sMinorOf(s.p.From), recipes.K3sMinorOf(s.p.To))).Icon(icons.Alert)
 			if next := s.next; next != "" {
-				a = a.Action(ui.Button(tr("Use %s", recipes.K3sTagOf(next)), func() { m.PickClusterVersion(next) }).Outline().Size(ui.ButtonExtraSmall))
+				a = a.Action(ui.Button(tr("Use %s", recipes.K3sTagOf(next)), func(u ggui.UI) { m.PickClusterVersion(u, next) }).Outline().Size(ui.ButtonExtraSmall))
 			}
 			return a
 		case recipes.K3sDowngrade:
@@ -281,20 +281,20 @@ func clusterVersionDialog(m *Model) ggui.Widget {
 		}
 		return b
 	})
-	return ui.Dialog(m.ClusterVersionOpen, widget.Column(
+	return presented(m.ClusterVersionOpen, ui.Dialog("", widget.Column(
 		head,
 		ui.Field(tr("Kubernetes version"), k3sVersionPicker(m, sel, 260)),
 		note,
 		clean,
 	).Gap(14).Stretch()).Width(520).Name(tr("Change Kubernetes version")).Footer(
-		ui.Button(tr("Cancel"), func() { m.ClusterVersionOpen.Set(false) }).Outline(),
+		ui.Button(tr("Cancel"), func(u ggui.UI) { u.Set(m.ClusterVersionOpen, false) }).Outline(),
 		apply,
-	)
+	))
 }
 
 // newClusterDialog creates a new k3s cluster (optionally populated from a Kind YAML file).
 func newClusterDialog(m *Model) ggui.Widget {
-	kindPath := ggui.Bind(func() string { return "" }, func(p string) { m.ImportKindYAMLFile(p) })
+	kindPath := ggui.Bind(func(ggui.Read) string { return "" }, func(u ggui.UI, p string) { m.ImportKindYAMLFile(u, p) })
 	warnings := ggui.View(m.NewClusterWarnings, func(ws []string) ggui.Widget {
 		if len(ws) == 0 {
 			return ggui.Empty()
@@ -320,11 +320,11 @@ func newClusterDialog(m *Model) ggui.Widget {
 	// More ports and folders are for the few clusters that need them, and
 	// show once asked for, or when a kind.yaml brought some.
 	more := ggui.State(false)
-	extra := ggui.View(ggui.Derived(func() bool {
-		return more.Get() || strings.TrimSpace(m.NewClusterPorts.Get()) != "" || strings.TrimSpace(m.NewClusterMounts.Get()) != ""
+	extra := ggui.View(ggui.Derived(func(r ggui.Read) bool {
+		return r.Get(more) || strings.TrimSpace(r.Get(m.NewClusterPorts)) != "" || strings.TrimSpace(r.Get(m.NewClusterMounts)) != ""
 	}), func(open bool) ggui.Widget {
 		if !open {
-			return widget.Row(ui.Button(tr("More ports and folders…"), func() { more.Set(true) }).Ghost().Size(ui.ButtonSmall).Icon(glyph(lucide.ChevronRight, 14)))
+			return widget.Row(ui.Button(tr("More ports and folders…"), func(u ggui.UI) { u.Set(more, true) }).Ghost().Size(ui.ButtonSmall).Leading(glyph(lucide.ChevronRight, 14)))
 		}
 		return widget.Column(
 			ui.Field(tr("Extra port mappings"), ui.TextField(m.NewClusterPorts).Multiline().Lines(2).
@@ -333,13 +333,13 @@ func newClusterDialog(m *Model) ggui.Widget {
 				Placeholder("/path/on/host:/workspace:ro").Name(tr("Extra bind mounts"))),
 		).Gap(12).Stretch()
 	})
-	return ui.Dialog(m.NewClusterOpen, widget.Column(
+	return presented(m.NewClusterOpen, ui.Dialog("", widget.Column(
 		widget.Row(
 			widget.Expanded(widget.Column(
 				ui.Heading(tr("New Kubernetes cluster")).Size(16),
 				ui.Caption(tr("Runs an isolated k3s cluster with its own API port, volume and kubeconfig context.")).Size(12.5),
 			).Gap(3).Stretch()),
-			ui.Button(tr("Import kind.yaml…"), func() { browseFile(m, kindPath, nil) }).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.FolderOpen, 14)),
+			ui.Button(tr("Import kind.yaml…"), func(u ggui.UI) { browseFile(u, m, kindPath, nil) }).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.FolderOpen, 14)),
 		).Gap(12).Align(widget.AlignCenter),
 		widget.Column(
 			ui.Field(tr("Cluster name"), ui.TextField(m.NewClusterName).Placeholder("staging").Name(tr("Cluster name"))),
@@ -354,7 +354,7 @@ func newClusterDialog(m *Model) ggui.Widget {
 		warnings,
 		errBox,
 	).Gap(12).Stretch()).Width(560).Name(tr("New Kubernetes cluster")).Footer(
-		ui.Button(tr("Cancel"), func() { m.NewClusterOpen.Set(false) }).Outline(),
+		ui.Button(tr("Cancel"), func(u ggui.UI) { u.Set(m.NewClusterOpen, false) }).Outline(),
 		ui.Button(tr("Create cluster"), m.SubmitNewCluster).BindDisabled(disabled),
-	)
+	))
 }

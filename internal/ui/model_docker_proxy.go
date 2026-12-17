@@ -55,8 +55,8 @@ type sandboxEngine interface {
 // For the real *engine.Engine it never calls Engine.Features() on the UI thread
 // (which would run `rungv run -help` if uncached), using m.RungvFeatures
 // computed off-thread in DetectEngine instead.
-func (m *Model) engineFeatures() rungv.Features {
-	rf := m.RungvFeatures.Get()
+func (m *Model) engineFeatures(r ggui.Read) rungv.Features {
+	rf := r.Get(m.RungvFeatures)
 	if m.sandboxEngine != nil {
 		if _, real := m.sandboxEngine.(*engine.Engine); !real {
 			return m.sandboxEngine.Features()
@@ -67,7 +67,7 @@ func (m *Model) engineFeatures() rungv.Features {
 
 // peekEngineFeatures is engineFeatures without subscribing to signals.
 func (m *Model) peekEngineFeatures() rungv.Features {
-	rf := ggui.Peek(m.RungvFeatures)
+	rf := snapshot(m.RungvFeatures)
 	if m.sandboxEngine != nil {
 		if _, real := m.sandboxEngine.(*engine.Engine); !real {
 			return m.sandboxEngine.Features()
@@ -78,12 +78,12 @@ func (m *Model) peekEngineFeatures() rungv.Features {
 
 // canControlContainer reports whether container ref in the sandbox engine has
 // an active control socket.
-func (m *Model) canControlContainer(ref string) bool {
+func (m *Model) canControlContainer(r ggui.Read, ref string) bool {
 	if m.sandboxEngine == nil {
 		return false
 	}
 	if _, real := m.sandboxEngine.(*engine.Engine); real && m.Offline {
-		return ggui.Peek(m.RungvFeatures).Control
+		return r.Get(m.RungvFeatures).Control
 	}
 	return m.sandboxEngine.CanControl(ref)
 }
@@ -98,24 +98,25 @@ var errEngineClosed = errors.New("the sandbox engine is not open")
 // image pruning). Call it from NewModel after m.sup and m.Rows are
 // initialized.
 func (m *Model) initDockerProxy(dataDir string) {
-	ggui.Watch(m.Specs, func(specs []sandbox.Spec) {
+	m.watch(m.Specs, func(_ ggui.UI, specs []sandbox.Spec) ggui.Cleanup {
 		m.syncKeepImages(specs)
+		return nil
 	})
-	m.syncKeepImages(ggui.Peek(m.Specs))
+	m.syncKeepImages(snapshot(m.Specs))
 	m.dockerProxy = dockerproxy.New(func(context.Context) (net.Conn, error) {
 		return nil, errEngineClosed
 	})
 	m.dockerProxy.Changed = func() {
-		m.post(func() {
-			m.refreshEngineRunning()
+		m.post(func(u ggui.UI) {
+			m.refreshEngineRunning(u)
 			m.refreshEngineVolumes()
 			m.refreshEngineContainerRuntimes()
-			m.refreshBuilderState()
-			m.refreshAmd64State()
-			m.refreshMicroVMState()
-			m.LoadDocker()
-			m.LoadDockerImages()
-			m.LoadImages()
+			m.refreshBuilderState(u)
+			m.refreshAmd64State(u)
+			m.refreshMicroVMState(u)
+			m.LoadDocker(u)
+			m.LoadDockerImages(u)
+			m.LoadImages(u)
 			m.LoadDisk()
 		})
 	}
@@ -133,7 +134,7 @@ func (m *Model) initDockerProxy(dataDir string) {
 		BindSymlinks:     m.dockerBindSymlinks.Load,
 		BindHostPerms:    m.dockerBindHostPerms.Load,
 	})
-	ggui.OnCleanup(m.CloseDockerProxy)
+	m.onCleanup(m.CloseDockerProxy)
 }
 
 func (m *Model) sandboxSSHAuthSock() string {
@@ -177,38 +178,38 @@ func (m *Model) sandboxKeepImages() []string {
 
 // OpenDocker opens the Docker page, retrying to open the engine if a previous
 // attempt failed.
-func (m *Model) OpenDocker() {
-	if st := ggui.Peek(m.SandboxEngineStatus); st.Err != "" && !st.Opening {
-		m.RetrySandboxEngine()
+func (m *Model) OpenDocker(u ggui.UI) {
+	if st := u.Peek(m.SandboxEngineStatus); st.Err != "" && !st.Opening {
+		m.RetrySandboxEngine(u)
 	}
-	m.Go(PageDocker)
+	m.Go(u, PageDocker)
 }
 
 // RetrySandboxEngine re-attempts binding the Docker API proxy (if it failed)
 // and opening the in-app sandbox engine.
-func (m *Model) RetrySandboxEngine() {
+func (m *Model) RetrySandboxEngine(u ggui.UI) {
 	if m.Offline {
 		return
 	}
-	if ggui.Peek(m.DockerProxyErr) != "" && m.dockerProxy != nil {
-		m.bindDockerProxy(m.DockerAPI())
+	if u.Peek(m.DockerProxyErr) != "" && m.dockerProxy != nil {
+		m.bindDockerProxy(u, compute(func(r ggui.Read) recipes.DockerAPI { return m.DockerAPI(r) }))
 	}
-	m.openSandboxEngine()
+	m.openSandboxEngine(u)
 }
 
-func (m *Model) openSandboxEngine() {
+func (m *Model) openSandboxEngine(u ggui.UI) {
 	if m.Offline || m.sandboxEngine == nil || m.dockerProxy == nil {
 		return
 	}
 	m.sandboxEngineGen++
 	gen := m.sandboxEngineGen
 	eng := m.sandboxEngine
-	set := ggui.Peek(m.Settings)
+	set := u.Peek(m.Settings)
 	run := m.runCLI
 	sockPath := eng.BuilderSocket()
 	amd64Sock := m.amd64Socket()
-	dockerHost := m.dockerHost()
-	alreadyOpen := ggui.Peek(m.SandboxEngineStatus).Ready
+	dockerHost := compute(func(r ggui.Read) string { return m.dockerHost(r) })
+	alreadyOpen := u.Peek(m.SandboxEngineStatus).Ready
 	var amd64Cfg *engine.Amd64Config
 	if set.Amd64Builds {
 		var err error
@@ -225,7 +226,7 @@ func (m *Model) openSandboxEngine() {
 	}
 	// Route traffic to the in-app engine right away: Handler answers 503
 	// until Open finishes.
-	m.SandboxEngineStatus.Set(SandboxEngineStatus{Opening: true})
+	u.Set(m.SandboxEngineStatus, SandboxEngineStatus{Opening: true})
 	m.dockerProxy.SetLocal(eng.Handler())
 	var (
 		bxStatus         BuildxStatus
@@ -287,9 +288,9 @@ func (m *Model) openSandboxEngine() {
 			}
 		}
 		return nil
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if (bxSavePrev && bxPrevSave != "") || bxInstalledAlias {
-			m.UpdateSettings(func(s *store.Settings) {
+			m.UpdateSettings(u, func(s *store.Settings) {
 				if bxSavePrev && bxPrevSave != "" {
 					s.DockerBuilderBefore = bxPrevSave
 				}
@@ -303,27 +304,27 @@ func (m *Model) openSandboxEngine() {
 			return
 		}
 		if err != nil {
-			m.SandboxEngineStatus.Set(SandboxEngineStatus{Err: err.Error()})
-			m.toastError(tr("Could not start the sandbox engine"), err)
+			u.Set(m.SandboxEngineStatus, SandboxEngineStatus{Err: err.Error()})
+			m.toastError(u, tr("Could not start the sandbox engine"), err)
 			return
 		}
-		m.SandboxEngineStatus.Set(SandboxEngineStatus{Ready: true})
+		u.Set(m.SandboxEngineStatus, SandboxEngineStatus{Ready: true})
 		if bxChecked {
-			m.BuildxStatus.Set(bxStatus)
+			u.Set(m.BuildxStatus, bxStatus)
 		}
 		m.dockerProxy.SetLocal(eng.Handler())
-		m.refreshEngineRunning()
+		m.refreshEngineRunning(u)
 		m.refreshEngineVolumes()
 		m.refreshEngineContainerRuntimes()
-		m.refreshBuilderState()
-		m.refreshAmd64State()
-		m.refreshMicroVMState()
-		if ggui.Peek(m.Settings).Amd64Builds {
-			m.syncAmd64BuildxNode(true)
+		m.refreshBuilderState(u)
+		m.refreshAmd64State(u)
+		m.refreshMicroVMState(u)
+		if u.Peek(m.Settings).Amd64Builds {
+			m.syncAmd64BuildxNode(u, true)
 		}
-		m.LoadDocker()
-		m.LoadDockerImages()
-		m.LoadDockerNetworks()
+		m.LoadDocker(u)
+		m.LoadDockerImages(u)
+		m.LoadDockerNetworks(u)
 	})
 }
 
@@ -356,16 +357,16 @@ func (m *Model) sandboxEngineRunningCount() int {
 	return m.sandboxEngine.RunningCount()
 }
 
-func (m *Model) refreshEngineRunning() {
-	m.EngineRunning.Set(m.sandboxEngineRunningCount())
+func (m *Model) refreshEngineRunning(u ggui.UI) {
+	u.Set(m.EngineRunning, m.sandboxEngineRunningCount())
 }
 
-func (m *Model) refreshBuilderState() {
+func (m *Model) refreshBuilderState(u ggui.UI) {
 	if m.Offline || m.sandboxEngine == nil {
 		return
 	}
-	m.BuilderState.Set(m.sandboxEngine.BuilderState())
-	m.followBuilds()
+	u.Set(m.BuilderState, m.sandboxEngine.BuilderState())
+	m.followBuilds(u)
 }
 
 // ActiveCount reports the total number of running user sandboxes plus running
@@ -390,8 +391,8 @@ func (m *Model) refreshEngineVolumes() {
 	m.async(func(context.Context) error {
 		_, users = eng.VolumeOwnership()
 		return nil
-	}, func(error) {
-		m.EngineVolumeUsers.Set(users)
+	}, func(u ggui.UI, _ error) {
+		u.Set(m.EngineVolumeUsers, users)
 	})
 }
 
@@ -404,15 +405,15 @@ func (m *Model) refreshEngineContainerRuntimes() {
 	m.async(func(context.Context) error {
 		runtimes = eng.ContainerRuntimes()
 		return nil
-	}, func(error) {
-		m.EngineContainerRuntimes.Set(runtimes)
+	}, func(u ggui.UI, _ error) {
+		u.Set(m.EngineContainerRuntimes, runtimes)
 	})
 }
 
 // startDockerProxy binds the Docker API proxy listener for the configured
 // endpoint. It is skipped when Offline is set. The proxy routes to the sandbox
 // engine's handler before listening, which answers 503 until Open finishes.
-func (m *Model) startDockerProxy() {
+func (m *Model) startDockerProxy(u ggui.UI) {
 	if m.Offline || m.dockerProxy == nil || m.dockerProxyStarted {
 		return
 	}
@@ -420,22 +421,22 @@ func (m *Model) startDockerProxy() {
 	if m.sandboxEngine != nil {
 		m.dockerProxy.SetLocal(m.sandboxEngine.Handler())
 	}
-	m.bindDockerProxy(m.DockerAPI())
+	m.bindDockerProxy(u, compute(func(r ggui.Read) recipes.DockerAPI { return m.DockerAPI(r) }))
 }
 
 // bindDockerProxy binds or moves the Docker API proxy listener to api and
 // records any listener error in DockerProxyErr and a warning toast.
-func (m *Model) bindDockerProxy(api recipes.DockerAPI) {
+func (m *Model) bindDockerProxy(u ggui.UI, api recipes.DockerAPI) {
 	if m.Offline || m.dockerProxy == nil {
 		return
 	}
 	network, addr := api.ListenAddr()
 	if err := m.dockerProxy.Listen(network, addr); err != nil {
-		m.DockerProxyErr.Set(err.Error())
-		m.Toasts.Push(ui.Toast(tr("Could not listen for Docker"), err.Error()).Warning().Duration(8 * time.Second))
+		u.Set(m.DockerProxyErr, err.Error())
+		m.Toasts.Push(u, ui.Toast(tr("Could not listen for Docker"), err.Error()).Warning().Duration(8*time.Second))
 		return
 	}
-	m.DockerProxyErr.Set("")
+	u.Set(m.DockerProxyErr, "")
 }
 
 // CloseDockerProxy stops the Docker API proxy listener and closes active
@@ -449,5 +450,5 @@ func (m *Model) CloseDockerProxy() {
 // previewPaths are the Paths of a command line the app shows or copies:
 // none of a run's own, written in the flags the installed rungv takes.
 func (m *Model) previewPaths() sandbox.Paths {
-	return sandbox.Paths{NetSpec: ggui.Peek(m.RungvFeatures).NetSpec}
+	return sandbox.Paths{NetSpec: snapshot(m.RungvFeatures).NetSpec}
 }

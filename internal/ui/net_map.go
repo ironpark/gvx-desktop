@@ -211,21 +211,21 @@ func connectionMap(rows, exts []Row, ctrs []dockerapi.Container, nets []dockerap
 
 // OpenMapNode opens what a node of the connection map is: a sandbox, an
 // extension, a container or a network.
-func (m *Model) OpenMapNode(id string) {
+func (m *Model) OpenMapNode(u ggui.UI, id string) {
 	switch {
 	case strings.HasPrefix(id, mapNetwork):
-		m.ShowNetwork(strings.TrimPrefix(id, mapNetwork))
+		m.ShowNetwork(u, strings.TrimPrefix(id, mapNetwork))
 	case strings.HasPrefix(id, mapContainer):
-		m.OpenUnit(id)
+		m.OpenUnit(u, id)
 	case strings.HasPrefix(id, mapSandbox):
 		sb := strings.TrimPrefix(id, mapSandbox)
-		for _, r := range ggui.Peek(m.ExtRows) {
+		for _, r := range u.Peek(m.ExtRows) {
 			if r.Spec.ID == sb {
-				m.OpenExtensionUnit(r.Spec.Labels[extensionLabel])
+				m.OpenExtensionUnit(u, r.Spec.Labels[extensionLabel])
 				return
 			}
 		}
-		m.OpenUnit(id)
+		m.OpenUnit(u, id)
 	}
 }
 
@@ -233,13 +233,13 @@ func (m *Model) OpenMapNode(id string) {
 // it shows changes. A node is opened by choosing it where live is set.
 func connectionMapView(m *Model, opts mapOptions, height float64, live bool) ggui.Widget {
 	form := newBlockForm()
-	data := ggui.Derived(func() netMap {
+	data := ggui.Derived(func(r ggui.Read) netMap {
 		var ctrs []dockerapi.Container
 		var nets []dockerapi.Network
-		if m.ContainersOpen.Get() {
-			ctrs, nets = m.DockerContainers.Get().Items, m.DockerNetworks.Get().Items
+		if r.Get(m.ContainersOpen) {
+			ctrs, nets = r.Get(m.DockerContainers).Items, r.Get(m.DockerNetworks).Items
 		}
-		return connectionMap(m.Rows.Get(), m.ExtRows.Get(), ctrs, nets, m.LocalRoutes.Get(), opts)
+		return connectionMap(r.Get(m.Rows), r.Get(m.ExtRows), ctrs, nets, r.Get(m.LocalRoutes), opts)
 	}).WithEqual(func(a, b netMap) bool { return a.sig() == b.sig() && a.More == b.More })
 	return ggui.View(data, func(d netMap) ggui.Widget {
 		if len(d.Nodes) <= 1 {
@@ -255,9 +255,9 @@ func connectionMapView(m *Model, opts mapOptions, height float64, live bool) ggu
 			Change:     live,
 		}
 		form.redraw()
-		w := renderUIBlockTree("gvx", "connections", graph, graph, form, func(ev uiblock.Event) {
+		w := renderUIBlockTree("gvx", "connections", graph, graph, form, func(u ggui.UI, ev uiblock.Event) {
 			if ev.Kind == uiblock.EventChange {
-				m.OpenMapNode(ev.Value)
+				m.OpenMapNode(u, ev.Value)
 			}
 		})
 		if d.More == 0 {

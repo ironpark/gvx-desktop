@@ -224,22 +224,24 @@ func TestLocalProxyLifecycleHTTPAndHTTPSAndLabsUI(t *testing.T) {
 	}, sb)
 
 	// Mark sandbox running with published port targeting our httptest.Server.
-	m.States.Set(map[string]sandbox.State{
-		sb.ID: {
-			Status: sandbox.Running,
-			Ports:  []sandbox.PublishedPort{{Host: upstreamAddr, Guest: 80, Proto: "tcp"}},
-		},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.States, map[string]sandbox.State{
+			sb.ID: {
+				Status: sandbox.Running,
+				Ports:  []sandbox.PublishedPort{{Host: upstreamAddr, Guest: 80, Proto: "tcp"}},
+			},
+		})
 	})
 	p.Frame()
 
 	// Enable local proxy and wait for Running state.
-	m.SetLocalProxy(true)
+	ggui.RunAction(func(u ggui.UI) { m.SetLocalProxy(u, true) })
 	settle(t, p, func() bool {
-		st := ggui.Peek(m.LocalProxy)
+		st := snapshot(m.LocalProxy)
 		return st.Running && st.HTTPAddr != "" && st.HTTPSAddr != "" && len(st.Routes) == 1
 	}, "local proxy starts and publishes route")
 
-	st := ggui.Peek(m.LocalProxy)
+	st := snapshot(m.LocalProxy)
 	if saved, _ := stStore.Settings(); !saved.LocalProxy {
 		t.Fatal("expected Settings.LocalProxy=true persisted")
 	}
@@ -315,7 +317,7 @@ func TestLocalProxyLifecycleHTTPAndHTTPSAndLabsUI(t *testing.T) {
 	}
 
 	// 3. Verify Labs page renders Local Proxy status, CA controls, and active route.
-	m.Go(PageLabs)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageLabs) })
 	p.Frame()
 	for _, wantText := range []string{
 		"Local HTTPS routing",
@@ -332,9 +334,9 @@ func TestLocalProxyLifecycleHTTPAndHTTPSAndLabsUI(t *testing.T) {
 	}
 
 	// 4. Disable local proxy and verify clean shutdown.
-	m.SetLocalProxy(false)
+	ggui.RunAction(func(u ggui.UI) { m.SetLocalProxy(u, false) })
 	settle(t, p, func() bool {
-		cur := ggui.Peek(m.LocalProxy)
+		cur := snapshot(m.LocalProxy)
 		return !cur.Enabled && !cur.Running && cur.HTTPAddr == "" && cur.HTTPSAddr == ""
 	}, "local proxy stops cleanly")
 	if gotURL := m.LocalProxyURLFor("sandbox", "webapp"); gotURL != "" {
@@ -413,34 +415,38 @@ func TestMCPServerLifecycleRealClientAndLabsUI(t *testing.T) {
 		s.MCPServer = false
 	}, initial)
 
-	m.States.Set(map[string]sandbox.State{
-		initial.ID: {
-			Status: sandbox.Running,
-			Ports:  []sandbox.PublishedPort{{Host: "127.0.0.1:18888", Guest: 8000, Proto: "tcp"}},
-		},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.States, map[string]sandbox.State{
+			initial.ID: {
+				Status: sandbox.Running,
+				Ports:  []sandbox.PublishedPort{{Host: "127.0.0.1:18888", Guest: 8000, Proto: "tcp"}},
+			},
+		})
 	})
-	m.Images.Set(Listing[rungv.Image]{
-		Loaded: true,
-		Items: []rungv.Image{
-			{ID: "img-1", Repository: "python", Tag: "3.12-slim", Size: "120MB"},
-		},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Images, Listing[rungv.Image]{
+			Loaded: true,
+			Items: []rungv.Image{
+				{ID: "img-1", Repository: "python", Tag: "3.12-slim", Size: "120MB"},
+			},
+		})
 	})
 	p.Frame()
 
 	// Wait for local proxy to be running with devbox.localhost route.
 	settle(t, p, func() bool {
-		st := ggui.Peek(m.LocalProxy)
+		st := snapshot(m.LocalProxy)
 		return st.Running && len(st.Routes) == 1
 	}, "local proxy running for MCP list_routes test")
 
 	// Start MCP server.
-	m.SetMCPServer(true)
+	ggui.RunAction(func(u ggui.UI) { m.SetMCPServer(u, true) })
 	settle(t, p, func() bool {
-		st := ggui.Peek(m.MCPServer)
+		st := snapshot(m.MCPServer)
 		return st.Running && st.EndpointURL != ""
 	}, "MCP server starts")
 
-	st := ggui.Peek(m.MCPServer)
+	st := snapshot(m.MCPServer)
 	if saved, _ := stStore.Settings(); !saved.MCPServer {
 		t.Fatal("expected Settings.MCPServer=true persisted")
 	}
@@ -516,18 +522,18 @@ func TestMCPServerLifecycleRealClientAndLabsUI(t *testing.T) {
 	if created.Name != "agent-box" || created.Image != "alpine:3.20" || !created.Checkpoint {
 		t.Fatalf("create_sandbox = %+v, want agent-box alpine:3.20 checkpoint=true", created)
 	}
-	if len(ggui.Peek(m.Specs)) != 2 {
-		t.Fatalf("Specs count = %d, want 2 after create_sandbox", len(ggui.Peek(m.Specs)))
+	if len(snapshot(m.Specs)) != 2 {
+		t.Fatalf("Specs count = %d, want 2 after create_sandbox", len(snapshot(m.Specs)))
 	}
 
 	// Wait for live MCPServerState activity update.
 	settle(t, p, func() bool {
-		cur := ggui.Peek(m.MCPServer)
+		cur := snapshot(m.MCPServer)
 		return cur.CallCount == 4 && cur.LastTool == "create_sandbox"
 	}, "MCP live CallCount and LastTool update")
 
 	// Render Labs page and verify MCP status, copy actions, and live activity badge.
-	m.Go(PageLabs)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageLabs) })
 	p.Frame()
 	for _, wantText := range []string{
 		"AI agent MCP server",
@@ -546,9 +552,9 @@ func TestMCPServerLifecycleRealClientAndLabsUI(t *testing.T) {
 
 	// Close client before stopping server so SSE stream tears down cleanly.
 	_ = sess.Close()
-	m.SetMCPServer(false)
+	ggui.RunAction(func(u ggui.UI) { m.SetMCPServer(u, false) })
 	settle(t, p, func() bool {
-		cur := ggui.Peek(m.MCPServer)
+		cur := snapshot(m.MCPServer)
 		return !cur.Enabled && !cur.Running && cur.Addr == ""
 	}, "MCP server stops cleanly")
 }
@@ -572,16 +578,16 @@ func TestLabsSupportedAndNavigation(t *testing.T) {
 	}
 
 	// Command Palette includes Labs.
-	m.PaletteQuery.Set("Labs")
-	m.PaletteOpen.Set(true)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteQuery, "Labs") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
 	p.Frame()
 	if !semanticsContains(p, "Labs") {
 		t.Fatalf("Command Palette missing Labs entry:\n%s", p.Semantics())
 	}
-	m.PaletteOpen.Set(false)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, false) })
 
 	// Navigate to PageLabs: shows both cross-platform Labs services, hides Rosetta.
-	m.Go(PageLabs)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageLabs) })
 	p.Frame()
 	if !semanticsContains(p, "Local HTTPS routing") {
 		t.Errorf("PageLabs missing Local HTTPS routing:\n%s", p.Semantics())

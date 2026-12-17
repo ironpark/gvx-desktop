@@ -172,13 +172,13 @@ func kubeModel(t *testing.T, offline bool) (*Model, *ggui.Probe, sandbox.Spec) {
 		if offline {
 			return ggui.Provide(ggui.ReducedMotionKey, true, Build(m))
 		}
-		return widget.Box()
+		return Mounted(m, widget.EmptyBox())
 	}, ggui.Sz(1200, 800))
 	p.Setup(func() {
 		m = NewModel(st, dir)
 		m.Offline = offline
 		m.Attach(p)
-		m.States.Set(map[string]sandbox.State{k3s.ID: {Status: sandbox.Running}})
+		ggui.RunAction(func(u ggui.UI) { u.Set(m.States, map[string]sandbox.State{k3s.ID: {Status: sandbox.Running}}) })
 		m.forwarder = func(ctx context.Context, tg kubeapi.Target, ln net.Listener, report func(error)) error {
 			stop := context.AfterFunc(ctx, func() { ln.Close() })
 			defer stop()
@@ -243,27 +243,27 @@ func TestPortForwardLifecycle(t *testing.T) {
 
 	// Started, it listens at once, and a connection reaches the target.
 	port := freePort(t)
-	f, err := m.StartForward(web, "uid-1", port)
+	f, err := call2(func(u ggui.UI) (PortForward, error) { return m.StartForward(u, web, "uid-1", port) })
 	if err != nil || f.ID == 0 || f.Local != port || f.Address() != "127.0.0.1:"+itoa(port) {
 		t.Fatalf("start: %+v %v", f, err)
 	}
 	if got, err := dial(port); got != "web-1:80\n" || err != nil {
 		t.Errorf("through the forward: %q %v", got, err)
 	}
-	settle(t, p, func() bool { return len(ggui.Peek(m.Forwards)) == 1 && ggui.Peek(m.Forwards)[0].Served == 1 }, "the connection to be counted")
+	settle(t, p, func() bool { return len(snapshot(m.Forwards)) == 1 && snapshot(m.Forwards)[0].Served == 1 }, "the connection to be counted")
 
 	// A port the app forwards already, and one another program holds.
-	if _, err := m.StartForward(web, "", port); err == nil || !strings.Contains(err.Error(), "is forwarded already, to pod/web-1:80") {
+	if _, err := call2(func(u ggui.UI) (PortForward, error) { return m.StartForward(u, web, "", port) }); err == nil || !strings.Contains(err.Error(), "is forwarded already, to pod/web-1:80") {
 		t.Errorf("the same port twice: %v", err)
 	}
 	busy, _ := net.Listen("tcp", "127.0.0.1:0")
 	defer busy.Close()
 	taken := busy.Addr().(*net.TCPAddr).Port
-	if _, err := m.StartForward(web, "", taken); err == nil || err.Error() != "Port "+itoa(taken)+" of this computer is in use by another program. Choose another." {
+	if _, err := call2(func(u ggui.UI) (PortForward, error) { return m.StartForward(u, web, "", taken) }); err == nil || err.Error() != "Port "+itoa(taken)+" of this computer is in use by another program. Choose another." {
 		t.Errorf("a busy port: %v", err)
 	}
-	if len(ggui.Peek(m.Forwards)) != 1 {
-		t.Errorf("forwards %+v", ggui.Peek(m.Forwards))
+	if len(snapshot(m.Forwards)) != 1 {
+		t.Errorf("forwards %+v", snapshot(m.Forwards))
 	}
 	// The dialog offers the next free port for one taken, and says why
 	// it cannot start.
@@ -273,43 +273,45 @@ func TestPortForwardLifecycle(t *testing.T) {
 	if got := m.suggestLocal(80); got < 8080 {
 		t.Errorf("offered %d for 80", got)
 	}
-	m.AskForwardPod(ownedPod("default", "web-1", kubeapi.KindDeployment, "web"))
-	m.ForwardRemote.Set("80")
-	m.ForwardLocal.Set(itoa(taken))
-	m.SubmitForward()
-	if !ggui.Peek(m.ForwardOpen) || !strings.Contains(ggui.Peek(m.ForwardErr), "in use by another program") {
-		t.Errorf("the dialog: open %v, %q", ggui.Peek(m.ForwardOpen), ggui.Peek(m.ForwardErr))
+	ggui.RunAction(func(u ggui.UI) { m.AskForwardPod(u, ownedPod("default", "web-1", kubeapi.KindDeployment, "web")) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ForwardRemote, "80") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ForwardLocal, itoa(taken)) })
+	ggui.RunAction(func(u ggui.UI) { m.SubmitForward(u) })
+	if !snapshot(m.ForwardOpen) || !strings.Contains(snapshot(m.ForwardErr), "in use by another program") {
+		t.Errorf("the dialog: open %v, %q", snapshot(m.ForwardOpen), snapshot(m.ForwardErr))
 	}
-	m.ForwardLocal.Set("70000")
-	m.SubmitForward()
-	if ggui.Peek(m.ForwardErr) != "The local port is a number from 1 to 65535." {
-		t.Errorf("a port past 65535: %q", ggui.Peek(m.ForwardErr))
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ForwardLocal, "70000") })
+	ggui.RunAction(func(u ggui.UI) { m.SubmitForward(u) })
+	if snapshot(m.ForwardErr) != "The local port is a number from 1 to 65535." {
+		t.Errorf("a port past 65535: %q", snapshot(m.ForwardErr))
 	}
-	m.ForwardOpen.Set(false)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ForwardOpen, false) })
 
 	// Stopped, the port is closed.
-	m.StopForward(f.ID, "")
-	settle(t, p, func() bool { _, err := dial(port); return err != nil && len(ggui.Peek(m.Forwards)) == 0 }, "the port to close")
+	ggui.RunAction(func(u ggui.UI) { m.StopForward(u, f.ID, "") })
+	settle(t, p, func() bool { _, err := dial(port); return err != nil && len(snapshot(m.Forwards)) == 0 }, "the port to close")
 
 	// Its pod gone, or made anew under the same name, a forward stops; one
 	// whose service is listed stays.
-	a, _ := m.StartForward(web, "uid-1", freePort(t))
-	svc, _ := m.StartForward(kubeapi.Target{Namespace: "default", Service: "web", Port: 80}, "", freePort(t))
+	a, _ := call2(func(u ggui.UI) (PortForward, error) { return m.StartForward(u, web, "uid-1", freePort(t)) })
+	svc, _ := call2(func(u ggui.UI) (PortForward, error) {
+		return m.StartForward(u, kubeapi.Target{Namespace: "default", Service: "web", Port: 80}, "", freePort(t))
+	})
 	pod := testPod("default", "web-1", "Running")
 	pod.Metadata.UID = "uid-1"
 	service := kubeapi.Service{Metadata: kubeapi.Meta{Namespace: "default", Name: "web"}}
-	m.checkForwards([]kubeapi.Pod{pod}, []kubeapi.Service{service}, true)
-	if len(ggui.Peek(m.Forwards)) != 2 {
-		t.Fatalf("stopped with its pod there: %+v", ggui.Peek(m.Forwards))
+	ggui.RunAction(func(u ggui.UI) { m.checkForwards(u, []kubeapi.Pod{pod}, []kubeapi.Service{service}, true) })
+	if len(snapshot(m.Forwards)) != 2 {
+		t.Fatalf("stopped with its pod there: %+v", snapshot(m.Forwards))
 	}
 	pod.Metadata.UID = "uid-2"
-	m.checkForwards([]kubeapi.Pod{pod}, nil, false) // services not listed: the service's stays
-	if fw := ggui.Peek(m.Forwards); len(fw) != 1 || fw[0].ID != svc.ID {
+	ggui.RunAction(func(u ggui.UI) { m.checkForwards(u, []kubeapi.Pod{pod}, nil, false) }) // services not listed: the service's stays
+	if fw := snapshot(m.Forwards); len(fw) != 1 || fw[0].ID != svc.ID {
 		t.Errorf("a pod made anew: %+v", fw)
 	}
-	m.checkForwards(nil, nil, true)
-	if len(ggui.Peek(m.Forwards)) != 0 {
-		t.Errorf("its service gone: %+v", ggui.Peek(m.Forwards))
+	ggui.RunAction(func(u ggui.UI) { m.checkForwards(u, nil, nil, true) })
+	if len(snapshot(m.Forwards)) != 0 {
+		t.Errorf("its service gone: %+v", snapshot(m.Forwards))
 	}
 	settle(t, p, func() bool {
 		_, e1 := dial(a.Local)
@@ -318,21 +320,21 @@ func TestPortForwardLifecycle(t *testing.T) {
 	}, "their ports to close")
 
 	// The cluster stops: every forward does.
-	b, _ := m.StartForward(web, "", freePort(t))
+	b, _ := call2(func(u ggui.UI) (PortForward, error) { return m.StartForward(u, web, "", freePort(t)) })
 	if got, _ := dial(b.Local); got != "web-1:80\n" {
 		t.Errorf("before the cluster stops: %q", got)
 	}
-	m.States.Set(map[string]sandbox.State{k3s.ID: {Status: sandbox.Stopping}})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.States, map[string]sandbox.State{k3s.ID: {Status: sandbox.Stopping}}) })
 	p.Frame()
-	if len(ggui.Peek(m.Forwards)) != 0 {
-		t.Errorf("the cluster stopped: %+v", ggui.Peek(m.Forwards))
+	if len(snapshot(m.Forwards)) != 0 {
+		t.Errorf("the cluster stopped: %+v", snapshot(m.Forwards))
 	}
 	settle(t, p, func() bool { _, err := dial(b.Local); return err != nil }, "the port to close as the cluster stops")
 
 	// The app quits: CloseForwards stops the rest, and waits for them.
-	m.States.Set(map[string]sandbox.State{k3s.ID: {Status: sandbox.Running}})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.States, map[string]sandbox.State{k3s.ID: {Status: sandbox.Running}}) })
 	p.Frame()
-	c, _ := m.StartForward(web, "", freePort(t))
+	c, _ := call2(func(u ggui.UI) (PortForward, error) { return m.StartForward(u, web, "", freePort(t)) })
 	m.CloseForwards()
 	if _, err := dial(c.Local); err == nil {
 		t.Error("a forward outlived the app")
@@ -354,10 +356,12 @@ func TestPortForwardThatEnds(t *testing.T) {
 		report(fmt.Errorf("refused"))
 		return fmt.Errorf("the listener broke")
 	}
-	if _, err := m.StartForward(kubeapi.Target{Namespace: "default", Pod: "web-1", Port: 80}, "", freePort(t)); err != nil {
+	if _, err := call2(func(u ggui.UI) (PortForward, error) {
+		return m.StartForward(u, kubeapi.Target{Namespace: "default", Pod: "web-1", Port: 80}, "", freePort(t))
+	}); err != nil {
 		t.Fatal(err)
 	}
-	settle(t, p, func() bool { return len(ggui.Peek(m.Forwards)) == 0 }, "the forward to be dropped")
+	settle(t, p, func() bool { return len(snapshot(m.Forwards)) == 0 }, "the forward to be dropped")
 }
 
 // Made up, as the screens are, the model forwards nothing and runs
@@ -367,21 +371,23 @@ func TestOfflineStartsNothing(t *testing.T) {
 	called := false
 	m.forwarder = func(context.Context, kubeapi.Target, net.Listener, func(error)) error { called = true; return nil }
 	port := freePort(t)
-	f, err := m.StartForward(kubeapi.Target{Namespace: "default", Pod: "web-1", Port: 80}, "", port)
-	if err != nil || f.ID != 0 || len(ggui.Peek(m.Forwards)) != 0 {
+	f, err := call2(func(u ggui.UI) (PortForward, error) {
+		return m.StartForward(u, kubeapi.Target{Namespace: "default", Pod: "web-1", Port: 80}, "", port)
+	})
+	if err != nil || f.ID != 0 || len(snapshot(m.Forwards)) != 0 {
 		t.Errorf("offline start: %+v %v", f, err)
 	}
 	if _, err := dial(port); err == nil {
 		t.Error("offline, a port was opened")
 	}
-	m.AskForwardPod(ownedPod("default", "web-1", kubeapi.KindDeployment, "web"))
-	m.ForwardRemote.Set("80")
-	m.ForwardLocal.Set(itoa(port))
-	m.SubmitForward()
+	ggui.RunAction(func(u ggui.UI) { m.AskForwardPod(u, ownedPod("default", "web-1", kubeapi.KindDeployment, "web")) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ForwardRemote, "80") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ForwardLocal, itoa(port)) })
+	ggui.RunAction(func(u ggui.UI) { m.SubmitForward(u) })
 	m.ScaleWorkload(kubeapi.Workload{Kind: kubeapi.KindDeployment, Metadata: kubeapi.Meta{Namespace: "default", Name: "web"}}, 3)
-	m.LoadPods()
+	ggui.RunAction(func(u ggui.UI) { m.LoadPods(u) })
 	p.Frame()
-	if called || m.podsLoading || len(ggui.Peek(m.Forwards)) != 0 {
+	if called || m.podsLoading || len(snapshot(m.Forwards)) != 0 {
 		t.Errorf("offline: forwarder %v, loading %v", called, m.podsLoading)
 	}
 	if _, err := dial(port); err == nil {
@@ -402,39 +408,45 @@ func TestTheKubernetesViews(t *testing.T) {
 		}
 		return false
 	}
-	m.Pods.Set(Listing[kubeapi.Pod]{Loaded: true, Items: sortPods([]kubeapi.Pod{
-		ownedPod("default", "web-7d4b9c8f6d-a", kubeapi.KindDeployment, "web"),
-		ownedPod("shop", "redis-0", kubeapi.KindStatefulSet, "redis"),
-	})})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Pods, Listing[kubeapi.Pod]{Loaded: true, Items: sortPods([]kubeapi.Pod{
+			ownedPod("default", "web-7d4b9c8f6d-a", kubeapi.KindDeployment, "web"),
+			ownedPod("shop", "redis-0", kubeapi.KindStatefulSet, "redis"),
+		})})
+	})
 	web := kubeapi.Workload{Kind: kubeapi.KindDeployment, Metadata: kubeapi.Meta{Namespace: "default", Name: "web"}, Desired: 1, Ready: 1, UpToDate: 1}
-	m.Workloads.Set(Listing[kubeapi.Workload]{Loaded: true, Items: []kubeapi.Workload{web,
-		{Kind: kubeapi.KindDeployment, Metadata: kubeapi.Meta{Namespace: "kube-system", Name: "coredns"}, Desired: 1, Ready: 1, UpToDate: 1}}})
-	m.Services.Set(Listing[kubeapi.Service]{Loaded: true, Items: []kubeapi.Service{{
-		Metadata: kubeapi.Meta{Namespace: "default", Name: "web-svc"},
-		Spec: kubeapi.ServiceSpec{Type: "NodePort", Selector: map[string]string{"app": "web"},
-			Ports: []kubeapi.ServicePort{{Port: 80, NodePort: 30080, Protocol: "TCP"}}}}}})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Workloads, Listing[kubeapi.Workload]{Loaded: true, Items: []kubeapi.Workload{web,
+			{Kind: kubeapi.KindDeployment, Metadata: kubeapi.Meta{Namespace: "kube-system", Name: "coredns"}, Desired: 1, Ready: 1, UpToDate: 1}}})
+	})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Services, Listing[kubeapi.Service]{Loaded: true, Items: []kubeapi.Service{{
+			Metadata: kubeapi.Meta{Namespace: "default", Name: "web-svc"},
+			Spec: kubeapi.ServiceSpec{Type: "NodePort", Selector: map[string]string{"app": "web"},
+				Ports: []kubeapi.ServicePort{{Port: 80, NodePort: 30080, Protocol: "TCP"}}}}}})
+	})
 
-	m.GoKube(KubeWorkloads)
+	ggui.RunAction(func(u ggui.UI) { m.GoKube(u, KubeWorkloads) })
 	p.Frame()
-	if ggui.Peek(m.Page) != PageWorkloads || !shows("Workloads") || !shows("web") || shows("coredns") {
+	if snapshot(m.Page) != PageWorkloads || !shows("Workloads") || !shows("web") || shows("coredns") {
 		t.Errorf("the Workloads view:\n%s", p.Semantics())
 	}
-	m.GoKube(KubeServices)
+	ggui.RunAction(func(u ggui.UI) { m.GoKube(u, KubeServices) })
 	p.Frame()
 	if !shows("web-svc") || !shows("30080 · not reachable") {
 		t.Errorf("the Services view:\n%s", p.Semantics())
 	}
-	m.ShowWorkloadPods(web)
+	ggui.RunAction(func(u ggui.UI) { m.ShowWorkloadPods(u, web) })
 	p.Frame()
 	// A workload's pods are the Pods view's, cut down to its own, with
 	// nothing opened yet.
-	if ggui.Peek(m.Page) != PagePods || !shows("web-7d4b9c8f6d-a") || shows("redis-0") || !shows("Show all pods") || shows("Pod details") {
+	if snapshot(m.Page) != PagePods || !shows("web-7d4b9c8f6d-a") || shows("redis-0") || !shows("Show all pods") || shows("Pod details") {
 		t.Errorf("the pods of web:\n%s", p.Semantics())
 	}
-	if got := ggui.Peek(m.Pod).Name(); got != "web-7d4b9c8f6d-a" {
+	if got := snapshot(m.Pod).Name(); got != "web-7d4b9c8f6d-a" {
 		t.Errorf("chosen %s", got)
 	}
-	m.PodOwner.Set(WorkloadRef{})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PodOwner, WorkloadRef{}) })
 	p.Frame()
 	if !shows("redis-0") {
 		t.Errorf("all pods again:\n%s", p.Semantics())
@@ -444,21 +456,21 @@ func TestTheKubernetesViews(t *testing.T) {
 	// Close puts away with the view left as it is.
 	p.Tap("redis-0")
 	p.Frame()
-	if ggui.Peek(m.Page) != PagePods || !ggui.Peek(m.PodSheet) || ggui.Peek(m.Pod).Name() != "redis-0" || !shows("Pod details") {
-		t.Errorf("redis-0 opened (sheet %v, pod %s):\n%s", ggui.Peek(m.PodSheet), ggui.Peek(m.Pod).Name(), p.Semantics())
+	if snapshot(m.Page) != PagePods || !snapshot(m.PodSheet) || snapshot(m.Pod).Name() != "redis-0" || !shows("Pod details") {
+		t.Errorf("redis-0 opened (sheet %v, pod %s):\n%s", snapshot(m.PodSheet), snapshot(m.Pod).Name(), p.Semantics())
 	}
-	if !m.followsPodLogs() {
+	if !compute(func(r ggui.Read) bool { return m.followsPodLogs(r) }) {
 		t.Error("the opened pod's logs are not followed")
 	}
-	m.ClosePod()
+	ggui.RunAction(func(u ggui.UI) { m.ClosePod(u) })
 	p.Frame()
-	if ggui.Peek(m.Page) != PagePods || shows("Pod details") || !shows("redis-0") || m.followsPodLogs() {
+	if snapshot(m.Page) != PagePods || shows("Pod details") || !shows("redis-0") || compute(func(r ggui.Read) bool { return m.followsPodLogs(r) }) {
 		t.Errorf("the details closed:\n%s", p.Semantics())
 	}
 
 	// The filter reads a pod's node, and a node's pods alone show from
 	// its row.
-	m.PodQuery.Set("no-such-pod")
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PodQuery, "no-such-pod") })
 	p.Frame()
 	if shows("redis-0") || !shows("No pods match the current filter.") {
 		t.Errorf("a filter nothing matches:\n%s", p.Semantics())
@@ -470,7 +482,7 @@ func TestTheKubernetesViews(t *testing.T) {
 	}
 
 	// The Sandboxes page lists the cluster's node and none of its pods.
-	m.Go(PageSandboxes)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageSandboxes) })
 	p.Frame()
 	if shows("redis-0") || shows("web-7d4b9c8f6d-a") || !shows("k3s") {
 		t.Errorf("the Sandboxes page:\n%s", p.Semantics())
@@ -487,12 +499,12 @@ func TestTheKubernetesViews(t *testing.T) {
 		t.Fatalf("no %s entry:\n%s", name, p.Semantics())
 		return false
 	}
-	m.PaletteOpen.Set(true)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
 	p.Frame()
 	if entry("Workloads") || entry("Services") {
 		t.Error("running: an entry is disabled")
 	}
-	m.States.Set(map[string]sandbox.State{k3s.ID: {Status: sandbox.Stopped}})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.States, map[string]sandbox.State{k3s.ID: {Status: sandbox.Stopped}}) })
 	p.Frame()
 	if !entry("Workloads") || !entry("Services") {
 		t.Error("stopped: an entry is enabled")

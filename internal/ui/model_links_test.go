@@ -268,6 +268,13 @@ func (f *fakeDocker) run(_ context.Context, _ string, args ...string) ([]byte, e
 // command run for real.
 func probeModel(t *testing.T, f *fakeDocker) (*Model, *ggui.Probe) {
 	t.Helper()
+	return probeModelWith(t, f, nil)
+}
+
+// probeModelWith is probeModel with setup run on the model before it is
+// mounted, where Start has it follow what it follows.
+func probeModelWith(t *testing.T, f *fakeDocker, setup func(m *Model)) (*Model, *ggui.Probe) {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	dir := t.TempDir()
 	docker := filepath.Join(dir, "docker")
@@ -282,6 +289,9 @@ func probeModel(t *testing.T, f *fakeDocker) (*Model, *ggui.Probe) {
 		m = NewModel(st, dir)
 		m.runCLI = f.run
 		m.Attach(p)
+		if setup != nil {
+			setup(m)
+		}
 	})
 	t.Cleanup(p.Close)
 	p.Frame()
@@ -308,7 +318,7 @@ func TestDockerLinkActions(t *testing.T) {
 		t.Helper()
 		m.CheckLink(l)
 		until(t, p, "a check", func() bool { return !l.checking })
-		v := ggui.Peek(l.View)
+		v := snapshot(l.View)
 		if v.Status != want {
 			t.Fatalf("status %d, want %d: %+v", v.Status, want, v)
 		}
@@ -318,29 +328,29 @@ func TestDockerLinkActions(t *testing.T) {
 		t.Errorf("override %q, back %q", v.C.Env, v.Back)
 	}
 
-	m.SetUpLink(l)
-	until(t, p, "the setting up", func() bool { cur, _ := f.state(); return !ggui.Peek(l.State).Busy && !l.checking && cur == "gvx" })
+	ggui.RunAction(func(u ggui.UI) { m.SetUpLink(u, l) })
+	until(t, p, "the setting up", func() bool { cur, _ := f.state(); return !snapshot(l.State).Busy && !l.checking && cur == "gvx" })
 	if _, gvx := f.state(); gvx != host {
 		t.Errorf("gvx points at %q, want %q", gvx, host)
 	}
 	if v := check(ContextInUse); v.Back != "desktop-linux" {
 		t.Errorf("would switch back to %q", v.Back)
 	}
-	if got := ggui.Peek(m.Settings).DockerContextBefore; got != "desktop-linux" {
+	if got := snapshot(m.Settings).DockerContextBefore; got != "desktop-linux" {
 		t.Errorf("remembered %q", got)
 	}
 
 	// The engine's endpoint moves: the context is out of date, and updated.
-	m.SetDockerAPI(recipes.DockerAPI{TCP: true, Port: 23750})
+	ggui.RunAction(func(u ggui.UI) { m.SetDockerAPI(u, recipes.DockerAPI{TCP: true, Port: 23750}) })
 	check(ContextStale)
-	m.UpdateLink(l)
+	ggui.RunAction(func(u ggui.UI) { m.UpdateLink(u, l) })
 	until(t, p, "the update", func() bool { _, gvx := f.state(); return gvx == "tcp://127.0.0.1:23750" && !l.checking })
 	check(ContextInUse)
 
-	m.SwitchLinkBack(l)
+	ggui.RunAction(func(u ggui.UI) { m.SwitchLinkBack(u, l) })
 	until(t, p, "switching back", func() bool { cur, _ := f.state(); return cur == "desktop-linux" && !l.checking })
 	check(ContextElsewhere)
-	m.UseLink(l)
+	ggui.RunAction(func(u ggui.UI) { m.UseLink(u, l) })
 	until(t, p, "using it", func() bool { cur, _ := f.state(); return cur == "gvx" && !l.checking })
 
 	// Setting up a context that exists, unknown to the app, updates it.
@@ -348,8 +358,8 @@ func TestDockerLinkActions(t *testing.T) {
 	f.contexts["gvx"] = "unix:///old"
 	f.calls = nil
 	f.mu.Unlock()
-	l.State.Set(CLIContext{})
-	m.SetUpLink(l)
+	ggui.RunAction(func(u ggui.UI) { u.Set(l.State, CLIContext{}) })
+	ggui.RunAction(func(u ggui.UI) { m.SetUpLink(u, l) })
 	until(t, p, "the setting up", func() bool { _, gvx := f.state(); return gvx != "unix:///old" && !l.checking })
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -405,19 +415,18 @@ func TestMenuState(t *testing.T) {
 // wrote its kubeconfig.
 func TestFollowLinks(t *testing.T) {
 	f := &fakeDocker{contexts: map[string]string{"default": "unix:///var/run/docker.sock"}, current: "default"}
-	m, p := probeModel(t, f)
 	kubectl := filepath.Join(t.TempDir(), "kubectl")
 	os.WriteFile(kubectl, []byte("#!/bin/sh\nexit 1\n"), 0o755)
-	m.KubeLink.path = func(store.Settings) string { return kubectl }
-	// Start runs them under the app's owner.
-	t.Cleanup(ggui.Root(func() {
+	// Start has the model follow them, before it is mounted.
+	m, p := probeModelWith(t, f, func(m *Model) {
+		m.KubeLink.path = func(store.Settings) string { return kubectl }
 		m.followDocker()
 		m.followLinks()
-	}))
-	until(t, p, "the first checks", func() bool {
-		return ggui.Peek(m.DockerLink.State).Checked && ggui.Peek(m.KubeLink.State).Checked
 	})
-	if s := ggui.Peek(m.KubeLink.View).Status; s != ContextPending {
+	until(t, p, "the first checks", func() bool {
+		return snapshot(m.DockerLink.State).Checked && snapshot(m.KubeLink.State).Checked
+	})
+	if s := snapshot(m.KubeLink.View).Status; s != ContextPending {
 		t.Errorf("kubectl before the cluster is up: %d", s)
 	}
 	asked := func() int {
@@ -426,7 +435,7 @@ func TestFollowLinks(t *testing.T) {
 		return len(f.calls)
 	}
 	before := asked()
-	m.Go(PageDocker)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageDocker) })
 	until(t, p, "a check for the Docker page", func() bool { return asked() > before })
 }
 
@@ -473,14 +482,14 @@ func TestDockerContextKeptAcrossRestart(t *testing.T) {
 	// First session: user explicitly selects gvx.
 	m1, p1 := launch()
 	l1 := m1.DockerLink
-	until(t, p1, "initial check", func() bool { return ggui.Peek(l1.State).Checked && !l1.checking })
-	if s := ggui.Peek(l1.View).Status; s != ContextMissing {
+	until(t, p1, "initial check", func() bool { return snapshot(l1.State).Checked && !l1.checking })
+	if s := snapshot(l1.View).Status; s != ContextMissing {
 		t.Fatalf("initial status = %d, want ContextMissing", s)
 	}
-	m1.SetUpLink(l1)
+	ggui.RunAction(func(u ggui.UI) { m1.SetUpLink(u, l1) })
 	until(t, p1, "setup gvx", func() bool {
 		cur, _ := f.state()
-		return cur == DockerContextName && !ggui.Peek(l1.State).Busy && !l1.checking
+		return cur == DockerContextName && !snapshot(l1.State).Busy && !l1.checking
 	})
 	saved, err := st.Settings()
 	if err != nil {
@@ -502,10 +511,10 @@ func TestDockerContextKeptAcrossRestart(t *testing.T) {
 	l2 := m2.DockerLink
 	until(t, p2, "restore gvx on restart", func() bool {
 		cur, _ := f.state()
-		v := ggui.Peek(l2.View)
+		v := snapshot(l2.View)
 		return cur == DockerContextName && v.Status == ContextInUse && !v.C.Busy && !l2.checking
 	})
-	if v := ggui.Peek(l2.View); v.Back != "desktop-linux" {
+	if v := snapshot(l2.View); v.Back != "desktop-linux" {
 		t.Fatalf("Back after restart restore = %q, want desktop-linux", v.Back)
 	}
 
@@ -514,7 +523,7 @@ func TestDockerContextKeptAcrossRestart(t *testing.T) {
 	f.current = "desktop-linux"
 	f.mu.Unlock()
 	m2.CheckLink(l2)
-	until(t, p2, "mid-session check", func() bool { return !l2.checking && ggui.Peek(l2.View).Status == ContextElsewhere })
+	until(t, p2, "mid-session check", func() bool { return !l2.checking && snapshot(l2.View).Status == ContextElsewhere })
 	if cur, _ := f.state(); cur != "desktop-linux" {
 		t.Fatalf("mid-session CheckLink unexpectedly switched current context to %q", cur)
 	}
@@ -530,15 +539,15 @@ func TestDockerContextKeptAcrossRestart(t *testing.T) {
 	l3 := m3.DockerLink
 	until(t, p3, "recreate gvx on restart", func() bool {
 		cur, gvx := f.state()
-		v := ggui.Peek(l3.View)
+		v := snapshot(l3.View)
 		return cur == DockerContextName && gvx == m3.DockerHost() && v.Status == ContextInUse && !v.C.Busy && !l3.checking
 	})
 
 	// Explicit revert switches to desktop-linux and clears persisted intent.
-	m3.SwitchLinkBack(l3)
+	ggui.RunAction(func(u ggui.UI) { m3.SwitchLinkBack(u, l3) })
 	until(t, p3, "explicit revert", func() bool {
 		cur, _ := f.state()
-		return cur == "desktop-linux" && !ggui.Peek(l3.State).Busy && !l3.checking
+		return cur == "desktop-linux" && !snapshot(l3.State).Busy && !l3.checking
 	})
 	saved, err = st.Settings()
 	if err != nil {
@@ -553,12 +562,12 @@ func TestDockerContextKeptAcrossRestart(t *testing.T) {
 	m4, p4 := launch()
 	l4 := m4.DockerLink
 	until(t, p4, "check after revert restart", func() bool {
-		return ggui.Peek(l4.State).Checked && !l4.checking
+		return snapshot(l4.State).Checked && !l4.checking
 	})
 	if cur, _ := f.state(); cur != "desktop-linux" {
 		t.Fatalf("after explicit revert + restart: current = %q, want desktop-linux", cur)
 	}
-	if v := ggui.Peek(l4.View); v.Status != ContextElsewhere {
+	if v := snapshot(l4.View); v.Status != ContextElsewhere {
 		t.Fatalf("after explicit revert + restart: status = %d, want ContextElsewhere", v.Status)
 	}
 }
@@ -599,7 +608,7 @@ func TestDockerContextLegacySettingRestoredOnRestart(t *testing.T) {
 
 	until(t, p, "legacy setting restore", func() bool {
 		cur, _ := f.state()
-		v := ggui.Peek(m.DockerLink.View)
+		v := snapshot(m.DockerLink.View)
 		return cur == DockerContextName && v.Status == ContextInUse && !v.C.Busy && !m.DockerLink.checking
 	})
 }

@@ -59,15 +59,17 @@ func TestBundledDockerCLIFallbackAndPathToggle(t *testing.T) {
 	t.Cleanup(p.Close)
 	p.Frame()
 
-	m.BundledDocker.Set(BundledDockerState{
-		Available:  true,
-		HasBuildx:  true,
-		HasCompose: true,
-		Using:      true,
-		CLIPath:    filepath.Join(home, ".gvx", "bin", "docker"),
-		BinDir:     filepath.Join(home, ".gvx", "bin"),
-		Profile:    filepath.Join(home, ".zshrc"),
-		InPATH:     false,
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.BundledDocker, BundledDockerState{
+			Available:  true,
+			HasBuildx:  true,
+			HasCompose: true,
+			Using:      true,
+			CLIPath:    filepath.Join(home, ".gvx", "bin", "docker"),
+			BinDir:     filepath.Join(home, ".gvx", "bin"),
+			Profile:    filepath.Join(home, ".zshrc"),
+			InPATH:     false,
+		})
 	})
 	hasText := func(want string) bool {
 		for _, n := range p.Semantics().All() {
@@ -78,30 +80,30 @@ func TestBundledDockerCLIFallbackAndPathToggle(t *testing.T) {
 		return false
 	}
 
-	m.Page.Set(PageDocker)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Page, PageDocker) })
 	p.Frame()
 	if !hasText("Bundled Docker CLI (docker, buildx, compose)") || !hasText("Add to PATH") {
 		t.Errorf("Docker page missing bundled CLI PATH banner")
 	}
 
-	m.GoSettings(SettingsDocker)
+	ggui.RunAction(func(u ggui.UI) { m.GoSettings(u, SettingsDocker) })
 	p.Frame()
 	if !hasText("Bundled Docker CLI") || !hasText("Add to PATH") {
 		t.Errorf("Settings page missing bundled Docker CLI row")
 	}
 
 	m.Offline = false
-	m.AddBundledDockerToPATH()
+	ggui.RunAction(func(u ggui.UI) { m.AddBundledDockerToPATH(u) })
 	until(t, p, "AddBundledDockerToPATH", func() bool {
-		s := ggui.Peek(m.BundledDocker)
+		s := snapshot(m.BundledDocker)
 		return !s.Busy && s.InPATH && s.Managed
 	})
 	if data, err := os.ReadFile(filepath.Join(home, ".zshrc")); err != nil || !strings.Contains(string(data), ".gvx/bin") {
 		t.Fatalf("zshrc after AddBundledDockerToPATH = %q, err=%v", data, err)
 	}
-	m.RemoveBundledDockerFromPATH()
+	ggui.RunAction(func(u ggui.UI) { m.RemoveBundledDockerFromPATH(u) })
 	until(t, p, "RemoveBundledDockerFromPATH", func() bool {
-		s := ggui.Peek(m.BundledDocker)
+		s := snapshot(m.BundledDocker)
 		return !s.Busy && !s.InPATH && !s.Managed
 	})
 }

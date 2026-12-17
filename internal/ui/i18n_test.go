@@ -307,7 +307,7 @@ func TestTheWindowFollowsTheLanguageSetting(t *testing.T) {
 	p.Frame()
 	shows := func(lang string, want, not string) {
 		t.Helper()
-		m.UpdateSettings(func(s *store.Settings) { s.Language = lang })
+		ggui.RunAction(func(u ggui.UI) { m.UpdateSettings(u, func(s *store.Settings) { s.Language = lang }) })
 		p.Frame()
 		if _, ok := p.Find(want); !ok {
 			t.Errorf("%s: no %q in the window", lang, want)

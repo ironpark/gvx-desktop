@@ -33,7 +33,7 @@ type kubeEmptyState struct {
 // every view: in the middle, with what the view is for and what to do
 // next. A list a filter emptied offers to clear it, and one the System
 // switch emptied to show the system's.
-func kubeEmpty(m *Model, st ggui.Readable[kubeEmptyState], clear func(), words func() kubeEmptyWords) ggui.Widget {
+func kubeEmpty(m *Model, st ggui.Readable[kubeEmptyState], clear func(ggui.UI), words func() kubeEmptyWords) ggui.Widget {
 	return ggui.View(st, func(s kubeEmptyState) ggui.Widget {
 		if s.visible > 0 {
 			return ggui.Empty()
@@ -48,7 +48,7 @@ func kubeEmpty(m *Model, st ggui.Readable[kubeEmptyState], clear func(), words f
 		var acts []ggui.Widget
 		if s.hidden > 0 && w.hidden != nil {
 			text = w.hidden(s.hidden)
-			acts = append(acts, ui.Button(tr("Show system"), func() { m.SystemPods.Set(true) }).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.Eye, 14)))
+			acts = append(acts, ui.Button(tr("Show system"), func(u ggui.UI) { u.Set(m.SystemPods, true) }).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.Eye, 14)))
 		}
 		if w.action != nil {
 			acts = append(acts, w.action)
@@ -63,5 +63,5 @@ func kubeEmpty(m *Model, st ggui.Readable[kubeEmptyState], clear func(), words f
 
 // applyYAMLAction is the way to something that a manifest makes.
 func applyYAMLAction(m *Model) ggui.Widget {
-	return ui.Button(tr("Apply YAML…"), m.OpenApplyYAML).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.FilePlus, 14))
+	return ui.Button(tr("Apply YAML…"), m.OpenApplyYAML).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.FilePlus, 14))
 }

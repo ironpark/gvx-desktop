@@ -54,52 +54,60 @@ func TestMountRowsReadTheDraftsLines(t *testing.T) {
 func TestMountFormWritesTheDraft(t *testing.T) {
 	m, p, _ := kubeModel(t, true)
 	frames(p)
-	m.OpenEditor(sandbox.Spec{Name: "dev", Image: "alpine"})
-	m.Draft.Update(func(d Draft) Draft { d.Volumes = "# data\npgdata:/var/lib/data"; return d })
+	ggui.RunAction(func(u ggui.UI) { m.OpenEditor(u, sandbox.Spec{Name: "dev", Image: "alpine"}) })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Update(m.Draft, func(d Draft) Draft { d.Volumes = "# data\npgdata:/var/lib/data"; return d })
+	})
 
 	if runtime.GOOS == "windows" {
 		t.Skip("the form of this test keeps permissions in the host's files, which Windows has no way to")
 	}
-	m.AddMount(sandbox.MountBind)
-	if f := ggui.Peek(m.MountForm); f.Problem() == "" {
+	ggui.RunAction(func(u ggui.UI) { m.AddMount(u, sandbox.MountBind) })
+	if f := snapshot(m.MountForm); f.Problem() == "" {
 		t.Error("an empty form has no problem")
 	}
-	m.SaveMount() // refused: nothing to keep
-	m.MountForm.Update(func(f MountForm) MountForm { f.Source, f.Target, f.HostPerms = "~/src", "/src", true; return f })
-	m.SaveMount()
-	d := ggui.Peek(m.Draft)
-	if d.Binds != "~/src:/src:symlinks=contained,perms=host" || ggui.Peek(m.MountForm).Open || !ggui.Peek(m.EditorTouched) {
-		t.Fatalf("after adding: binds %q, form %+v", d.Binds, ggui.Peek(m.MountForm))
+	ggui.RunAction(func(u ggui.UI) { m.SaveMount(u) }) // refused: nothing to keep
+	ggui.RunAction(func(u ggui.UI) {
+		u.Update(m.MountForm, func(f MountForm) MountForm { f.Source, f.Target, f.HostPerms = "~/src", "/src", true; return f })
+	})
+	ggui.RunAction(func(u ggui.UI) { m.SaveMount(u) })
+	d := snapshot(m.Draft)
+	if d.Binds != "~/src:/src:symlinks=contained,perms=host" || snapshot(m.MountForm).Open || !snapshot(m.EditorTouched) {
+		t.Fatalf("after adding: binds %q, form %+v", d.Binds, snapshot(m.MountForm))
 	}
 
-	m.AddMount(sandbox.MountVolume)
-	m.MountForm.Update(func(f MountForm) MountForm { f.Source, f.Target, f.Size = "cache", "/cache", "1g"; return f })
-	m.SaveMount()
-	if d = ggui.Peek(m.Draft); d.Volumes != "# data\npgdata:/var/lib/data\ncache:/cache:size=1g" {
+	ggui.RunAction(func(u ggui.UI) { m.AddMount(u, sandbox.MountVolume) })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Update(m.MountForm, func(f MountForm) MountForm { f.Source, f.Target, f.Size = "cache", "/cache", "1g"; return f })
+	})
+	ggui.RunAction(func(u ggui.UI) { m.SaveMount(u) })
+	if d = snapshot(m.Draft); d.Volumes != "# data\npgdata:/var/lib/data\ncache:/cache:size=1g" {
 		t.Fatalf("after adding a volume: %q", d.Volumes)
 	}
 
 	// Changing the first volume keeps its place and the comment over it.
 	rows := mountRows(d)
-	m.EditMount(rows[0])
-	m.MountForm.Update(func(f MountForm) MountForm { f.ReadOnly = true; return f })
-	m.SaveMount()
-	if d = ggui.Peek(m.Draft); d.Volumes != "# data\npgdata:/var/lib/data:ro\ncache:/cache:size=1g" {
+	ggui.RunAction(func(u ggui.UI) { m.EditMount(u, rows[0]) })
+	ggui.RunAction(func(u ggui.UI) { u.Update(m.MountForm, func(f MountForm) MountForm { f.ReadOnly = true; return f }) })
+	ggui.RunAction(func(u ggui.UI) { m.SaveMount(u) })
+	if d = snapshot(m.Draft); d.Volumes != "# data\npgdata:/var/lib/data:ro\ncache:/cache:size=1g" {
 		t.Fatalf("after changing a volume: %q", d.Volumes)
 	}
 
 	// A mount whose kind changes leaves its field for the other's. The
 	// host's permissions stay with the folder: an overlay shows them too,
 	// and its form has the switch.
-	m.EditMount(mountRows(d)[2])
-	m.MountForm.Update(func(f MountForm) MountForm { f.Type = sandbox.MountOverlay; return f })
-	m.SaveMount()
-	if d = ggui.Peek(m.Draft); d.Binds != "" || d.Overlays != "~/src:/src:perms=host" {
+	ggui.RunAction(func(u ggui.UI) { m.EditMount(u, mountRows(d)[2]) })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Update(m.MountForm, func(f MountForm) MountForm { f.Type = sandbox.MountOverlay; return f })
+	})
+	ggui.RunAction(func(u ggui.UI) { m.SaveMount(u) })
+	if d = snapshot(m.Draft); d.Binds != "" || d.Overlays != "~/src:/src:perms=host" {
 		t.Fatalf("after changing a kind: binds %q, overlays %q", d.Binds, d.Overlays)
 	}
 
-	m.RemoveMount(mountRows(d)[1])
-	if d = ggui.Peek(m.Draft); d.Volumes != "# data\npgdata:/var/lib/data:ro" {
+	ggui.RunAction(func(u ggui.UI) { m.RemoveMount(u, mountRows(d)[1]) })
+	if d = snapshot(m.Draft); d.Volumes != "# data\npgdata:/var/lib/data:ro" {
 		t.Fatalf("after removing a volume: %q", d.Volumes)
 	}
 	spec, err := d.Spec()

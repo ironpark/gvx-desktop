@@ -56,7 +56,7 @@ func renderScreens(lang, out string) error {
 
 type shot struct {
 	name  string
-	setup func(m *ui.Model)
+	setup func(uc ggui.UI, m *ui.Model)
 }
 
 // live reports whether what the shot shows comes in from goroutines, as a
@@ -84,213 +84,235 @@ func renderAll(tmp, out, lang string) error {
 	defer func(v string) { ui.AppVersion = v }(ui.AppVersion)
 	ui.AppVersion = "0.5.1"
 	shots := []shot{
-		{"dashboard", func(m *ui.Model) { m.Page.Set(ui.PageDashboard) }},
+		{"dashboard", func(uc ggui.UI, m *ui.Model) { uc.Set(m.Page, ui.PageDashboard) }},
 		// The whole page, down to the recipes.
-		{"dashboard-whole", func(m *ui.Model) { m.Page.Set(ui.PageDashboard) }},
+		{"dashboard-whole", func(uc ggui.UI, m *ui.Model) { uc.Set(m.Page, ui.PageDashboard) }},
 		// The page as its own editor, and as changed in it.
-		{"dashboard-edit", func(m *ui.Model) { m.Page.Set(ui.PageDashboard); m.EditOverview() }},
-		{"dashboard-custom", func(m *ui.Model) {
-			m.Page.Set(ui.PageDashboard)
-			m.EditOverview()
-			m.ToggleTile(ui.TileQuick)
-			m.ToggleTile(ui.TileEngine)
-			m.SizeTile(ui.TileAttention, ui.TileHalf)
-			m.MoveTile(ui.TileEngine, 1)
-			m.DoneOverview()
+		{"dashboard-edit", func(uc ggui.UI, m *ui.Model) { uc.Set(m.Page, ui.PageDashboard); m.EditOverview(uc) }},
+		{"dashboard-custom", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.Page, ui.PageDashboard)
+			m.EditOverview(uc)
+			m.ToggleTile(uc, ui.TileQuick)
+			m.ToggleTile(uc, ui.TileEngine)
+			m.SizeTile(uc, ui.TileAttention, ui.TileHalf)
+			m.MoveTile(uc, ui.TileEngine, 1)
+			m.DoneOverview(uc)
 		}},
 		// The page with a chart of each kind, what the network carries and
 		// the connection map on it.
-		{"dashboard-charts-whole", func(m *ui.Model) { m.Page.Set(ui.PageDashboard); demoCharted(m) }},
-		{"sandboxes", func(m *ui.Model) { m.Go(ui.PageSandboxes) }},
-		{"sandboxes-flat", func(m *ui.Model) { m.Go(ui.PageSandboxes); m.GroupSources.Set(false) }},
+		{"dashboard-charts-whole", func(uc ggui.UI, m *ui.Model) { uc.Set(m.Page, ui.PageDashboard); demoCharted(uc, m) }},
+		{"sandboxes", func(uc ggui.UI, m *ui.Model) { m.Go(uc, ui.PageSandboxes) }},
+		{"sandboxes-flat", func(uc ggui.UI, m *ui.Model) { m.Go(uc, ui.PageSandboxes); uc.Set(m.GroupSources, false) }},
 		// A Compose project folded under its row.
-		{"sandboxes-project-folded", func(m *ui.Model) { m.Go(ui.PageSandboxes); m.ToggleSource("compose:shop") }},
-		{"sandboxes-logs", func(m *ui.Model) { m.ShowSandbox(demoIDs[0], 0) }},
-		{"sandboxes-connect", func(m *ui.Model) { m.ShowSandbox(demoIDs[0], 1) }},
-		{"sandboxes-config", func(m *ui.Model) { m.ShowSandbox(demoIDs[0], 2) }},
-		{"sandboxes-terminal", func(m *ui.Model) { m.ShowSandbox(demoIDs[0], ui.SandboxTerminalTab) }},
-		{"sandboxes-network", func(m *ui.Model) { m.ShowSandbox(demoIDs[0], ui.SandboxNetworkTab); m.SheetSize.Set(ui.SheetFull) }},
-		{"sandboxes-paused", func(m *ui.Model) { m.ShowSandbox(demoIDs[4], 0) }},
-		{"containers-logs", func(m *ui.Model) { m.Go(ui.PageContainers); m.ContainerDetail.Set(0) }},
-		{"containers-connect", func(m *ui.Model) { m.Go(ui.PageContainers); m.ContainerDetail.Set(1) }},
+		{"sandboxes-project-folded", func(uc ggui.UI, m *ui.Model) { m.Go(uc, ui.PageSandboxes); m.ToggleSource(uc, "compose:shop") }},
+		{"sandboxes-logs", func(uc ggui.UI, m *ui.Model) { m.ShowSandbox(uc, demoIDs[0], 0) }},
+		{"sandboxes-connect", func(uc ggui.UI, m *ui.Model) { m.ShowSandbox(uc, demoIDs[0], 1) }},
+		{"sandboxes-config", func(uc ggui.UI, m *ui.Model) { m.ShowSandbox(uc, demoIDs[0], 2) }},
+		{"sandboxes-terminal", func(uc ggui.UI, m *ui.Model) { m.ShowSandbox(uc, demoIDs[0], ui.SandboxTerminalTab) }},
+		{"sandboxes-network", func(uc ggui.UI, m *ui.Model) {
+			m.ShowSandbox(uc, demoIDs[0], ui.SandboxNetworkTab)
+			uc.Set(m.SheetSize, ui.SheetFull)
+		}},
+		{"sandboxes-paused", func(uc ggui.UI, m *ui.Model) { m.ShowSandbox(uc, demoIDs[4], 0) }},
+		{"containers-logs", func(uc ggui.UI, m *ui.Model) { m.Go(uc, ui.PageContainers); uc.Set(m.ContainerDetail, 0) }},
+		{"containers-connect", func(uc ggui.UI, m *ui.Model) { m.Go(uc, ui.PageContainers); uc.Set(m.ContainerDetail, 1) }},
 		// A terminal's shell is a made-up one: the model starts no process.
-		{"containers-terminal", func(m *ui.Model) { m.Go(ui.PageContainers); m.ContainerDetail.Set(2) }},
+		{"containers-terminal", func(uc ggui.UI, m *ui.Model) { m.Go(uc, ui.PageContainers); uc.Set(m.ContainerDetail, 2) }},
 		// Docker's rows folded away under their head, and filtered to one
 		// container further down.
-		{"containers-folded", func(m *ui.Model) { m.Go(ui.PageSandboxes); m.ToggleSource(ui.ScopeDocker) }},
+		{"containers-folded", func(uc ggui.UI, m *ui.Model) { m.Go(uc, ui.PageSandboxes); m.ToggleSource(uc, ui.ScopeDocker) }},
 		// A container on two networks, with its addresses and names.
-		{"containers-networks", func(m *ui.Model) {
-			m.Go(ui.PageContainers)
-			m.SelectContainer(demoContainers()[1].ID)
-			m.ContainerDetail.Set(1)
+		{"containers-networks", func(uc ggui.UI, m *ui.Model) {
+			m.Go(uc, ui.PageContainers)
+			m.SelectContainer(uc, demoContainers()[1].ID)
+			uc.Set(m.ContainerDetail, 1)
 		}},
-		{"networks", func(m *ui.Model) { m.ShowNetwork("shop_default") }},
+		{"networks", func(uc ggui.UI, m *ui.Model) { m.ShowNetwork(uc, "shop_default") }},
 		// The list alone, as the page opens.
-		{"networks-list", func(m *ui.Model) { m.Go(ui.PageNetworks) }},
-		{"networks-map", func(m *ui.Model) { m.Go(ui.PageNetworks); m.NetworkMap.Set(true) }},
-		{"networks-details", func(m *ui.Model) { m.ShowNetwork("shop_default"); m.NetworkTab.Set(1) }},
-		{"networks-unused", func(m *ui.Model) { m.Go(ui.PageNetworks); m.NetworkScope.Set(ui.NetworkScopeUnused) }},
-		{"networks-create", func(m *ui.Model) {
-			m.Go(ui.PageNetworks)
-			m.OpenNetworkDialog()
-			m.NetworkName.Set("backend")
-			m.NetworkSubnet.Set("10.89.1.0/24")
+		{"networks-list", func(uc ggui.UI, m *ui.Model) { m.Go(uc, ui.PageNetworks) }},
+		{"networks-map", func(uc ggui.UI, m *ui.Model) { m.Go(uc, ui.PageNetworks); uc.Set(m.NetworkMap, true) }},
+		{"networks-details", func(uc ggui.UI, m *ui.Model) { m.ShowNetwork(uc, "shop_default"); uc.Set(m.NetworkTab, 1) }},
+		{"networks-unused", func(uc ggui.UI, m *ui.Model) {
+			m.Go(uc, ui.PageNetworks)
+			uc.Set(m.NetworkScope, ui.NetworkScopeUnused)
+		}},
+		{"networks-create", func(uc ggui.UI, m *ui.Model) {
+			m.Go(uc, ui.PageNetworks)
+			m.OpenNetworkDialog(uc)
+			uc.Set(m.NetworkName, "backend")
+			uc.Set(m.NetworkSubnet, "10.89.1.0/24")
 		}},
 		// The default bridge in the sandbox engine, where containers do not
 		// reach each other.
-		{"networks-bridge-sandbox-engine", func(m *ui.Model) {
-			m.DockerContainers.Set(ui.Listing[dockerapi.Container]{Loaded: true, Items: demoContainers()})
-			m.DockerNetworks.Set(ui.Listing[dockerapi.Network]{Loaded: true, Items: demoNetworks()})
-			m.ShowNetwork("bridge")
+		{"networks-bridge-sandbox-engine", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.DockerContainers, ui.Listing[dockerapi.Container]{Loaded: true, Items: demoContainers()})
+			uc.Set(m.DockerNetworks, ui.Listing[dockerapi.Network]{Loaded: true, Items: demoNetworks()})
+			m.ShowNetwork(uc, "bridge")
 		}},
-		{"networks-remove", func(m *ui.Model) { m.ShowNetwork("scratch"); m.AskRemoveNetwork(demoNetworks()[5]) }},
-		{"containers-filtered", func(m *ui.Model) { m.ShowScope(ui.ScopeDocker); m.Query.Set("redis") }},
-		{"containers-remove-project", func(m *ui.Model) {
-			m.Go(ui.PageContainers)
+		{"networks-remove", func(uc ggui.UI, m *ui.Model) { m.ShowNetwork(uc, "scratch"); m.AskRemoveNetwork(uc, demoNetworks()[5]) }},
+		{"containers-filtered", func(uc ggui.UI, m *ui.Model) { m.ShowScope(uc, ui.ScopeDocker); uc.Set(m.Query, "redis") }},
+		{"containers-remove-project", func(uc ggui.UI, m *ui.Model) {
+			m.Go(uc, ui.PageContainers)
 			ctrs := demoContainers()
-			m.AskRemoveProject("shop", ctrs[:2])
+			m.AskRemoveProject(uc, "shop", ctrs[:2])
 		}},
 		// The Terminal tab runs an interactive shell in the container via
 		// rungv exec.
-		{"containers-sandbox-engine", func(m *ui.Model) {
-			m.DockerContainers.Set(ui.Listing[dockerapi.Container]{Loaded: true, Items: demoContainers()})
-			m.ContainerLogs.Set(demoContainerLogs(ggui.Peek(m.Now)))
-			m.Go(ui.PageContainers)
-			m.ContainerDetail.Set(2)
+		{"containers-sandbox-engine", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.DockerContainers, ui.Listing[dockerapi.Container]{Loaded: true, Items: demoContainers()})
+			uc.Set(m.ContainerLogs, demoContainerLogs(uc.Peek(m.Now)))
+			m.Go(uc, ui.PageContainers)
+			uc.Set(m.ContainerDetail, 2)
 		}},
 		// The cluster's pods, a view of the Kubernetes page.
-		{"pods", func(m *ui.Model) { m.ShowPods() }},
-		{"pods-logs", func(m *ui.Model) { m.OpenPod("default/web-7d4b9c8f6d-2m9qz"); m.PodDetail.Set(0) }},
-		{"pods-info", func(m *ui.Model) { m.OpenPod("default/web-7d4b9c8f6d-2m9qz"); m.PodDetail.Set(2) }},
-		{"pods-terminal", func(m *ui.Model) { m.OpenPod("default/web-7d4b9c8f6d-2m9qz"); m.PodDetail.Set(4) }},
+		{"pods", func(uc ggui.UI, m *ui.Model) { m.ShowPods(uc) }},
+		{"pods-logs", func(uc ggui.UI, m *ui.Model) { m.OpenPod(uc, "default/web-7d4b9c8f6d-2m9qz"); uc.Set(m.PodDetail, 0) }},
+		{"pods-info", func(uc ggui.UI, m *ui.Model) { m.OpenPod(uc, "default/web-7d4b9c8f6d-2m9qz"); uc.Set(m.PodDetail, 2) }},
+		{"pods-terminal", func(uc ggui.UI, m *ui.Model) { m.OpenPod(uc, "default/web-7d4b9c8f6d-2m9qz"); uc.Set(m.PodDetail, 4) }},
 		// The system's pods shown, the first of them chosen.
-		{"pods-system", func(m *ui.Model) {
-			m.OpenPod("kube-system/local-path-provisioner-5cf85fd84d-x7k2p")
-			m.PodDetail.Set(2)
+		{"pods-system", func(uc ggui.UI, m *ui.Model) {
+			m.OpenPod(uc, "kube-system/local-path-provisioner-5cf85fd84d-x7k2p")
+			uc.Set(m.PodDetail, 2)
 		}},
 		// k3s is up and its API server has yet to answer.
-		{"pods-starting", func(m *ui.Model) {
-			m.ShowPods()
-			m.PodsWaiting.Set(true)
-			m.Pods.Set(ui.Listing[kubeapi.Pod]{})
+		{"pods-starting", func(uc ggui.UI, m *ui.Model) {
+			m.ShowPods(uc)
+			uc.Set(m.PodsWaiting, true)
+			uc.Set(m.Pods, ui.Listing[kubeapi.Pod]{})
 		}},
 		// The cluster stopped while its pods were on screen.
-		{"pods-stopped", func(m *ui.Model) {
-			m.ShowPods()
-			stopCluster(m)
+		{"pods-stopped", func(uc ggui.UI, m *ui.Model) {
+			m.ShowPods(uc)
+			stopCluster(uc, m)
 		}},
 		// The pods of one workload, asked for from its row.
-		{"pods-of-workload", func(m *ui.Model) { m.ShowWorkloadPods(demoWorkloads(ggui.Peek(m.Now))[1]) }},
-		{"pods-forward", func(m *ui.Model) {
-			m.GoKube(ui.KubePods)
-			m.AskForwardPod(ggui.Peek(m.Pod))
+		{"pods-of-workload", func(uc ggui.UI, m *ui.Model) { m.ShowWorkloadPods(uc, demoWorkloads(uc.Peek(m.Now))[1]) }},
+		{"pods-forward", func(uc ggui.UI, m *ui.Model) {
+			m.GoKube(uc, ui.KubePods)
+			m.AskForwardPod(uc, uc.Peek(m.Pod))
 		}},
-		{"workloads", func(m *ui.Model) { m.GoKube(ui.KubeWorkloads) }},
-		{"workloads-system", func(m *ui.Model) { m.GoKube(ui.KubeWorkloads); m.SystemPods.Set(true) }},
-		{"workloads-scale", func(m *ui.Model) {
-			m.GoKube(ui.KubeWorkloads)
-			m.AskScale(demoWorkloads(ggui.Peek(m.Now))[1])
+		{"workloads", func(uc ggui.UI, m *ui.Model) { m.GoKube(uc, ui.KubeWorkloads) }},
+		{"workloads-system", func(uc ggui.UI, m *ui.Model) { m.GoKube(uc, ui.KubeWorkloads); uc.Set(m.SystemPods, true) }},
+		{"workloads-scale", func(uc ggui.UI, m *ui.Model) {
+			m.GoKube(uc, ui.KubeWorkloads)
+			m.AskScale(uc, demoWorkloads(uc.Peek(m.Now))[1])
 		}},
-		{"services", func(m *ui.Model) {
-			m.GoKube(ui.KubeServices)
-			m.Forwards.Set(demoForwards())
+		{"services", func(uc ggui.UI, m *ui.Model) {
+			m.GoKube(uc, ui.KubeServices)
+			uc.Set(m.Forwards, demoForwards())
 		}},
-		{"services-system", func(m *ui.Model) { m.GoKube(ui.KubeServices); m.SystemPods.Set(true) }},
+		{"services-system", func(uc ggui.UI, m *ui.Model) { m.GoKube(uc, ui.KubeServices); uc.Set(m.SystemPods, true) }},
 		// The cluster runs ServiceLB, and a LoadBalancer service has its
 		// ports 80 and 443 on this computer.
-		{"services-loadbalancer", func(m *ui.Model) {
-			specs := slices.Clone(ggui.Peek(m.Specs))
+		{"services-loadbalancer", func(uc ggui.UI, m *ui.Model) {
+			specs := slices.Clone(uc.Peek(m.Specs))
 			for i, s := range specs {
 				if s.Recipe == recipes.Kubernetes {
 					specs[i] = recipes.WithServiceLB(s, true)
 				}
 			}
-			m.Specs.Set(specs)
-			m.Services.Set(ui.Listing[kubeapi.Service]{Loaded: true, Items: append(demoServices(ggui.Peek(m.Now)), demoLoadBalancer(ggui.Peek(m.Now)))})
-			m.GoKube(ui.KubeServices)
+			uc.Set(m.Specs, specs)
+			uc.Set(m.Services, ui.Listing[kubeapi.Service]{Loaded: true, Items: append(demoServices(uc.Peek(m.Now)), demoLoadBalancer(uc.Peek(m.Now)))})
+			m.GoKube(uc, ui.KubeServices)
 		}},
-		{"services-forward", func(m *ui.Model) {
-			m.GoKube(ui.KubeServices)
-			m.Forwards.Set(demoForwards())
-			m.AskForwardService(demoServices(ggui.Peek(m.Now))[3])
+		{"services-forward", func(uc ggui.UI, m *ui.Model) {
+			m.GoKube(uc, ui.KubeServices)
+			uc.Set(m.Forwards, demoForwards())
+			m.AskForwardService(uc, demoServices(uc.Peek(m.Now))[3])
 		}},
-		{"images", func(m *ui.Model) { m.GoImages(ui.ImagesGVX) }},
-		{"builds", func(m *ui.Model) { m.Go(ui.PageBuilds) }},
-		{"builds-info", func(m *ui.Model) { m.Go(ui.PageBuilds); m.OpenBuild("k9x2m4q7v1b8n3c5"); m.SheetSize.Set(ui.SheetFull) }},
-		{"builds-logs", func(m *ui.Model) {
-			m.Go(ui.PageBuilds)
-			m.OpenBuild("k9x2m4q7v1b8n3c5")
-			m.BuildTab.Set(ui.BuildLogs)
-			m.ToggleStep("sha256:125c3a9e1f")
+		{"images", func(uc ggui.UI, m *ui.Model) { m.GoImages(uc, ui.ImagesGVX) }},
+		{"builds", func(uc ggui.UI, m *ui.Model) { m.Go(uc, ui.PageBuilds) }},
+		{"builds-info", func(uc ggui.UI, m *ui.Model) {
+			m.Go(uc, ui.PageBuilds)
+			m.OpenBuild(uc, "k9x2m4q7v1b8n3c5")
+			uc.Set(m.SheetSize, ui.SheetFull)
 		}},
-		{"builds-trace", func(m *ui.Model) {
-			m.Go(ui.PageBuilds)
-			m.OpenBuild("k9x2m4q7v1b8n3c5")
-			m.BuildTab.Set(ui.BuildTrace)
-			m.BuildSpan.Set("0000000000000010")
-			m.SheetSize.Set(ui.SheetFull)
+		{"builds-logs", func(uc ggui.UI, m *ui.Model) {
+			m.Go(uc, ui.PageBuilds)
+			m.OpenBuild(uc, "k9x2m4q7v1b8n3c5")
+			uc.Set(m.BuildTab, ui.BuildLogs)
+			m.ToggleStep(uc, "sha256:125c3a9e1f")
 		}},
-		{"builds-source", func(m *ui.Model) {
-			m.Go(ui.PageBuilds)
-			m.OpenBuild("k9x2m4q7v1b8n3c5")
-			m.BuildTab.Set(ui.BuildSource)
+		{"builds-trace", func(uc ggui.UI, m *ui.Model) {
+			m.Go(uc, ui.PageBuilds)
+			m.OpenBuild(uc, "k9x2m4q7v1b8n3c5")
+			uc.Set(m.BuildTab, ui.BuildTrace)
+			uc.Set(m.BuildSpan, "0000000000000010")
+			uc.Set(m.SheetSize, ui.SheetFull)
 		}},
-		{"builds-failed", func(m *ui.Model) { m.Go(ui.PageBuilds); m.OpenBuild("z9y8x7w6v5u4t3s2"); m.SheetSize.Set(ui.SheetFull) }},
-		{"builds-failed-logs", func(m *ui.Model) { m.Go(ui.PageBuilds); m.OpenBuild("z9y8x7w6v5u4t3s2"); m.BuildTab.Set(ui.BuildLogs) }},
-		{"builds-failed-source", func(m *ui.Model) {
-			m.Go(ui.PageBuilds)
-			m.OpenBuild("z9y8x7w6v5u4t3s2")
-			m.BuildTab.Set(ui.BuildSource)
+		{"builds-source", func(uc ggui.UI, m *ui.Model) {
+			m.Go(uc, ui.PageBuilds)
+			m.OpenBuild(uc, "k9x2m4q7v1b8n3c5")
+			uc.Set(m.BuildTab, ui.BuildSource)
 		}},
-		{"builds-running", func(m *ui.Model) {
-			m.Go(ui.PageBuilds)
-			m.BuildsActive.Set(true)
-			m.OpenBuild("a1s2d3f4g5h6j7k8")
-			m.BuildTab.Set(ui.BuildLogs)
+		{"builds-failed", func(uc ggui.UI, m *ui.Model) {
+			m.Go(uc, ui.PageBuilds)
+			m.OpenBuild(uc, "z9y8x7w6v5u4t3s2")
+			uc.Set(m.SheetSize, ui.SheetFull)
 		}},
-		{"builds-history", func(m *ui.Model) { m.Go(ui.PageBuilds); m.OpenBuild("k9x2m4q7v1b8n3c5"); m.BuildTab.Set(ui.BuildPast) }},
-		{"builds-empty", func(m *ui.Model) { m.SetBuilds(nil, nil); m.Go(ui.PageBuilds) }},
-		{"builds-flat", func(m *ui.Model) { m.Go(ui.PageBuilds); m.BuildsGrouped.Set(false) }},
-		{"images-docker", func(m *ui.Model) { m.GoImages(ui.ImagesDocker) }},
+		{"builds-failed-logs", func(uc ggui.UI, m *ui.Model) {
+			m.Go(uc, ui.PageBuilds)
+			m.OpenBuild(uc, "z9y8x7w6v5u4t3s2")
+			uc.Set(m.BuildTab, ui.BuildLogs)
+		}},
+		{"builds-failed-source", func(uc ggui.UI, m *ui.Model) {
+			m.Go(uc, ui.PageBuilds)
+			m.OpenBuild(uc, "z9y8x7w6v5u4t3s2")
+			uc.Set(m.BuildTab, ui.BuildSource)
+		}},
+		{"builds-running", func(uc ggui.UI, m *ui.Model) {
+			m.Go(uc, ui.PageBuilds)
+			uc.Set(m.BuildsActive, true)
+			m.OpenBuild(uc, "a1s2d3f4g5h6j7k8")
+			uc.Set(m.BuildTab, ui.BuildLogs)
+		}},
+		{"builds-history", func(uc ggui.UI, m *ui.Model) {
+			m.Go(uc, ui.PageBuilds)
+			m.OpenBuild(uc, "k9x2m4q7v1b8n3c5")
+			uc.Set(m.BuildTab, ui.BuildPast)
+		}},
+		{"builds-empty", func(uc ggui.UI, m *ui.Model) { m.SetBuilds(uc, nil, nil); m.Go(uc, ui.PageBuilds) }},
+		{"builds-flat", func(uc ggui.UI, m *ui.Model) { m.Go(uc, ui.PageBuilds); uc.Set(m.BuildsGrouped, false) }},
+		{"images-docker", func(uc ggui.UI, m *ui.Model) { m.GoImages(uc, ui.ImagesDocker) }},
 		// Pushing an image to the cluster's registry while it is stopped.
-		{"images-docker-push", func(m *ui.Model) {
-			m.GoImages(ui.ImagesDocker)
-			states := maps.Clone(ggui.Peek(m.States))
-			states[demoIDs[4]] = sandbox.State{Status: sandbox.Stopped, ExitedAt: ggui.Peek(m.Now).Add(-time.Hour)}
-			m.States.Set(states)
-			m.PushToRegistry(ui.DockerImageRow{ID: "sha256:1a2b3c4d5e6f708192a3", Repository: "app", Tag: "dev"})
+		{"images-docker-push", func(uc ggui.UI, m *ui.Model) {
+			m.GoImages(uc, ui.ImagesDocker)
+			states := maps.Clone(uc.Peek(m.States))
+			states[demoIDs[4]] = sandbox.State{Status: sandbox.Stopped, ExitedAt: uc.Peek(m.Now).Add(-time.Hour)}
+			uc.Set(m.States, states)
+			m.PushToRegistry(uc, ui.DockerImageRow{ID: "sha256:1a2b3c4d5e6f708192a3", Repository: "app", Tag: "dev"})
 		}},
-		{"sandboxes-registry", func(m *ui.Model) { m.ShowSandbox(demoIDs[4], 1) }},
-		{"volumes", func(m *ui.Model) { m.Page.Set(ui.PageVolumes) }},
-		{"snapshots", func(m *ui.Model) { m.Page.Set(ui.PageSnapshots) }},
-		{"explorer", func(m *ui.Model) {
-			m.GoImages(ui.ImagesGVX)
-			m.ExploreTitle.Set("nginx:alpine")
-			m.ExploreSource.Set("GVX")
-			m.ExploreTab.Set(ui.ExploreFiles)
-			m.ExplorePath.Set("/etc/nginx")
-			m.ExploreLayers.Set([]imagefs.Layer{
+		{"sandboxes-registry", func(uc ggui.UI, m *ui.Model) { m.ShowSandbox(uc, demoIDs[4], 1) }},
+		{"volumes", func(uc ggui.UI, m *ui.Model) { uc.Set(m.Page, ui.PageVolumes) }},
+		{"snapshots", func(uc ggui.UI, m *ui.Model) { uc.Set(m.Page, ui.PageSnapshots) }},
+		{"explorer", func(uc ggui.UI, m *ui.Model) {
+			m.GoImages(uc, ui.ImagesGVX)
+			uc.Set(m.ExploreTitle, "nginx:alpine")
+			uc.Set(m.ExploreSource, "GVX")
+			uc.Set(m.ExploreTab, ui.ExploreFiles)
+			uc.Set(m.ExplorePath, "/etc/nginx")
+			uc.Set(m.ExploreLayers, []imagefs.Layer{
 				{Index: 1, Digest: "sha256:111122223333", Size: 8 << 20, Command: "ADD alpine-minirootfs.tar.gz /", HasFiles: true},
 				{Index: 2, Digest: "sha256:444455556666", Size: 14 << 20, Command: "RUN apk add --no-cache nginx", HasFiles: true},
 			})
-			m.ExploreEntries.Set([]imagefs.Entry{
+			uc.Set(m.ExploreEntries, []imagefs.Entry{
 				{Name: "conf.d", Path: "/etc/nginx/conf.d", Kind: imagefs.KindDir, Mode: 0o040755, Layer: 2},
 				{Name: "modules", Path: "/etc/nginx/modules", Kind: imagefs.KindSymlink, Target: "/usr/lib/nginx/modules", Mode: 0o120777, Layer: 2},
 				{Name: "mime.types", Path: "/etc/nginx/mime.types", Kind: imagefs.KindFile, Mode: 0o100644, Size: 5349, Layer: 2},
 				{Name: "nginx.conf", Path: "/etc/nginx/nginx.conf", Kind: imagefs.KindFile, Mode: 0o100644, Size: 642, Layer: 2},
 			})
-			m.ExploreSelected.Set("/etc/nginx/nginx.conf")
-			m.ExplorePreview.Set(ui.FilePreview{
+			uc.Set(m.ExploreSelected, "/etc/nginx/nginx.conf")
+			uc.Set(m.ExplorePreview, ui.FilePreview{
 				HasEntry: true,
 				Entry:    imagefs.Entry{Name: "nginx.conf", Path: "/etc/nginx/nginx.conf", Kind: imagefs.KindFile, Mode: 0o100644, Size: 642, Layer: 2},
 				Body:     "user nginx;\nworker_processes auto;\n\nerror_log /var/log/nginx/error.log notice;\npid       /var/run/nginx.pid;\n\nevents {\n    worker_connections 1024;\n}\n",
 				Language: "conf",
 			})
-			m.ExploreOpen.Set(true)
+			uc.Set(m.ExploreOpen, true)
 		}},
-		{"docker", func(m *ui.Model) {
-			m.BuildxStatus.Set(ui.BuildxStatus{Checked: true, Ready: true, Selected: true})
-			m.BundledDocker.Set(ui.BundledDockerState{
+		{"docker", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.BuildxStatus, ui.BuildxStatus{Checked: true, Ready: true, Selected: true})
+			uc.Set(m.BundledDocker, ui.BundledDockerState{
 				Available:  true,
 				HasBuildx:  true,
 				HasCompose: true,
@@ -300,61 +322,61 @@ func renderAll(tmp, out, lang string) error {
 				Profile:    demoHome + "/.zshrc",
 				InPATH:     false,
 			})
-			m.Page.Set(ui.PageDocker)
+			uc.Set(m.Page, ui.PageDocker)
 		}},
-		{"kubernetes", func(m *ui.Model) { m.Page.Set(ui.PageKubernetes); m.Forwards.Set(demoForwards()) }},
-		{"kubernetes-notes", func(m *ui.Model) {
-			m.Page.Set(ui.PageKubernetes)
-			m.NotesOpen.Set([]string{"NodePorts"})
+		{"kubernetes", func(uc ggui.UI, m *ui.Model) { uc.Set(m.Page, ui.PageKubernetes); uc.Set(m.Forwards, demoForwards()) }},
+		{"kubernetes-notes", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.Page, ui.PageKubernetes)
+			uc.Set(m.NotesOpen, []string{"NodePorts"})
 		}},
 		// A cluster of three nodes: the server and two agents, one of them
 		// still joining.
-		{"kubernetes-nodes", func(m *ui.Model) { demoNodes(m, now); m.Page.Set(ui.PageKubernetes) }},
+		{"kubernetes-nodes", func(uc ggui.UI, m *ui.Model) { demoNodes(uc, m, now); uc.Set(m.Page, ui.PageKubernetes) }},
 		// A cluster with nothing of the user's in it yet: each view says
 		// so the same way, with what the System switch keeps from it.
-		{"workloads-empty", func(m *ui.Model) { onlySystem(m); m.GoKube(ui.KubeWorkloads) }},
-		{"pods-empty", func(m *ui.Model) { onlySystem(m); m.ShowPods() }},
-		{"pods-filtered", func(m *ui.Model) { m.ShowPods(); m.PodQuery.Set("nothing-like-this") }},
-		{"helm", func(m *ui.Model) {
-			m.HelmReleases.Set(ui.Listing[kubeapi.HelmRelease]{Loaded: true, Items: demoHelm(now)})
-			m.Go(ui.PageHelm)
+		{"workloads-empty", func(uc ggui.UI, m *ui.Model) { onlySystem(uc, m); m.GoKube(uc, ui.KubeWorkloads) }},
+		{"pods-empty", func(uc ggui.UI, m *ui.Model) { onlySystem(uc, m); m.ShowPods(uc) }},
+		{"pods-filtered", func(uc ggui.UI, m *ui.Model) { m.ShowPods(uc); uc.Set(m.PodQuery, "nothing-like-this") }},
+		{"helm", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.HelmReleases, ui.Listing[kubeapi.HelmRelease]{Loaded: true, Items: demoHelm(now)})
+			m.Go(uc, ui.PageHelm)
 		}},
-		{"helm-empty", func(m *ui.Model) {
-			m.HelmReleases.Set(ui.Listing[kubeapi.HelmRelease]{Loaded: true, Items: demoHelm(now)[1:]})
-			m.Go(ui.PageHelm)
+		{"helm-empty", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.HelmReleases, ui.Listing[kubeapi.HelmRelease]{Loaded: true, Items: demoHelm(now)[1:]})
+			m.Go(uc, ui.PageHelm)
 		}},
-		{"helm-install", func(m *ui.Model) {
-			m.HelmReleases.Set(ui.Listing[kubeapi.HelmRelease]{Loaded: true, Items: demoHelm(now)})
-			m.Go(ui.PageHelm)
-			m.HelmSearchResults.Set(demoCharts())
-			m.OpenHelmInstall()
+		{"helm-install", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.HelmReleases, ui.Listing[kubeapi.HelmRelease]{Loaded: true, Items: demoHelm(now)})
+			m.Go(uc, ui.PageHelm)
+			uc.Set(m.HelmSearchResults, demoCharts())
+			m.OpenHelmInstall(uc)
 		}},
-		{"helm-install-picked", func(m *ui.Model) {
-			m.HelmReleases.Set(ui.Listing[kubeapi.HelmRelease]{Loaded: true, Items: demoHelm(now)})
-			m.Go(ui.PageHelm)
-			m.HelmSearchResults.Set(demoCharts())
-			m.OpenHelmInstall()
-			m.PickArtifactHubPackage(demoCharts()[1])
+		{"helm-install-picked", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.HelmReleases, ui.Listing[kubeapi.HelmRelease]{Loaded: true, Items: demoHelm(now)})
+			m.Go(uc, ui.PageHelm)
+			uc.Set(m.HelmSearchResults, demoCharts())
+			m.OpenHelmInstall(uc)
+			m.PickArtifactHubPackage(uc, demoCharts()[1])
 		}},
-		{"helm-configure", func(m *ui.Model) {
-			m.HelmReleases.Set(ui.Listing[kubeapi.HelmRelease]{Loaded: true, Items: demoHelm(now)})
-			m.Go(ui.PageHelm)
-			m.OpenHelmUpgrade(demoHelm(now)[0])
+		{"helm-configure", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.HelmReleases, ui.Listing[kubeapi.HelmRelease]{Loaded: true, Items: demoHelm(now)})
+			m.Go(uc, ui.PageHelm)
+			m.OpenHelmUpgrade(uc, demoHelm(now)[0])
 		}},
 		// Snapshots as the list has them: one kept to a CPU profile, which
 		// restores on another computer, and one of this computer's own.
-		{"snapshots-list", func(m *ui.Model) {
-			m.Snapshots.Set([]sandbox.Snapshot{
+		{"snapshots-list", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.Snapshots, []sandbox.Snapshot{
 				{SandboxID: demoIDs[3], Dir: "/Users/me/.gvx/desktop/snapshots/postgres/20261207-101500", Name: "20261207-101500", Time: now.Add(-2 * time.Hour), Size: 412 << 20, CPUProfile: "portable"},
 				{SandboxID: demoIDs[3], Dir: "/Users/me/.gvx/desktop/snapshots/postgres/20261206-183000", Name: "20261206-183000", Time: now.Add(-18 * time.Hour), Size: 398 << 20},
 			})
-			m.SnapshotsLoaded.Set(true)
-			m.Page.Set(ui.PageSnapshots)
+			uc.Set(m.SnapshotsLoaded, true)
+			uc.Set(m.Page, ui.PageSnapshots)
 		}},
 		// What is asked before a snapshot file is imported: a file written
 		// here as an export writes it, of a sandbox that reaches folders,
 		// a variable and flags of the computer.
-		{"snapshot-import-confirm", func(m *ui.Model) {
+		{"snapshot-import-confirm", func(uc ggui.UI, m *ui.Model) {
 			dir, err := os.MkdirTemp("", "gvx-render-snapshot")
 			if err != nil {
 				return
@@ -377,56 +399,60 @@ func renderAll(tmp, out, lang string) error {
 			if err := sandbox.ExportSnapshot(context.Background(), file, head, dir, map[string]string{"pgdata-team": vol}); err != nil {
 				return
 			}
-			m.Engine.Update(func(e ui.Engine) ui.Engine { e.Info.VolumeDir = filepath.Join(dir, "here"); return e })
-			m.Page.Set(ui.PageSnapshots)
-			m.AskImportSnapshot(file)
+			uc.Update(m.Engine, func(e ui.Engine) ui.Engine { e.Info.VolumeDir = filepath.Join(dir, "here"); return e })
+			uc.Set(m.Page, ui.PageSnapshots)
+			m.AskImportSnapshot(uc, file)
 		}},
-		{"snapshots-empty", func(m *ui.Model) {
-			m.Snapshots.Set(nil)
-			m.SnapshotsLoaded.Set(true)
-			m.Page.Set(ui.PageSnapshots)
+		{"snapshots-empty", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.Snapshots, nil)
+			uc.Set(m.SnapshotsLoaded, true)
+			uc.Set(m.Page, ui.PageSnapshots)
 		}},
-		{"settings", func(m *ui.Model) { m.Page.Set(ui.PageSettings) }},
+		{"settings", func(uc ggui.UI, m *ui.Model) { uc.Set(m.Page, ui.PageSettings) }},
 		// What is still experimental, under its own item above Settings.
-		{"labs-whole", func(m *ui.Model) { m.Page.Set(ui.PageLabs) }},
+		{"labs-whole", func(uc ggui.UI, m *ui.Model) { uc.Set(m.Page, ui.PageLabs) }},
 		// The whole page, down to the recipes' settings.
-		{"settings-whole", func(m *ui.Model) { m.Page.Set(ui.PageSettings) }},
+		{"settings-whole", func(uc ggui.UI, m *ui.Model) { uc.Set(m.Page, ui.PageSettings) }},
 		// The other parts of the settings, each under its tab.
-		{"settings-docker", func(m *ui.Model) { m.GoSettings(ui.SettingsDocker) }},
-		{"settings-kube", func(m *ui.Model) { m.GoSettings(ui.SettingsKubernetes) }},
-		{"settings-runtime", func(m *ui.Model) { m.GoSettings(ui.SettingsRuntime) }},
-		{"settings-app", func(m *ui.Model) { m.GoSettings(ui.SettingsAbout) }},
+		{"settings-docker", func(uc ggui.UI, m *ui.Model) { m.GoSettings(uc, ui.SettingsDocker) }},
+		{"settings-kube", func(uc ggui.UI, m *ui.Model) { m.GoSettings(uc, ui.SettingsKubernetes) }},
+		{"settings-runtime", func(uc ggui.UI, m *ui.Model) { m.GoSettings(uc, ui.SettingsRuntime) }},
+		{"settings-app", func(uc ggui.UI, m *ui.Model) { m.GoSettings(uc, ui.SettingsAbout) }},
 		// Labs with its features on: each shows what it is doing under its switch.
-		{"labs-on-whole", func(m *ui.Model) {
-			m.LocalProxy.Set(ui.LocalProxyState{Enabled: true, Running: true, HTTPPort: 18080, HTTPSPort: 18443, CAPath: "/Users/me/Library/Application Support/gvx-desktop/localproxy/ca.crt"})
-			m.MCPServer.Set(ui.MCPServerState{Enabled: true, Running: true, Port: 18787, EndpointURL: "http://127.0.0.1:18787/mcp", CallCount: 4, LastTool: "create_sandbox"})
-			m.Page.Set(ui.PageLabs)
+		{"labs-on-whole", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.LocalProxy, ui.LocalProxyState{Enabled: true, Running: true, HTTPPort: 18080, HTTPSPort: 18443, CAPath: "/Users/me/Library/Application Support/gvx-desktop/localproxy/ca.crt"})
+			uc.Set(m.MCPServer, ui.MCPServerState{Enabled: true, Running: true, Port: 18787, EndpointURL: "http://127.0.0.1:18787/mcp", CallCount: 4, LastTool: "create_sandbox"})
+			uc.Set(m.Page, ui.PageLabs)
 		}},
 		// The extensions that are installed, and the dialog that installs one.
-		{"extensions-whole", func(m *ui.Model) { demoExtensions(m); m.Page.Set(ui.PageExtensions) }},
-		{"extensions-empty", func(m *ui.Model) { m.Page.Set(ui.PageExtensions) }},
-		{"extensions-install", func(m *ui.Model) { demoExtensions(m); m.Page.Set(ui.PageExtensions); m.OpenExtInstall() }},
+		{"extensions-whole", func(uc ggui.UI, m *ui.Model) { demoExtensions(uc, m); uc.Set(m.Page, ui.PageExtensions) }},
+		{"extensions-empty", func(uc ggui.UI, m *ui.Model) { uc.Set(m.Page, ui.PageExtensions) }},
+		{"extensions-install", func(uc ggui.UI, m *ui.Model) {
+			demoExtensions(uc, m)
+			uc.Set(m.Page, ui.PageExtensions)
+			m.OpenExtInstall(uc)
+		}},
 		// Labs with the builder ready.
-		{"labs-sandbox-engine", func(m *ui.Model) {
-			m.BuildxStatus.Set(ui.BuildxStatus{Checked: true, Ready: true, Selected: true})
-			m.Page.Set(ui.PageLabs)
+		{"labs-sandbox-engine", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.BuildxStatus, ui.BuildxStatus{Checked: true, Ready: true, Selected: true})
+			uc.Set(m.Page, ui.PageLabs)
 		}},
 		// Experimental amd64 builder switch on, with VM status, disk size and buildx node.
-		{"labs-amd64-builder", func(m *ui.Model) {
-			m.UpdateSettings(func(s *store.Settings) { s.Amd64Builds = true })
-			m.BuildxStatus.Set(ui.BuildxStatus{Checked: true, Ready: true, Selected: true, Amd64Node: true})
-			m.Amd64State.Set(engine.Amd64State{
+		{"labs-amd64-builder", func(uc ggui.UI, m *ui.Model) {
+			m.UpdateSettings(uc, func(s *store.Settings) { s.Amd64Builds = true })
+			uc.Set(m.BuildxStatus, ui.BuildxStatus{Checked: true, Ready: true, Selected: true, Amd64Node: true})
+			uc.Set(m.Amd64State, engine.Amd64State{
 				Enabled:   true,
 				Status:    engine.BuilderRunning,
 				Assets:    "1",
 				DiskBytes: 1_420_000_000,
 			})
-			m.Page.Set(ui.PageLabs)
+			uc.Set(m.Page, ui.PageLabs)
 		}},
 		// Experimental amd64 builder with Rosetta missing and Install Rosetta offered.
-		{"labs-amd64-requirements", func(m *ui.Model) {
-			m.BuildxStatus.Set(ui.BuildxStatus{Checked: true, Ready: true, Selected: true})
-			m.Amd64Check.Set(ui.Amd64CheckState{
+		{"labs-amd64-requirements", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.BuildxStatus, ui.BuildxStatus{Checked: true, Ready: true, Selected: true})
+			uc.Set(m.Amd64Check, ui.Amd64CheckState{
 				Checked: true,
 				Result: vmhelper.CheckResult{
 					AppleSilicon:   true,
@@ -435,49 +461,52 @@ func renderAll(tmp, out, lang string) error {
 					Rosetta:        vmhelper.RosettaNotInstalled,
 				},
 			})
-			m.Page.Set(ui.PageLabs)
+			uc.Set(m.Page, ui.PageLabs)
 		}},
-		{"settings-source", func(m *ui.Model) {
-			m.UpdateSettings(func(s *store.Settings) {
+		{"settings-source", func(uc ggui.UI, m *ui.Model) {
+			m.UpdateSettings(uc, func(s *store.Settings) {
 				s.UpdateChannel = ui.ChannelSource
 				s.SourceRepo = "ironpark/gvx"
 				s.SourceBranch = "feat/test"
 			})
-			m.Update.Set(ui.Update{Source: true, Repo: "ironpark/gvx", Branch: "feat/test", Commit: "e410633f24cf", Subject: "feat: test branch", Ahead: 2})
-			m.Page.Set(ui.PageSettings)
+			uc.Set(m.Update, ui.Update{Source: true, Repo: "ironpark/gvx", Branch: "feat/test", Commit: "e410633f24cf", Subject: "feat: test branch", Ahead: 2})
+			uc.Set(m.Page, ui.PageSettings)
 		}},
 		// A newer GVX Desktop: the banner offers it, downloading, downloaded,
 		// and the question before the restart that puts it in place.
-		{"dashboard-app-update", func(m *ui.Model) { demoAppUpdate(m, appupdate.Bundle, nil) }},
-		{"dashboard-app-update-downloading", func(m *ui.Model) {
-			demoAppUpdate(m, appupdate.Bundle, func(u *ui.AppUpdate) { u.Downloading, u.Percent = true, 42 })
+		{"dashboard-app-update", func(uc ggui.UI, m *ui.Model) { demoAppUpdate(uc, m, appupdate.Bundle, nil) }},
+		{"dashboard-app-update-downloading", func(uc ggui.UI, m *ui.Model) {
+			demoAppUpdate(uc, m, appupdate.Bundle, func(u *ui.AppUpdate) { u.Downloading, u.Percent = true, 42 })
 		}},
-		{"dashboard-app-update-restart", func(m *ui.Model) {
-			demoAppUpdate(m, appupdate.Bundle, func(u *ui.AppUpdate) { u.Ready = true })
-			m.AskRestartToUpdate()
+		{"dashboard-app-update-restart", func(uc ggui.UI, m *ui.Model) {
+			demoAppUpdate(uc, m, appupdate.Bundle, func(u *ui.AppUpdate) { u.Ready = true })
+			m.AskRestartToUpdate(uc)
 		}},
 		// The settings' group of the app's updates, as each install has it.
-		{"settings-app-update-whole", func(m *ui.Model) {
-			demoAppUpdate(m, appupdate.Bundle, func(u *ui.AppUpdate) { u.Ready = true })
-			m.Page.Set(ui.PageSettings)
+		{"settings-app-update-whole", func(uc ggui.UI, m *ui.Model) {
+			demoAppUpdate(uc, m, appupdate.Bundle, func(u *ui.AppUpdate) { u.Ready = true })
+			uc.Set(m.Page, ui.PageSettings)
 		}},
-		{"settings-app-update-homebrew-whole", func(m *ui.Model) {
-			demoAppUpdate(m, appupdate.Homebrew, nil)
-			m.Page.Set(ui.PageSettings)
+		{"settings-app-update-homebrew-whole", func(uc ggui.UI, m *ui.Model) {
+			demoAppUpdate(uc, m, appupdate.Homebrew, nil)
+			uc.Set(m.Page, ui.PageSettings)
 		}},
-		{"settings-app-update-deb-whole", func(m *ui.Model) {
-			demoAppUpdate(m, appupdate.Deb, nil)
-			m.Page.Set(ui.PageSettings)
+		{"settings-app-update-deb-whole", func(uc ggui.UI, m *ui.Model) {
+			demoAppUpdate(uc, m, appupdate.Deb, nil)
+			uc.Set(m.Page, ui.PageSettings)
 		}},
-		{"settings-app-update-current-whole", func(m *ui.Model) {
-			m.AppUpdate.Set(ui.AppUpdate{Tag: "v0.5.1", Page: appupdate.ReleasesURL, Install: appupdate.Install{Method: appupdate.Bundle}})
-			m.Page.Set(ui.PageSettings)
+		{"settings-app-update-current-whole", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.AppUpdate, ui.AppUpdate{Tag: "v0.5.1", Page: appupdate.ReleasesURL, Install: appupdate.Install{Method: appupdate.Bundle}})
+			uc.Set(m.Page, ui.PageSettings)
 		}},
-		{"editor", func(m *ui.Model) { m.Page.Set(ui.PageSandboxes); m.NewSandbox("postgres:17-alpine") }},
-		{"editor-live", func(m *ui.Model) {
-			m.Page.Set(ui.PageSandboxes)
-			m.EditSandbox(demoIDs[0])
-			m.Draft.Update(func(d ui.Draft) ui.Draft {
+		{"editor", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.Page, ui.PageSandboxes)
+			m.NewSandbox(uc, "postgres:17-alpine")
+		}},
+		{"editor-live", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.Page, ui.PageSandboxes)
+			m.EditSandbox(uc, demoIDs[0])
+			uc.Update(m.Draft, func(d ui.Draft) ui.Draft {
 				d.Memory = "512m"
 				d.CPUs = "2"
 				return d
@@ -485,79 +514,83 @@ func renderAll(tmp, out, lang string) error {
 		}},
 		// The mounts as rows, the form of one, and what a rungvx that
 		// lacks an option says before a start does.
-		{"editor-mounts-whole", func(m *ui.Model) { demoMountsEditor(m) }},
-		{"editor-mount-form-whole", func(m *ui.Model) {
-			demoMountsEditor(m)
-			m.AddMount(sandbox.MountOverlay)
-			m.MountForm.Update(func(f ui.MountForm) ui.MountForm {
+		{"editor-mounts-whole", func(uc ggui.UI, m *ui.Model) { demoMountsEditor(uc, m) }},
+		{"editor-mount-form-whole", func(uc ggui.UI, m *ui.Model) {
+			demoMountsEditor(uc, m)
+			m.AddMount(uc, sandbox.MountOverlay)
+			uc.Update(m.MountForm, func(f ui.MountForm) ui.MountForm {
 				f.Source, f.Target, f.Upper, f.Scratch = "~/project", "/work", "branch", true
 				return f
 			})
 		}},
-		{"editor-mounts-text-whole", func(m *ui.Model) { demoMountsEditor(m); m.MountsAsText.Set(true) }},
-		{"editor-warning", func(m *ui.Model) {
-			m.Page.Set(ui.PageSandboxes)
-			m.NewSandbox("postgres:17-alpine")
-			m.Draft.Update(func(d ui.Draft) ui.Draft { d.Name, d.Umask = "pg-dev", "0002"; return d })
-			m.EditorTouched.Set(true)
+		{"editor-mounts-text-whole", func(uc ggui.UI, m *ui.Model) { demoMountsEditor(uc, m); uc.Set(m.MountsAsText, true) }},
+		{"editor-warning", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.Page, ui.PageSandboxes)
+			m.NewSandbox(uc, "postgres:17-alpine")
+			uc.Update(m.Draft, func(d ui.Draft) ui.Draft { d.Name, d.Umask = "pg-dev", "0002"; return d })
+			uc.Set(m.EditorTouched, true)
 		}},
-		{"pull-search", func(m *ui.Model) {
-			m.Page.Set(ui.PageImages)
-			m.OpenPull("nginx")
-			m.SearchFor.Set("nginx")
-			m.SearchResults.Set(demoSearch())
-			m.SearchTagsOf.Set("nginx")
-			m.SearchTags.Set([]string{"stable-alpine", "mainline-alpine", "alpine", "1.31", "1.31-alpine", "stable", "latest", "bookworm"})
+		{"pull-search", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.Page, ui.PageImages)
+			m.OpenPull(uc, "nginx")
+			uc.Set(m.SearchFor, "nginx")
+			uc.Set(m.SearchResults, demoSearch())
+			uc.Set(m.SearchTagsOf, "nginx")
+			uc.Set(m.SearchTags, []string{"stable-alpine", "mainline-alpine", "alpine", "1.31", "1.31-alpine", "stable", "latest", "bookworm"})
 		}},
-		{"palette", func(m *ui.Model) { m.PaletteOpen.Set(true) }},
-		{"yaml-view", func(m *ui.Model) {
-			m.GoKube(ui.KubeWorkloads)
-			m.YAMLViewTitle.Set("Deployment default/web")
-			m.YAMLViewText.Set(demoManifest)
-			m.YAMLViewOpen.Set(true)
+		{"palette", func(uc ggui.UI, m *ui.Model) { uc.Set(m.PaletteOpen, true) }},
+		{"yaml-view", func(uc ggui.UI, m *ui.Model) {
+			m.GoKube(uc, ui.KubeWorkloads)
+			uc.Set(m.YAMLViewTitle, "Deployment default/web")
+			uc.Set(m.YAMLViewText, demoManifest)
+			uc.Set(m.YAMLViewOpen, true)
 		}},
-		{"yaml-apply", func(m *ui.Model) {
-			m.GoKube(ui.KubeWorkloads)
-			m.OpenApplyYAML()
-			m.ApplyYAMLText.Set(demoManifest)
+		{"yaml-apply", func(uc ggui.UI, m *ui.Model) {
+			m.GoKube(uc, ui.KubeWorkloads)
+			m.OpenApplyYAML(uc)
+			uc.Set(m.ApplyYAMLText, demoManifest)
 		}},
-		{"yaml-apply-empty", func(m *ui.Model) { m.GoKube(ui.KubeWorkloads); m.OpenApplyYAML() }},
-		{"cluster-version", func(m *ui.Model) { demoClusterVersion(m, now, "") }},
-		{"cluster-version-minor", func(m *ui.Model) { demoClusterVersion(m, now, "rancher/k3s:v1.36.7-k3s1") }},
-		{"cluster-version-skip", func(m *ui.Model) { demoClusterVersion(m, now, "rancher/k3s:v1.37.3-k3s1") }},
-		{"cluster-version-older", func(m *ui.Model) { demoClusterVersion(m, now, "rancher/k3s:v1.31.4-k3s1") }},
-		{"cluster-new", func(m *ui.Model) { m.Page.Set(ui.PageKubernetes); demoK3sVersions(m); m.OpenNewCluster() }},
-		{"helm-detail", func(m *ui.Model) { demoHelmDetail(m, now, 0, ui.HelmTabOverview) }},
-		{"helm-detail-resources", func(m *ui.Model) { demoHelmDetail(m, now, 0, ui.HelmTabResources) }},
-		{"helm-detail-values", func(m *ui.Model) { demoHelmDetail(m, now, 0, ui.HelmTabValues) }},
-		{"helm-detail-notes", func(m *ui.Model) { demoHelmDetail(m, now, 0, ui.HelmTabNotes) }},
-		{"helm-detail-failing", func(m *ui.Model) { demoHelmDetail(m, now, 2, -1) }},
-		{"helm-detail-failing-overview", func(m *ui.Model) { demoHelmDetail(m, now, 2, ui.HelmTabOverview) }},
-		{"helm-detail-running", func(m *ui.Model) { demoHelmDetail(m, now, 3, -1) }},
+		{"yaml-apply-empty", func(uc ggui.UI, m *ui.Model) { m.GoKube(uc, ui.KubeWorkloads); m.OpenApplyYAML(uc) }},
+		{"cluster-version", func(uc ggui.UI, m *ui.Model) { demoClusterVersion(uc, m, now, "") }},
+		{"cluster-version-minor", func(uc ggui.UI, m *ui.Model) { demoClusterVersion(uc, m, now, "rancher/k3s:v1.36.7-k3s1") }},
+		{"cluster-version-skip", func(uc ggui.UI, m *ui.Model) { demoClusterVersion(uc, m, now, "rancher/k3s:v1.37.3-k3s1") }},
+		{"cluster-version-older", func(uc ggui.UI, m *ui.Model) { demoClusterVersion(uc, m, now, "rancher/k3s:v1.31.4-k3s1") }},
+		{"cluster-new", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.Page, ui.PageKubernetes)
+			demoK3sVersions(uc, m)
+			m.OpenNewCluster(uc)
+		}},
+		{"helm-detail", func(uc ggui.UI, m *ui.Model) { demoHelmDetail(uc, m, now, 0, ui.HelmTabOverview) }},
+		{"helm-detail-resources", func(uc ggui.UI, m *ui.Model) { demoHelmDetail(uc, m, now, 0, ui.HelmTabResources) }},
+		{"helm-detail-values", func(uc ggui.UI, m *ui.Model) { demoHelmDetail(uc, m, now, 0, ui.HelmTabValues) }},
+		{"helm-detail-notes", func(uc ggui.UI, m *ui.Model) { demoHelmDetail(uc, m, now, 0, ui.HelmTabNotes) }},
+		{"helm-detail-failing", func(uc ggui.UI, m *ui.Model) { demoHelmDetail(uc, m, now, 2, -1) }},
+		{"helm-detail-failing-overview", func(uc ggui.UI, m *ui.Model) { demoHelmDetail(uc, m, now, 2, ui.HelmTabOverview) }},
+		{"helm-detail-running", func(uc ggui.UI, m *ui.Model) { demoHelmDetail(uc, m, now, 3, -1) }},
 		// An install whose chart asks for a value: what it asks for, and
 		// the values with it added to fill in.
-		{"helm-detail-needs-value", func(m *ui.Model) { demoHelmNeedsValue(m, now) }},
-		{"helm-fix-values", func(m *ui.Model) {
-			demoHelmNeedsValue(m, now)
-			rel := demoHelmDetailRelease(m, 2)
-			m.FixHelmValues(rel, []string{"issuer.email"})
+		{"helm-detail-needs-value", func(uc ggui.UI, m *ui.Model) { demoHelmNeedsValue(uc, m, now) }},
+		{"helm-fix-values", func(uc ggui.UI, m *ui.Model) {
+			demoHelmNeedsValue(uc, m, now)
+			rel := demoHelmDetailRelease(uc, m, 2)
+			m.FixHelmValues(uc, rel, []string{"issuer.email"})
 		}},
 		// Installing a chart that would not render: what it needs, before
 		// anything is installed.
-		{"helm-install-refused", func(m *ui.Model) {
-			m.HelmReleases.Set(ui.Listing[kubeapi.HelmRelease]{Loaded: true, Items: demoHelm(now)})
-			m.Go(ui.PageHelm)
-			m.HelmSearchResults.Set(demoCharts())
-			m.OpenHelmInstall()
-			m.PickArtifactHubPackage(demoCharts()[1])
-			m.HelmCheckErr.Set("execution error at (platform-suite/charts/issuer/templates/configmap.yaml:21:8): You must provide an email to associate with your TLS certificates. Please set issuer.email")
+		{"helm-install-refused", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.HelmReleases, ui.Listing[kubeapi.HelmRelease]{Loaded: true, Items: demoHelm(now)})
+			m.Go(uc, ui.PageHelm)
+			uc.Set(m.HelmSearchResults, demoCharts())
+			m.OpenHelmInstall(uc)
+			m.PickArtifactHubPackage(uc, demoCharts()[1])
+			uc.Set(m.HelmCheckErr, "execution error at (platform-suite/charts/issuer/templates/configmap.yaml:21:8): You must provide an email to associate with your TLS certificates. Please set issuer.email")
 		}},
-		{"helm-install-by-hand", func(m *ui.Model) {
-			m.HelmReleases.Set(ui.Listing[kubeapi.HelmRelease]{Loaded: true, Items: demoHelm(now)})
-			m.Go(ui.PageHelm)
-			m.HelmSearchResults.Set(demoCharts())
-			m.OpenHelmInstall()
-			m.HelmSettingsStep()
+		{"helm-install-by-hand", func(uc ggui.UI, m *ui.Model) {
+			uc.Set(m.HelmReleases, ui.Listing[kubeapi.HelmRelease]{Loaded: true, Items: demoHelm(now)})
+			m.Go(uc, ui.PageHelm)
+			uc.Set(m.HelmSearchResults, demoCharts())
+			m.OpenHelmInstall(uc)
+			m.HelmSettingsStep(uc)
 		}},
 	}
 	// A view of an extension, with a tree the app itself builds, and one
@@ -565,10 +598,10 @@ func renderAll(tmp, out, lang string) error {
 	// extension's own tests wrote out of its screens, to look at them as
 	// the app draws them.
 	extView := func(name string, tree *uiblock.Node) shot {
-		return shot{name, func(m *ui.Model) {
-			demoExtensions(m)
-			m.ShowExtensionTree("ci-runner", "main", tree)
-			m.Go(ui.ExtensionPage("ci-runner", "main"))
+		return shot{name, func(u ggui.UI, m *ui.Model) {
+			demoExtensions(u, m)
+			m.ShowExtensionTree(u, "ci-runner", "main", tree)
+			m.Go(u, ui.ExtensionPage("ci-runner", "main"))
 		}}
 	}
 	shots = append(shots, extView("ext-view", demoExtTree()))
@@ -623,8 +656,13 @@ func renderAll(tmp, out, lang string) error {
 			_ = st.SaveSettings(set)
 
 			var m *ui.Model
+			darkTheme, lightTheme := ui.Themes()
+			look := lightTheme
+			if dark {
+				look = darkTheme
+			}
 			p := ggui.ProbeBuilder(func() ggui.Widget {
-				return ggui.Provide(ggui.ReducedMotionKey, true, ui.Build(m))
+				return uitheme.ProvideStatic(look, ggui.Provide(ggui.ReducedMotionKey, true, ui.Build(m)))
 			}, ggui.Sz(w, h))
 			p.Setup(func() {
 				// A probe has no system fonts: without a mono font of its
@@ -633,12 +671,10 @@ func renderAll(tmp, out, lang string) error {
 				m = ui.NewModel(st, dir)
 				m.Offline = true
 				m.Attach(p)
-				demoState(m, now)
-				darkTheme, lightTheme := ui.Themes()
-				uitheme.Bind(ggui.Const(dark), darkTheme, lightTheme)
+				ggui.RunAction(func(u ggui.UI) { demoState(u, m, now) })
 			})
 			p.Frame()
-			s.setup(m)
+			p.Do(func(u ggui.UI) { s.setup(u, m) })
 			for range 6 {
 				p.Frame()
 				now = now.Add(200 * time.Millisecond)
@@ -647,7 +683,7 @@ func renderAll(tmp, out, lang string) error {
 				}
 			}
 			img := ggfx.NewImage(w, h)
-			img.Fill(ggui.Untrack(uitheme.Use).Bg)
+			img.Fill(look.Bg)
 			p.Draw(img)
 			err := savePNG(filepath.Join(out, fmt.Sprintf("%s-%s.png", mode, s.name)), img)
 			img.Deallocate()
@@ -662,7 +698,7 @@ func renderAll(tmp, out, lang string) error {
 
 // demoAppUpdate has GVX Desktop 0.6.0 out, for the app installed by
 // method, as change has the update.
-func demoAppUpdate(m *ui.Model, method appupdate.Method, change func(*ui.AppUpdate)) {
+func demoAppUpdate(uc ggui.UI, m *ui.Model, method appupdate.Method, change func(*ui.AppUpdate)) {
 	const page = appupdate.ReleasesURL + "/tag/v0.6.0"
 	u := ui.AppUpdate{Tag: "v0.6.0", Page: page, Install: appupdate.Install{Method: method, Path: "/Applications/GVX Desktop.app"}}
 	switch method {
@@ -676,7 +712,7 @@ func demoAppUpdate(m *ui.Model, method appupdate.Method, change func(*ui.AppUpda
 	if change != nil {
 		change(&u)
 	}
-	m.AppUpdate.Set(u)
+	uc.Set(m.AppUpdate, u)
 }
 
 var demoIDs = []string{"a1b2c3d4", "d0c4e7f1", "c8s9k3e2", "f00dfeed", "e9r5b001"}
@@ -704,8 +740,8 @@ func demoSpecs() []sandbox.Spec {
 }
 
 // demoNodes grows the demo cluster by two agents.
-func demoNodes(m *ui.Model, now time.Time) {
-	specs := slices.Clone(ggui.Peek(m.Specs))
+func demoNodes(u ggui.UI, m *ui.Model, now time.Time) {
+	specs := slices.Clone(u.Peek(m.Specs))
 	var server sandbox.Spec
 	for i, s := range specs {
 		if s.Recipe == recipes.Kubernetes {
@@ -716,11 +752,11 @@ func demoNodes(m *ui.Model, now time.Time) {
 	a1 := recipes.KubernetesAgentNode(server, 1, "K10demo::server:demo")
 	a2 := recipes.KubernetesAgentNode(server, 2, "K10demo::server:demo")
 	a1.ID, a2.ID = "a9e47001", "a9e47002"
-	m.Specs.Set(append(specs, a1, a2))
-	states := maps.Clone(ggui.Peek(m.States))
+	u.Set(m.Specs, append(specs, a1, a2))
+	states := maps.Clone(u.Peek(m.States))
 	states[a1.ID] = sandbox.State{Status: sandbox.Running, PID: 41510, StartedAt: now.Add(-2 * time.Hour), Platform: "hvf", Control: true}
 	states[a2.ID] = sandbox.State{Status: sandbox.Running, PID: 41633, StartedAt: now.Add(-20 * time.Second), Platform: "hvf", Control: true}
-	m.States.Set(states)
+	u.Set(m.States, states)
 	node := func(name string, ready, server bool) kubeapi.Node {
 		var n kubeapi.Node
 		n.Metadata.Name = name
@@ -735,15 +771,16 @@ func demoNodes(m *ui.Model, now time.Time) {
 		n.Status.NodeInfo.KubeletVersion = strings.Replace(recipes.K3sTagOf(demoK3sImage), "-", "+", 1)
 		return n
 	}
-	m.KubeNodes.Set([]kubeapi.Node{node("k3s", true, true), node(a1.Name, true, false)})
+	u.Set(m.KubeNodes, []kubeapi.Node{node("k3s", true, true), node(a1.Name, true, false)})
 }
 
-func demoState(m *ui.Model, now time.Time) {
-	m.SetBuilds(demoBuilds(now))
+func demoState(u ggui.UI, m *ui.Model, now time.Time) {
+	builds, details := demoBuilds(now)
+	m.SetBuilds(u, builds, details)
 	// The uptimes read the model's clock, which starts at the real time.
-	m.Now.Set(now)
-	m.Update.Set(ui.Update{Tag: "v0.34.10002026113000", Page: rungv.ReleasesURL})
-	m.Engine.Set(ui.Engine{
+	u.Set(m.Now, now)
+	u.Set(m.Update, ui.Update{Tag: "v0.34.10002026113000", Page: rungv.ReleasesURL})
+	u.Set(m.Engine, ui.Engine{
 		Path:    "/Users/me/.gvx/bin/rungvx",
 		Version: rungv.Version{Version: "v0.33.10002026113000", Commit: "a9bfd06", Go: "go1.27.4 darwin/arm64"},
 		Info: rungv.Info{OS: "darwin", Architecture: "arm64", NumCPU: 10, DefaultBackend: "hvf",
@@ -752,8 +789,8 @@ func demoState(m *ui.Model, now time.Time) {
 			Images: 5, Volumes: 3},
 		Checked: true,
 	})
-	m.RungvFeatures.Set(rungv.Features{Control: true})
-	m.States.Set(map[string]sandbox.State{
+	u.Set(m.RungvFeatures, rungv.Features{Control: true})
+	u.Set(m.States, map[string]sandbox.State{
 		demoIDs[0]: {Status: sandbox.Running, PID: 41234, StartedAt: now.Add(-42 * time.Minute), Platform: "hvf", Control: true,
 			Ports: []sandbox.PublishedPort{{Host: "127.0.0.1:8080", Guest: 80, Proto: "tcp"}}},
 		demoIDs[1]: {Status: sandbox.Running, PID: 41301, StartedAt: now.Add(-3*time.Hour - 12*time.Minute), Platform: "hvf", Control: true,
@@ -766,7 +803,7 @@ func demoState(m *ui.Model, now time.Time) {
 			Error:  "rungvx run: listen tcp 127.0.0.1:5432: bind: address already in use",
 			Advice: rungv.Diagnose("address already in use", 1)},
 	})
-	m.Select(demoIDs[0])
+	m.Select(u, demoIDs[0])
 	logs := []string{
 		"/docker-entrypoint.sh: Configuration complete; ready for start up",
 		"2026/11/16 06:24:33 [notice] 1#1: using the \"epoll\" event method",
@@ -788,29 +825,29 @@ func demoState(m *ui.Model, now time.Time) {
 	for _, l := range logs {
 		add(sandbox.Stdout, l)
 	}
-	m.Logs.Set(lines)
+	u.Set(m.Logs, lines)
 
-	m.Images.Set(ui.Listing[rungv.Image]{Loaded: true, Items: []rungv.Image{
+	u.Set(m.Images, ui.Listing[rungv.Image]{Loaded: true, Items: []rungv.Image{
 		{Repository: "nginx", Tag: "alpine", ID: "4a3c0f9e2b11", CreatedSince: "2 weeks ago", Size: "21.4MB"},
 		{Repository: "nats", Tag: "2-alpine", ID: "9b2e77d1c0aa", CreatedSince: "5 days ago", Size: "18.6MB"},
 		{Repository: recipes.K3sImageRepo, Tag: recipes.K3sTagOf(demoK3sImage), ID: "e81f3a5c9d02", CreatedSince: "6 months ago", Size: "71.2MB"},
 		{Repository: "postgres", Tag: "17-alpine", ID: "1d0c9a8b7e66", CreatedSince: "3 weeks ago", Size: "104MB"},
 		{Repository: "alpine", Tag: "3.20", ID: "ab3fe4defd29", CreatedSince: "7 months ago", Size: "9.155MB"},
 	}})
-	m.Volumes.Set(ui.Listing[rungv.Volume]{Loaded: true, Items: []rungv.Volume{
+	u.Set(m.Volumes, ui.Listing[rungv.Volume]{Loaded: true, Items: []rungv.Volume{
 		{Name: "gvx-docker", Driver: "ext4lite", Size: "1.82GB", InUse: true, CreatedAt: "2026-11-10 10:00:00 +0900 KST", Mountpoint: "/Users/me/Library/Application Support/gvx/volumes/gvx-docker.ext4"},
 		{Name: "k3s", Driver: "ext4lite", Size: "412MB", InUse: true, CreatedAt: "2026-11-10 11:00:00 +0900 KST"},
 		{Name: "pgdata", Driver: "ext4lite", Size: "64MB", CreatedAt: "2026-11-12 09:30:00 +0900 KST"},
 	}})
-	m.Disk.Set([]rungv.DiskUsage{
+	u.Set(m.Disk, []rungv.DiskUsage{
 		{Type: "Images", TotalCount: 5, Active: 3, Size: "348MB", Reclaimable: "113MB"},
 		{Type: "Local Volumes", TotalCount: 3, Active: 2, Size: "2.30GB", Reclaimable: "64MB"},
 	})
 	// docker has the gvx context and uses another; kubectl has not been set
 	// up for the cluster.
-	m.DockerLink.State.Set(ui.CLIContext{Checked: true, CLI: "/opt/homebrew/bin/docker", Exists: true, Host: m.DockerHost(),
+	u.Set(m.DockerLink.State, ui.CLIContext{Checked: true, CLI: "/opt/homebrew/bin/docker", Exists: true, Host: m.DockerHost(),
 		Current: "desktop-linux", Contexts: []string{"default", "desktop-linux", ui.DockerContextName}})
-	m.BundledDocker.Set(ui.BundledDockerState{
+	u.Set(m.BundledDocker, ui.BundledDockerState{
 		Available:  true,
 		HasBuildx:  true,
 		HasCompose: true,
@@ -820,9 +857,9 @@ func demoState(m *ui.Model, now time.Time) {
 		Profile:    demoHome + "/.zshrc",
 		InPATH:     false,
 	})
-	m.KubeLink.State.Set(ui.CLIContext{Checked: true, CLI: "/opt/homebrew/bin/kubectl", Current: "kind-dev", Contexts: []string{"kind-dev"}})
-	m.DockerVersion.Set(dockerapi.Version{Version: "29.9.3", APIVersion: "1.56", OS: "linux", Arch: "arm64", KernelVersion: "4.19.0-gvisor"})
-	m.Amd64Check.Set(ui.Amd64CheckState{
+	u.Set(m.KubeLink.State, ui.CLIContext{Checked: true, CLI: "/opt/homebrew/bin/kubectl", Current: "kind-dev", Contexts: []string{"kind-dev"}})
+	u.Set(m.DockerVersion, dockerapi.Version{Version: "29.9.3", APIVersion: "1.56", OS: "linux", Arch: "arm64", KernelVersion: "4.19.0-gvisor"})
+	u.Set(m.Amd64Check, ui.Amd64CheckState{
 		Checked: true,
 		Result: vmhelper.CheckResult{
 			AppleSilicon:   true,
@@ -831,17 +868,17 @@ func demoState(m *ui.Model, now time.Time) {
 			Rosetta:        vmhelper.RosettaInstalled,
 		},
 	})
-	m.DockerContainers.Set(ui.Listing[dockerapi.Container]{Loaded: true, Items: demoContainers()})
-	m.DockerImages.Set(ui.Listing[dockerapi.Image]{Loaded: true, Items: demoDockerImages(now)})
-	m.DockerNetworks.Set(ui.Listing[dockerapi.Network]{Loaded: true, Items: demoNetworks()})
-	m.ContainerLogs.Set(demoContainerLogs(now))
-	m.KubeconfigReady.Set(true)
-	m.Pods.Set(ui.Listing[kubeapi.Pod]{Loaded: true, Items: demoPods(now)})
-	m.Workloads.Set(ui.Listing[kubeapi.Workload]{Loaded: true, Items: demoWorkloads(now)})
-	m.Services.Set(ui.Listing[kubeapi.Service]{Loaded: true, Items: demoServices(now)})
-	m.SelectPod("default/web-7d4b9c8f6d-2m9qz")
-	m.PodLogs.Set(demoPodLogs(now))
-	demoUsage(m)
+	u.Set(m.DockerContainers, ui.Listing[dockerapi.Container]{Loaded: true, Items: demoContainers()})
+	u.Set(m.DockerImages, ui.Listing[dockerapi.Image]{Loaded: true, Items: demoDockerImages(now)})
+	u.Set(m.DockerNetworks, ui.Listing[dockerapi.Network]{Loaded: true, Items: demoNetworks()})
+	u.Set(m.ContainerLogs, demoContainerLogs(now))
+	u.Set(m.KubeconfigReady, true)
+	u.Set(m.Pods, ui.Listing[kubeapi.Pod]{Loaded: true, Items: demoPods(now)})
+	u.Set(m.Workloads, ui.Listing[kubeapi.Workload]{Loaded: true, Items: demoWorkloads(now)})
+	u.Set(m.Services, ui.Listing[kubeapi.Service]{Loaded: true, Items: demoServices(now)})
+	m.SelectPod(u, "default/web-7d4b9c8f6d-2m9qz")
+	u.Set(m.PodLogs, demoPodLogs(now))
+	demoUsage(u, m)
 }
 
 // demoSamples is how many samples the demo's usage history holds: five
@@ -888,16 +925,16 @@ func demoUsed(i int) (sandboxes, containers map[string]ui.Usage) {
 // demoUsage is what the demo's running sandboxes, containers and pods use,
 // as the pages sample it while they show them. api's pod crashes, so
 // metrics-server has no sample of it.
-func demoUsage(m *ui.Model) {
+func demoUsage(uc ggui.UI, m *ui.Model) {
 	const mib = 1 << 20
 	sandboxes, containers := demoUsed(demoSamples - 1)
-	m.SandboxUsage.Set(sandboxes)
-	m.ContainerUsage.Set(containers)
+	uc.Set(m.SandboxUsage, sandboxes)
+	uc.Set(m.ContainerUsage, containers)
 	// Five minutes of it, for the charts, up to the model's clock.
-	m.SetUsageHistory(ggui.Peek(m.Now), demoSamples, demoUsed)
+	m.SetUsageHistory(uc, uc.Peek(m.Now), demoSamples, demoUsed)
 	// What the web sandbox's firewall holds, the names the local proxy
 	// answers to, and the port postgres could not have.
-	m.NATPolicies.Set(map[string]ui.NATPolicyView{demoIDs[0]: {Loaded: true, PID: 41234,
+	uc.Set(m.NATPolicies, map[string]ui.NATPolicyView{demoIDs[0]: {Loaded: true, PID: 41234,
 		Egress: ui.NATDirection{Default: "deny", Rules: []ui.NATRule{
 			{Action: "allow", CIDR: "10.0.2.2/32", Protocol: "tcp", Ports: "5432"},
 			{Action: "allow", CIDR: "0.0.0.0/0", Protocol: "tcp", Ports: "443"},
@@ -905,11 +942,11 @@ func demoUsage(m *ui.Model) {
 		}},
 		Ingress: ui.NATDirection{Default: "allow"},
 	}})
-	m.LocalRoutes.Set([]localproxy.Route{
+	uc.Set(m.LocalRoutes, []localproxy.Route{
 		{Host: "web.localhost", Target: "127.0.0.1:8080", Kind: "sandbox", Name: "web"},
 		{Host: "shop.localhost", Target: "127.0.0.1:9000", Kind: "container", Name: "shop-web-1"},
 	})
-	m.PortConflicts.Set([]ui.PortConflict{{At: ggui.Peek(m.Now).Add(-5 * time.Minute), Sandbox: demoIDs[3], Name: "postgres", Port: "127.0.0.1:5432"}})
+	uc.Set(m.PortConflicts, []ui.PortConflict{{At: uc.Peek(m.Now).Add(-5 * time.Minute), Sandbox: demoIDs[3], Name: "postgres", Port: "127.0.0.1:5432"}})
 	use := func(milli float64, mem int64) kubeapi.Usage { return kubeapi.Usage{MilliCPU: milli, Memory: mem * mib} }
 	pod := func(ctrs ...any) ui.PodUse {
 		u := ui.PodUse{Containers: map[string]kubeapi.Usage{}}
@@ -920,7 +957,7 @@ func demoUsage(m *ui.Model) {
 		}
 		return u
 	}
-	m.PodUsage.Set(map[string]ui.PodUse{
+	uc.Set(m.PodUsage, map[string]ui.PodUse{
 		"default/web-7d4b9c8f6d-2m9qz":                        pod("web", use(2, 6), "exporter", use(1, 10)),
 		"default/web-7d4b9c8f6d-hv5tc":                        pod("web", use(1, 5), "exporter", use(1, 9)),
 		"shop/redis-0":                                        pod("redis", use(3, 8)),
@@ -932,31 +969,31 @@ func demoUsage(m *ui.Model) {
 
 // demoCharted has the Overview hold a memory chart and one of the
 // network next to the CPU chart it starts with, and the connection map.
-func demoCharted(m *ui.Model) {
-	m.EditOverview()
-	m.AddTile(ui.TileGraph)
-	m.SetTileOption(ui.TileGraph+"#1", "metric", ui.MetricMemory)
-	m.SetTileOption(ui.TileGraph+"#1", "style", ui.ChartLine)
-	m.AddTile(ui.TileGraph)
-	m.SetTileOption(ui.TileGraph+"#2", "metric", ui.MetricNetwork)
-	m.ToggleTile(ui.TileMap)
-	m.DoneOverview()
+func demoCharted(u ggui.UI, m *ui.Model) {
+	m.EditOverview(u)
+	m.AddTile(u, ui.TileGraph)
+	m.SetTileOption(u, ui.TileGraph+"#1", "metric", ui.MetricMemory)
+	m.SetTileOption(u, ui.TileGraph+"#1", "style", ui.ChartLine)
+	m.AddTile(u, ui.TileGraph)
+	m.SetTileOption(u, ui.TileGraph+"#2", "metric", ui.MetricNetwork)
+	m.ToggleTile(u, ui.TileMap)
+	m.DoneOverview(u)
 }
 
 // stopCluster stops the demo's k3s cluster, as its sandbox and the model
 // would tell it.
 // onlySystem leaves the demo cluster what k3s itself runs in it.
-func onlySystem(m *ui.Model) {
+func onlySystem(u ggui.UI, m *ui.Model) {
 	system := func(ns string) bool { return strings.HasPrefix(ns, "kube-") }
-	pods := ggui.Peek(m.Pods)
+	pods := u.Peek(m.Pods)
 	pods.Items = slices.DeleteFunc(slices.Clone(pods.Items), func(p kubeapi.Pod) bool { return !system(p.Namespace()) })
-	m.Pods.Set(pods)
-	wl := ggui.Peek(m.Workloads)
+	u.Set(m.Pods, pods)
+	wl := u.Peek(m.Workloads)
 	wl.Items = slices.DeleteFunc(slices.Clone(wl.Items), func(w kubeapi.Workload) bool { return !system(w.Namespace()) })
-	m.Workloads.Set(wl)
-	sv := ggui.Peek(m.Services)
+	u.Set(m.Workloads, wl)
+	sv := u.Peek(m.Services)
 	sv.Items = slices.DeleteFunc(slices.Clone(sv.Items), func(s kubeapi.Service) bool { return !system(s.Namespace()) })
-	m.Services.Set(sv)
+	u.Set(m.Services, sv)
 }
 
 // demoHelm are the demo cluster's releases: one of the user's, and the
@@ -1013,8 +1050,8 @@ func demoExtTree() *uiblock.Node {
 	return tree.Root
 }
 
-func demoExtensions(m *ui.Model) {
-	m.Extensions.Set([]ext.ExtensionInfo{
+func demoExtensions(u ggui.UI, m *ui.Model) {
+	u.Set(m.Extensions, []ext.ExtensionInfo{
 		{
 			ID: "ci-runner", Name: "CI Runner", Version: "0.3.0", Publisher: "example", Icon: "workflow",
 			Description: "Runs CI workflows on this computer in sandboxes of their own.",
@@ -1049,23 +1086,23 @@ func demoExtensions(m *ui.Model) {
 const demoK3sImage = "rancher/k3s:v1.35.11-k3s1"
 
 // demoK3sVersions are the releases the version pickers offer in the demo.
-func demoK3sVersions(m *ui.Model) {
+func demoK3sVersions(u ggui.UI, m *ui.Model) {
 	var vs []recipes.K3sVersion
 	for _, t := range []string{"v1.37.3-k3s1", "v1.36.7-k3s1", "v1.35.11-k3s1", "v1.34.13-k3s1", "v1.33.1-k3s1", "v1.32.9-k3s1", "v1.31.4-k3s1"} {
 		vs = append(vs, recipes.K3sVersion{Label: t, Image: recipes.K3sImageRepo + ":" + t})
 	}
-	m.K3sVersions.Set(vs)
+	u.Set(m.K3sVersions, vs)
 }
 
 // demoClusterVersion opens the dialog that changes the cluster's version,
 // with the image to picked in it.
-func demoClusterVersion(m *ui.Model, now time.Time, to string) {
-	demoNodes(m, now)
-	demoK3sVersions(m)
-	m.Page.Set(ui.PageKubernetes)
-	m.OpenClusterVersion()
+func demoClusterVersion(u ggui.UI, m *ui.Model, now time.Time, to string) {
+	demoNodes(u, m, now)
+	demoK3sVersions(u, m)
+	u.Set(m.Page, ui.PageKubernetes)
+	m.OpenClusterVersion(u)
 	if to != "" {
-		m.PickClusterVersion(to)
+		m.PickClusterVersion(u, to)
 	}
 }
 
@@ -1074,15 +1111,15 @@ func demoClusterVersion(m *ui.Model, now time.Time, to string) {
 // cluster too old for its chart, and one that runs. tab is the tab to
 // show, or -1 for the one the release opens on.
 // demoHelmDetailRelease is one of the releases demoHelmDetail lists.
-func demoHelmDetailRelease(m *ui.Model, which int) kubeapi.HelmRelease {
-	return ggui.Peek(m.HelmReleases).Items[which]
+func demoHelmDetailRelease(u ggui.UI, m *ui.Model, which int) kubeapi.HelmRelease {
+	return u.Peek(m.HelmReleases).Items[which]
 }
 
 // demoHelmNeedsValue is a release whose chart will not render without a
 // value, as helm says it.
-func demoHelmNeedsValue(m *ui.Model, now time.Time) {
-	demoHelmDetail(m, now, 2, -1)
-	rel := demoHelmDetailRelease(m, 2)
+func demoHelmNeedsValue(u ggui.UI, m *ui.Model, now time.Time) {
+	demoHelmDetail(u, m, now, 2, -1)
+	rel := demoHelmDetailRelease(u, m, 2)
 	text := []string{
 		"+ helm repo add platform https://charts.example.com",
 		`"platform" has been added to your repositories`,
@@ -1095,17 +1132,17 @@ func demoHelmNeedsValue(m *ui.Model, now time.Time) {
 	for i, t := range text {
 		out[i] = sandbox.LogLine{Seq: int64(i + 1), Time: now.Add(time.Duration(i-len(text)) * 400 * time.Millisecond), Text: t}
 	}
-	m.HelmLog.Set(ui.ContainerLogs{ID: rel.Key(), Loaded: true, Lines: out})
+	u.Set(m.HelmLog, ui.ContainerLogs{ID: rel.Key(), Loaded: true, Lines: out})
 }
 
-func demoHelmDetail(m *ui.Model, now time.Time, which, tab int) {
+func demoHelmDetail(u ggui.UI, m *ui.Model, now time.Time, which, tab int) {
 	rels := append(demoHelm(now),
 		kubeapi.HelmRelease{Name: "platform", Namespace: "default", ChartNamespace: "kube-system", Repo: "https://charts.example.com", Chart: "platform-suite",
 			Version: "10.6.3", Status: "installing", JobName: "helm-install-platform", ManagedByK3s: true, Created: now.Add(-14 * time.Minute)},
 		kubeapi.HelmRelease{Name: "search", Namespace: "shop", ChartNamespace: "kube-system", Repo: "https://charts.example.com", Chart: "search",
 			Version: "3.2.0", Status: "installing", JobName: "helm-install-search", ManagedByK3s: true, Created: now.Add(-40 * time.Second)},
 	)
-	m.HelmReleases.Set(ui.Listing[kubeapi.HelmRelease]{Loaded: true, Items: rels})
+	u.Set(m.HelmReleases, ui.Listing[kubeapi.HelmRelease]{Loaded: true, Items: rels})
 	job := func(name string, st kubeapi.ContainerStatus, phase string) kubeapi.Pod {
 		st.Name = "helm"
 		return kubeapi.Pod{
@@ -1115,7 +1152,7 @@ func demoHelmDetail(m *ui.Model, now time.Time, which, tab int) {
 			Status: kubeapi.PodStatus{Phase: phase, Containers: []kubeapi.ContainerStatus{st}},
 		}
 	}
-	pods := ggui.Peek(m.Pods)
+	pods := u.Peek(m.Pods)
 	pods.Loaded = true
 	pods.Items = append(slices.Clone(pods.Items),
 		job("helm-install-platform", kubeapi.ContainerStatus{Restarts: 6,
@@ -1123,12 +1160,12 @@ func demoHelmDetail(m *ui.Model, now time.Time, which, tab int) {
 			Last:  kubeapi.ContainerState{Terminated: &kubeapi.Terminated{ExitCode: 1, Reason: "Error"}}}, "Running"),
 		job("helm-install-search", kubeapi.ContainerStatus{State: kubeapi.ContainerState{Running: &kubeapi.Running{Started: now.Add(-30 * time.Second)}}}, "Running"),
 	)
-	m.Pods.Set(pods)
-	demoNodes(m, now)
+	u.Set(m.Pods, pods)
+	demoNodes(u, m, now)
 	rel := rels[which]
-	m.OpenHelmRelease(rel)
+	m.OpenHelmRelease(u, rel)
 	if tab >= 0 {
-		m.HelmTab.Set(tab)
+		u.Set(m.HelmTab, tab)
 	}
 	lines := func(text ...string) []sandbox.LogLine {
 		out := make([]sandbox.LogLine, len(text))
@@ -1139,7 +1176,7 @@ func demoHelmDetail(m *ui.Model, now time.Time, which, tab int) {
 	}
 	switch rel.Name {
 	case "redis":
-		m.HelmDetail.Set(ui.HelmDetailState{Key: rel.Key(), Loaded: true, Detail: kubeapi.HelmDetail{
+		u.Set(m.HelmDetail, ui.HelmDetailState{Key: rel.Key(), Loaded: true, Detail: kubeapi.HelmDetail{
 			Found: true, Name: "redis", Namespace: "shop", Revision: 2, Status: "deployed", Description: "Upgrade complete",
 			FirstDeployed: now.Add(-26 * time.Hour), LastDeployed: now.Add(-2 * time.Hour),
 			Chart: "redis", ChartVersion: "20.6.1", AppVersion: "7.4.1", ChartDescription: "An in-memory data store, used as a database, a cache and a message broker.",
@@ -1156,8 +1193,8 @@ func demoHelmDetail(m *ui.Model, now time.Time, which, tab int) {
 			History: []kubeapi.HelmRevision{{Revision: 2, Status: "deployed"}, {Revision: 1, Status: "superseded"}},
 		}})
 	case "platform":
-		m.HelmDetail.Set(ui.HelmDetailState{Key: rel.Key(), Loaded: true, Detail: kubeapi.HelmDetail{Name: "platform", Namespace: "default"}})
-		m.HelmLog.Set(ui.ContainerLogs{ID: rel.Key(), Loaded: true, Lines: lines(
+		u.Set(m.HelmDetail, ui.HelmDetailState{Key: rel.Key(), Loaded: true, Detail: kubeapi.HelmDetail{Name: "platform", Namespace: "default"}})
+		u.Set(m.HelmLog, ui.ContainerLogs{ID: rel.Key(), Loaded: true, Lines: lines(
 			"+ helm repo add platform https://charts.example.com",
 			`"platform" has been added to your repositories`,
 			"+ helm repo update --fail-on-repo-update-fail",
@@ -1170,8 +1207,8 @@ func demoHelmDetail(m *ui.Model, now time.Time, which, tab int) {
 			`	* customresourcedefinitions.apiextensions.k8s.io "routes.gateway.example.io" already exists`,
 		)})
 	case "search":
-		m.HelmDetail.Set(ui.HelmDetailState{Key: rel.Key(), Loaded: true, Detail: kubeapi.HelmDetail{Name: "search", Namespace: "shop"}})
-		m.HelmLog.Set(ui.ContainerLogs{ID: rel.Key(), Loaded: true, Lines: lines(
+		u.Set(m.HelmDetail, ui.HelmDetailState{Key: rel.Key(), Loaded: true, Detail: kubeapi.HelmDetail{Name: "search", Namespace: "shop"}})
+		u.Set(m.HelmLog, ui.ContainerLogs{ID: rel.Key(), Loaded: true, Lines: lines(
 			"+ helm repo add search https://charts.example.com",
 			`"search" has been added to your repositories`,
 			"+ helm repo update --fail-on-repo-update-fail",
@@ -1197,14 +1234,14 @@ func demoCharts() []artifacthub.Package {
 	}
 }
 
-func stopCluster(m *ui.Model) {
-	states := maps.Clone(ggui.Peek(m.States))
-	states[demoIDs[2]] = sandbox.State{Status: sandbox.Stopped, ExitedAt: ggui.Peek(m.Now).Add(-time.Minute)}
-	m.States.Set(states)
-	m.Pods.Set(ui.Listing[kubeapi.Pod]{})
-	m.Workloads.Set(ui.Listing[kubeapi.Workload]{})
-	m.Services.Set(ui.Listing[kubeapi.Service]{})
-	m.PodLogs.Set(ui.ContainerLogs{})
+func stopCluster(u ggui.UI, m *ui.Model) {
+	states := maps.Clone(u.Peek(m.States))
+	states[demoIDs[2]] = sandbox.State{Status: sandbox.Stopped, ExitedAt: u.Peek(m.Now).Add(-time.Minute)}
+	u.Set(m.States, states)
+	u.Set(m.Pods, ui.Listing[kubeapi.Pod]{})
+	u.Set(m.Workloads, ui.Listing[kubeapi.Workload]{})
+	u.Set(m.Services, ui.Listing[kubeapi.Service]{})
+	u.Set(m.PodLogs, ui.ContainerLogs{})
 }
 
 // demoPods are the demo cluster's: k3s's own in kube-system (traefik and
@@ -1587,10 +1624,10 @@ data:
 // demoMountsEditor opens the editor on a new sandbox with a mount of each
 // kind, one of them a line that does not read, and an option the demo's
 // rungvx is too old for.
-func demoMountsEditor(m *ui.Model) {
-	m.Page.Set(ui.PageSandboxes)
-	m.NewSandbox("postgres:17-alpine")
-	m.Draft.Update(func(d ui.Draft) ui.Draft {
+func demoMountsEditor(u ggui.UI, m *ui.Model) {
+	u.Set(m.Page, ui.PageSandboxes)
+	m.NewSandbox(u, "postgres:17-alpine")
+	u.Update(m.Draft, func(d ui.Draft) ui.Draft {
 		d.Name = "postgres"
 		d.Volumes = "pgdata:/var/lib/postgresql/data:size=8g\n/scratch:ephemeral,size=1g"
 		d.Binds = "~/src/app:/src:ro,perms=host\n~/app.conf:/etc/app.conf:ro"
@@ -1600,5 +1637,5 @@ func demoMountsEditor(m *ui.Model) {
 		d.Restart = sandbox.RestartOnFailure
 		return d
 	})
-	m.EditorTouched.Set(true)
+	u.Set(m.EditorTouched, true)
 }

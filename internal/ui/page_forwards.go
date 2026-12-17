@@ -44,9 +44,9 @@ func forwardRow(m *Model, f PortForward) ggui.Widget {
 		dimText(tr("to")).Size(13),
 		widget.Text(f.TargetText()).Size(13).Weight(ggui.WeightMedium).NoWrap().Ellipsis(),
 		widget.Expanded(note),
-		tip(iconButton(lucide.ExternalLink, tr("Open %s", f.URL()), func() { m.Open(f.URL()) }), tr("Open in browser")),
-		tip(iconButton(lucide.Copy, tr("Copy address %s", f.Address()), func() { m.Copy(f.Address(), f.Address()) }), tr("Copy address")),
-		smallButton(tr("Stop"), func() { m.StopForward(f.ID, "") }),
+		tip(iconButton(lucide.ExternalLink, tr("Open %s", f.URL()), func(u ggui.UI) { m.Open(u, f.URL()) }), tr("Open in browser")),
+		tip(iconButton(lucide.Copy, tr("Copy address %s", f.Address()), func(u ggui.UI) { m.Copy(u, f.Address(), f.Address()) }), tr("Copy address")),
+		smallButton(tr("Stop"), func(u ggui.UI) { m.StopForward(u, f.ID, "") }),
 	)
 }
 
@@ -70,7 +70,7 @@ func forwardDialog(m *Model) ggui.Widget {
 		}
 		return tr("Connections to a port of this computer are carried to the pod in %s, through the cluster's API server, as kubectl port-forward does.", d.Target.Namespace)
 	}))
-	clearErr := func(string) { m.ForwardErr.Set("") }
+	clearErr := func(u ggui.UI, _ string) { u.Set(m.ForwardErr, "") }
 	portHint := func(val ggui.Readable[string]) ggui.Widget {
 		return ggui.View(ggui.Map(val, func(s string) bool {
 			if strings.TrimSpace(s) == "" {
@@ -91,7 +91,7 @@ func forwardDialog(m *Model) ggui.Widget {
 			label, help = tr("Port of the service"), tr("The service has no TCP ports; type one.")
 		}
 		field := ui.TextField(m.ForwardRemote).Filter(digits).Placeholder("80").Name(label).
-			OnChange(clearErr).OnSubmit(func(string) { m.SubmitForward() })
+			OnChange(act1(clearErr)).OnSubmit(func(string) { ggui.RunAction(func(u ggui.UI) { m.SubmitForward(u) }) })
 		f := ui.Field(label, field)
 		switch len(d.Ports) {
 		case 0:
@@ -107,7 +107,7 @@ func forwardDialog(m *Model) ggui.Widget {
 				if p.Name != "" {
 					text += " · " + p.Name
 				}
-				b := ui.Badge(text).OnTap(func() { m.PickForwardPort(p.Port) })
+				b := ui.Badge(text).OnTap(func() { ggui.RunAction(func(u ggui.UI) { m.PickForwardPort(u, p.Port) }) })
 				if strings.TrimSpace(cur) != num {
 					b = b.Outline()
 				}
@@ -120,7 +120,7 @@ func forwardDialog(m *Model) ggui.Widget {
 	local := widget.Column(
 		ui.Field(tr("Port of this computer"),
 			ui.TextField(m.ForwardLocal).Filter(digits).Placeholder("8080").Name(tr("Port of this computer")).
-				OnChange(clearErr).OnSubmit(func(string) { m.SubmitForward() })).
+				OnChange(act1(clearErr)).OnSubmit(func(string) { ggui.RunAction(func(u ggui.UI) { m.SubmitForward(u) }) })).
 			Help(tr("On 127.0.0.1, so only this computer reaches it. The same number is offered when it is free, and past 8000 for one below 1024.")),
 		portHint(m.ForwardLocal),
 	).Gap(4).Stretch()
@@ -135,13 +135,13 @@ func forwardDialog(m *Model) ggui.Widget {
 		_, okL := parsePort(l)
 		return !okR || !okL
 	})
-	return ui.Dialog(m.ForwardOpen, widget.Column(
+	return presented(m.ForwardOpen, ui.Dialog("", widget.Column(
 		widget.Padding(widget.Column(title, text).Gap(4).Stretch(), 0, 28, 0, 0),
 		remote,
 		local,
 		failed,
 	).Gap(14).Stretch()).Name(tr("Forward a port")).Width(480).Footer(
-		ui.Button(tr("Cancel"), func() { m.ForwardOpen.Set(false) }).Outline(),
-		ui.Button(tr("Forward"), m.SubmitForward).Icon(glyph(lucide.ArrowLeftRight, 14)).BindDisabled(invalid),
-	)
+		ui.Button(tr("Cancel"), func(u ggui.UI) { u.Set(m.ForwardOpen, false) }).Outline(),
+		ui.Button(tr("Forward"), m.SubmitForward).Leading(glyph(lucide.ArrowLeftRight, 14)).BindDisabled(invalid),
+	))
 }

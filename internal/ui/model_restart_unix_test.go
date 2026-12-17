@@ -40,17 +40,17 @@ while true; do sleep 0.05; done
 	m, p := launch(t, st, path)
 	m.sup.StopGrace = nil // the stand-in ends at its interrupt
 	var waits []time.Duration
-	m.after = func(d time.Duration, fn func()) { waits = append(waits, d); m.post(fn) }
+	m.after = func(d time.Duration, fn func()) { waits = append(waits, d); m.host.Post(fn) }
 
-	m.NewSandbox("alpine")
-	d := ggui.Peek(m.Draft)
+	ggui.RunAction(func(u ggui.UI) { m.NewSandbox(u, "alpine") })
+	d := snapshot(m.Draft)
 	d.Name, d.Image, d.ReadyPattern, d.Restart = "worker", "alpine", "up", sandbox.RestartOnFailure
-	m.Draft.Set(d)
-	if !m.SaveDraft(true) {
-		t.Fatalf("the draft was not saved: %s", ggui.Peek(m.DraftError))
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Draft, d) })
+	if !call(func(u ggui.UI) bool { return m.SaveDraft(u, true) }) {
+		t.Fatalf("the draft was not saved: %s", snapshot(m.DraftError))
 	}
 	var id string
-	for _, s := range ggui.Peek(m.Specs) {
+	for _, s := range snapshot(m.Specs) {
 		if s.Name == "worker" {
 			id = s.ID
 		}
@@ -64,7 +64,7 @@ while true; do sleep 0.05; done
 		t.Errorf("waits before the restarts = %v, want 1s and 2s", waits)
 	}
 
-	m.StopSandbox(id)
+	ggui.RunAction(func(u ggui.UI) { m.StopSandbox(u, id) })
 	until(t, p, "the sandbox to stop", func() bool { return !m.sup.State(id).Status.Active() })
 	for range 5 {
 		p.Frame()

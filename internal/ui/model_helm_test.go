@@ -58,24 +58,26 @@ func TestHelmTabAndArtifactHubDialog(t *testing.T) {
 
 	m, p, _ := kubeModel(t, true)
 	m.Offline = true
-	m.Pods.Set(Listing[kubeapi.Pod]{Loaded: true})
-	m.HelmReleases.Set(Listing[kubeapi.HelmRelease]{
-		Loaded: true,
-		Items: []kubeapi.HelmRelease{
-			{
-				Name:           "cert-manager",
-				Namespace:      "cert-manager",
-				Chart:          "cert-manager",
-				Repo:           "https://charts.jetstack.io",
-				Version:        "v1.16.2",
-				Status:         "deployed",
-				Revision:       1,
-				ManagedByK3s:   true,
-				ChartNamespace: kubeapi.HelmChartNamespace,
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Pods, Listing[kubeapi.Pod]{Loaded: true}) })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.HelmReleases, Listing[kubeapi.HelmRelease]{
+			Loaded: true,
+			Items: []kubeapi.HelmRelease{
+				{
+					Name:           "cert-manager",
+					Namespace:      "cert-manager",
+					Chart:          "cert-manager",
+					Repo:           "https://charts.jetstack.io",
+					Version:        "v1.16.2",
+					Status:         "deployed",
+					Revision:       1,
+					ManagedByK3s:   true,
+					ChartNamespace: kubeapi.HelmChartNamespace,
+				},
 			},
-		},
+		})
 	})
-	m.Go(PageHelm)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageHelm) })
 	for range 3 {
 		p.Frame()
 	}
@@ -94,30 +96,30 @@ func TestHelmTabAndArtifactHubDialog(t *testing.T) {
 
 	// Open Artifact Hub browser and search.
 	m.Offline = false
-	m.OpenHelmInstall()
-	settle(t, p, func() bool { return len(ggui.Peek(m.HelmSearchResults)) == 1 }, "artifacthub search results")
-	pkgs := ggui.Peek(m.HelmSearchResults)
+	ggui.RunAction(func(u ggui.UI) { m.OpenHelmInstall(u) })
+	settle(t, p, func() bool { return len(snapshot(m.HelmSearchResults)) == 1 }, "artifacthub search results")
+	pkgs := snapshot(m.HelmSearchResults)
 	if pkgs[0].Name != "redis" || !pkgs[0].Verified() {
 		t.Fatalf("unexpected search result: %+v", pkgs[0])
 	}
 
 	// Pick the OCI chart and confirm detail + default values load.
-	m.PickArtifactHubPackage(pkgs[0])
-	settle(t, p, func() bool { return ggui.Peek(m.HelmSelected).DefaultValues != "" }, "artifacthub package detail")
-	if got := ggui.Peek(m.HelmChartName); got != "oci://registry-1.docker.io/bitnamicharts/redis" {
+	ggui.RunAction(func(u ggui.UI) { m.PickArtifactHubPackage(u, pkgs[0]) })
+	settle(t, p, func() bool { return snapshot(m.HelmSelected).DefaultValues != "" }, "artifacthub package detail")
+	if got := snapshot(m.HelmChartName); got != "oci://registry-1.docker.io/bitnamicharts/redis" {
 		t.Fatalf("HelmChartName = %q", got)
 	}
-	if got := ggui.Peek(m.HelmChartRepo); got != "" {
+	if got := snapshot(m.HelmChartRepo); got != "" {
 		t.Fatalf("HelmChartRepo = %q, want empty for OCI chart", got)
 	}
-	m.LoadDefaultHelmValues()
-	if got := ggui.Peek(m.HelmValues); got != "architecture: standalone\n" {
+	ggui.RunAction(func(u ggui.UI) { m.LoadDefaultHelmValues(u) })
+	if got := snapshot(m.HelmValues); got != "architecture: standalone\n" {
 		t.Fatalf("HelmValues = %q", got)
 	}
 	// Picking a chart goes on to the second step: what it is installed
 	// as, with the chart that was picked told and no search.
 	p.Frame()
-	if ggui.Peek(m.HelmInstallStep) != HelmStepSettings {
+	if snapshot(m.HelmInstallStep) != HelmStepSettings {
 		t.Fatalf("picking a chart should go on to its settings")
 	}
 	if _, ok := p.Semantics().Find(ggui.RoleTextField, "Search Artifact Hub"); ok || !shows("Settings and install") {
@@ -138,19 +140,19 @@ func TestHelmTabAndArtifactHubDialog(t *testing.T) {
 	// A chart may be named by hand: the settings open with none picked.
 	p.Tap("Name a chart myself")
 	p.Frame()
-	if ggui.Peek(m.HelmInstallStep) != HelmStepSettings || ggui.Peek(m.HelmSelected).Name != "" {
+	if snapshot(m.HelmInstallStep) != HelmStepSettings || snapshot(m.HelmSelected).Name != "" {
 		t.Errorf("naming a chart by hand should open the settings with none picked")
 	}
 	// Opening the dialog again starts at the first step.
-	m.OpenHelmInstall()
-	if ggui.Peek(m.HelmInstallStep) != HelmStepChart {
+	ggui.RunAction(func(u ggui.UI) { m.OpenHelmInstall(u) })
+	if snapshot(m.HelmInstallStep) != HelmStepChart {
 		t.Errorf("the install dialog should open at choosing a chart")
 	}
 
 	// Open upgrade mode for an existing release.
-	m.OpenHelmUpgrade(ggui.Peek(m.HelmReleases).Items[0])
+	ggui.RunAction(func(u ggui.UI) { m.OpenHelmUpgrade(u, snapshot(m.HelmReleases).Items[0]) })
 	p.Frame()
-	if !ggui.Peek(m.HelmEditingExisting) || ggui.Peek(m.HelmReleaseName) != "cert-manager" {
+	if !snapshot(m.HelmEditingExisting) || snapshot(m.HelmReleaseName) != "cert-manager" {
 		t.Fatalf("OpenHelmUpgrade did not prefill existing release")
 	}
 	// A release there is has the form alone: no search, and Upgrade.
@@ -160,15 +162,17 @@ func TestHelmTabAndArtifactHubDialog(t *testing.T) {
 	if _, ok := p.Semantics().Find(ggui.RoleButton, "Upgrade"); !ok {
 		t.Errorf("configuring a release should offer Upgrade:\n%s", p.Semantics())
 	}
-	m.HelmInstallOpen.Set(false)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.HelmInstallOpen, false) })
 	p.Frame()
 
 	// The tab counts what its view lists: with the System switch off, a
 	// cluster with k3s's own releases alone says there is none of the
 	// user's, and how many are behind the switch.
-	m.HelmReleases.Set(Listing[kubeapi.HelmRelease]{Loaded: true, Items: []kubeapi.HelmRelease{
-		{Name: "traefik", Namespace: "kube-system", ChartNamespace: "kube-system", Chart: "traefik", Status: "deployed", ManagedByK3s: true},
-	}})
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.HelmReleases, Listing[kubeapi.HelmRelease]{Loaded: true, Items: []kubeapi.HelmRelease{
+			{Name: "traefik", Namespace: "kube-system", ChartNamespace: "kube-system", Chart: "traefik", Status: "deployed", ManagedByK3s: true},
+		}})
+	})
 	p.Frame()
 	if shows("traefik") || !shows("No Helm releases yet") || !shows("1 system release hidden by the switch above.") {
 		t.Errorf("Helm with the system's release alone:\n%s", p.Semantics())
@@ -198,9 +202,9 @@ func TestLoadK3sVersionsFromRegistry(t *testing.T) {
 	t.Cleanup(registry.Endpoints(srv.URL, srv.URL))
 
 	m, p, _ := kubeModel(t, false)
-	m.OpenNewCluster()
-	settle(t, p, func() bool { return len(ggui.Peek(m.K3sVersions)) == 2 }, "k3s versions from registry")
-	got := ggui.Peek(m.K3sVersions)
+	ggui.RunAction(func(u ggui.UI) { m.OpenNewCluster(u) })
+	settle(t, p, func() bool { return len(snapshot(m.K3sVersions)) == 2 }, "k3s versions from registry")
+	got := snapshot(m.K3sVersions)
 	if got[0].Image != "rancher/k3s:v1.37.3-k3s1" || got[1].Image != "rancher/k3s:v1.36.7-k3s1" {
 		t.Fatalf("K3sVersions = %+v", got)
 	}

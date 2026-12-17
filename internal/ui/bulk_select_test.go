@@ -108,7 +108,7 @@ func TestBulkSelectCachedImages(t *testing.T) {
 		}
 	})
 
-	m.GoImages(ImagesGVX)
+	ggui.RunAction(func(u ggui.UI) { m.GoImages(u, ImagesGVX) })
 	waitUntil(t, p, "cached image checkboxes rendered", func() bool {
 		_, ok := p.Semantics().Find(ggui.RoleCheckbox, "Select nginx:alpine")
 		return ok
@@ -116,7 +116,7 @@ func TestBulkSelectCachedImages(t *testing.T) {
 
 	// Checking a row selects it without opening the Image Explorer.
 	tapSem(t, p, ggui.RoleCheckbox, "Select nginx:alpine")
-	if ggui.Peek(m.ExploreOpen) {
+	if snapshot(m.ExploreOpen) {
 		t.Fatal("tapping row checkbox should not open Image Explorer")
 	}
 	if !semShows(p, "1 selected") {
@@ -131,11 +131,11 @@ func TestBulkSelectCachedImages(t *testing.T) {
 
 	// Clicking Remove… opens bulk confirmation and removes both images.
 	tapSem(t, p, ggui.RoleButton, "Remove…")
-	if !ggui.Peek(m.ConfirmOpen) || ggui.Peek(m.ConfirmTitle) != "Remove 2 images?" {
-		t.Fatalf("confirm = open:%v title:%q", ggui.Peek(m.ConfirmOpen), ggui.Peek(m.ConfirmTitle))
+	if !snapshot(m.ConfirmOpen) || snapshot(m.ConfirmTitle) != "Remove 2 images?" {
+		t.Fatalf("confirm = open:%v title:%q", snapshot(m.ConfirmOpen), snapshot(m.ConfirmTitle))
 	}
-	m.ConfirmOpen.Set(false)
-	m.RunConfirmed()
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ConfirmOpen, false) })
+	ggui.RunAction(func(u ggui.UI) { m.RunConfirmed(u) })
 	waitUntil(t, p, "both images deleted", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
@@ -175,7 +175,7 @@ func TestBulkSelectContainersAndComposeGroup(t *testing.T) {
 		}
 	})
 
-	m.Go(PageSandboxes)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageSandboxes) })
 	waitUntil(t, p, "container checkboxes rendered", func() bool {
 		_, ok := p.Semantics().Find(ggui.RoleCheckbox, "Select shop-web-1")
 		return ok
@@ -185,7 +185,7 @@ func TestBulkSelectContainersAndComposeGroup(t *testing.T) {
 	// selects each, and leaves the Docker source's rows unfolded.
 	tapSem(t, p, ggui.RoleCheckbox, "Select shop-web-1")
 	tapSem(t, p, ggui.RoleCheckbox, "Select shop-redis-1")
-	if ggui.Peek(m.SourceFolded)[ScopeDocker] {
+	if snapshot(m.SourceFolded)[ScopeDocker] {
 		t.Fatal("ticking a container folded its source")
 	}
 	if !semShows(p, "2 selected") {
@@ -219,11 +219,11 @@ func TestBulkSelectContainersAndComposeGroup(t *testing.T) {
 		t.Fatalf("expected '3 selected' after Select all:\n%s", p.Semantics())
 	}
 	tapSem(t, p, ggui.RoleButton, "Remove…")
-	if !ggui.Peek(m.ConfirmOpen) || ggui.Peek(m.ConfirmTitle) != "Remove 3 containers?" {
-		t.Fatalf("confirm = open:%v title:%q", ggui.Peek(m.ConfirmOpen), ggui.Peek(m.ConfirmTitle))
+	if !snapshot(m.ConfirmOpen) || snapshot(m.ConfirmTitle) != "Remove 3 containers?" {
+		t.Fatalf("confirm = open:%v title:%q", snapshot(m.ConfirmOpen), snapshot(m.ConfirmTitle))
 	}
-	m.ConfirmOpen.Set(false)
-	m.RunConfirmed()
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ConfirmOpen, false) })
+	ggui.RunAction(func(u ggui.UI) { m.RunConfirmed(u) })
 	waitUntil(t, p, "all 3 containers removed", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
@@ -240,7 +240,7 @@ func TestBulkSelectSandboxesDelete(t *testing.T) {
 		{ID: "sb-2", Name: "beta", Image: "alpine:latest", Memory: "512m"},
 	}
 	m, p := bulkTestModel(t, specs, nil)
-	m.Go(PageSandboxes)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageSandboxes) })
 	for range 3 {
 		p.Frame()
 	}
@@ -250,13 +250,13 @@ func TestBulkSelectSandboxesDelete(t *testing.T) {
 		t.Fatalf("expected '2 selected' on Sandboxes:\n%s", p.Semantics())
 	}
 	tapSem(t, p, ggui.RoleButton, "Delete…")
-	if !ggui.Peek(m.ConfirmOpen) || ggui.Peek(m.ConfirmTitle) != "Delete 2 sandboxes?" {
-		t.Fatalf("confirm = open:%v title:%q", ggui.Peek(m.ConfirmOpen), ggui.Peek(m.ConfirmTitle))
+	if !snapshot(m.ConfirmOpen) || snapshot(m.ConfirmTitle) != "Delete 2 sandboxes?" {
+		t.Fatalf("confirm = open:%v title:%q", snapshot(m.ConfirmOpen), snapshot(m.ConfirmTitle))
 	}
-	m.ConfirmOpen.Set(false)
-	m.RunConfirmed()
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ConfirmOpen, false) })
+	ggui.RunAction(func(u ggui.UI) { m.RunConfirmed(u) })
 	waitUntil(t, p, "both sandboxes deleted", func() bool {
-		return len(ggui.Peek(m.Specs)) == 0
+		return len(snapshot(m.Specs)) == 0
 	})
 }
 
@@ -264,11 +264,13 @@ func TestBulkSelectVolumesAndNetworksDisableNonRemovable(t *testing.T) {
 	m, p := bulkTestModel(t, nil, nil)
 
 	// Volumes: in-use volume checkbox is disabled and excluded from Select all.
-	m.Volumes.Set(Listing[rungv.Volume]{Loaded: true, Items: []rungv.Volume{
-		{Name: "vol-free", Driver: "local", Size: "10 MB", InUse: false},
-		{Name: "vol-busy", Driver: "local", Size: "20 MB", InUse: true},
-	}})
-	m.Go(PageVolumes)
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Volumes, Listing[rungv.Volume]{Loaded: true, Items: []rungv.Volume{
+			{Name: "vol-free", Driver: "local", Size: "10 MB", InUse: false},
+			{Name: "vol-busy", Driver: "local", Size: "20 MB", InUse: true},
+		}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageVolumes) })
 	for range 3 {
 		p.Frame()
 	}
@@ -284,8 +286,10 @@ func TestBulkSelectVolumesAndNetworksDisableNonRemovable(t *testing.T) {
 	}
 
 	// Networks: built-in and active-container networks are disabled and excluded from Select all.
-	m.DockerNetworks.Set(Listing[dockerapi.Network]{Loaded: true, Items: testNetworks()})
-	m.Go(PageNetworks)
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.DockerNetworks, Listing[dockerapi.Network]{Loaded: true, Items: testNetworks()})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageNetworks) })
 	for range 3 {
 		p.Frame()
 	}
@@ -317,13 +321,15 @@ func TestBulkSelectSnapshotsDelete(t *testing.T) {
 	if err := os.MkdirAll(dirB, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	m.Go(PageSnapshots)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageSnapshots) })
 	waitUntil(t, p, "initial snapshots scan settled", func() bool {
-		return ggui.Peek(m.SnapshotsLoaded)
+		return snapshot(m.SnapshotsLoaded)
 	})
-	m.Snapshots.Set([]sandbox.Snapshot{
-		{SandboxID: "sb-1", Name: "snap-a", Dir: dirA, Size: 4 << 20, Time: time.Now().Add(-2 * time.Hour)},
-		{SandboxID: "sb-1", Name: "snap-b", Dir: dirB, Size: 6 << 20, Time: time.Now().Add(-time.Hour)},
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Snapshots, []sandbox.Snapshot{
+			{SandboxID: "sb-1", Name: "snap-a", Dir: dirA, Size: 4 << 20, Time: time.Now().Add(-2 * time.Hour)},
+			{SandboxID: "sb-1", Name: "snap-b", Dir: dirB, Size: 6 << 20, Time: time.Now().Add(-time.Hour)},
+		})
 	})
 	for range 3 {
 		p.Frame()
@@ -334,11 +340,11 @@ func TestBulkSelectSnapshotsDelete(t *testing.T) {
 		t.Fatalf("expected '2 selected' on Snapshots:\n%s", p.Semantics())
 	}
 	tapSem(t, p, ggui.RoleButton, "Delete…")
-	if !ggui.Peek(m.ConfirmOpen) || ggui.Peek(m.ConfirmTitle) != "Delete 2 snapshots?" {
-		t.Fatalf("confirm = open:%v title:%q", ggui.Peek(m.ConfirmOpen), ggui.Peek(m.ConfirmTitle))
+	if !snapshot(m.ConfirmOpen) || snapshot(m.ConfirmTitle) != "Delete 2 snapshots?" {
+		t.Fatalf("confirm = open:%v title:%q", snapshot(m.ConfirmOpen), snapshot(m.ConfirmTitle))
 	}
-	m.ConfirmOpen.Set(false)
-	m.RunConfirmed()
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ConfirmOpen, false) })
+	ggui.RunAction(func(u ggui.UI) { m.RunConfirmed(u) })
 	waitUntil(t, p, "snapshot bundles deleted from disk", func() bool {
 		_, errA := os.Stat(dirA)
 		_, errB := os.Stat(dirB)

@@ -60,15 +60,15 @@ func (m *Model) extensionViewSession(extID, viewID string) *extViewSession {
 // ShowExtensionTree puts tree in a view of an extension as if the extension
 // had sent it: what the render tool shows a view with, where no extension
 // runs.
-func (m *Model) ShowExtensionTree(extID, viewID string, tree *uiblock.Node) {
+func (m *Model) ShowExtensionTree(u ggui.UI, extID, viewID string, tree *uiblock.Node) {
 	sess := m.extensionViewSession(extID, viewID)
 	sess.mu.Lock()
 	sess.tree, sess.state, sess.gone = tree, string(ext.StateRunning), false
 	sess.mu.Unlock()
-	sess.rev.Set(ggui.Peek(sess.rev) + 1)
+	u.Set(sess.rev, u.Peek(sess.rev)+1)
 }
 
-func (m *Model) clearExtensionViewSession(extID, viewID string) {
+func (m *Model) clearExtensionViewSession(u ggui.UI, extID, viewID string) {
 	key := extID + "/" + viewID
 	m.extMu.Lock()
 	sess := m.extViews[key]
@@ -83,10 +83,10 @@ func (m *Model) clearExtensionViewSession(extID, viewID string) {
 	sess.gone = false
 	sess.stale = false
 	sess.mu.Unlock()
-	sess.rev.Update(func(v int) int { return v + 1 })
+	u.Update(sess.rev, func(v int) int { return v + 1 })
 }
 
-func (m *Model) dropExtensionViewSessions(extID string) {
+func (m *Model) dropExtensionViewSessions(u ggui.UI, extID string) {
 	if m == nil || extID == "" {
 		return
 	}
@@ -113,21 +113,21 @@ func (m *Model) dropExtensionViewSessions(extID string) {
 		sess.stale = false
 		sess.gone = true
 		sess.mu.Unlock()
-		sess.rev.Update(func(v int) int { return v + 1 })
+		u.Update(sess.rev, func(v int) int { return v + 1 })
 	}
 }
 
 // SetExtensionManager attaches an extension Manager to the model (nil-safe).
 // When non-nil, a background snapshot-diff poller keeps UI state synchronized
 // even if the manager is mutated externally (e.g. via tests or background jobs).
-func (m *Model) SetExtensionManager(mgr *ext.Manager) {
+func (m *Model) SetExtensionManager(u ggui.UI, mgr *ext.Manager) {
 	if m == nil {
 		return
 	}
-	m.setExtensionManager(mgr, false)
+	m.setExtensionManager(u, mgr, false)
 }
 
-func (m *Model) setExtensionManager(mgr *ext.Manager, owned bool) {
+func (m *Model) setExtensionManager(u ggui.UI, mgr *ext.Manager, owned bool) {
 	m.extLifeMu.Lock()
 	defer m.extLifeMu.Unlock()
 
@@ -141,7 +141,7 @@ func (m *Model) setExtensionManager(mgr *ext.Manager, owned bool) {
 	if m.host != nil {
 		m.post(m.refreshExtensions)
 	} else {
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 	}
 	if mgr != nil {
 		m.startWatchPoller(mgr)
@@ -280,31 +280,31 @@ func (m *Model) CloseExtensions(timeout time.Duration) {
 
 // SetExtensionsEnabled turns the Labs Extensions feature on or off, persisting
 // the setting and starting or stopping the owned extension Manager accordingly.
-func (m *Model) SetExtensionsEnabled(enabled bool) {
+func (m *Model) SetExtensionsEnabled(u ggui.UI, enabled bool) {
 	if m == nil {
 		return
 	}
-	m.UpdateSettings(func(s *store.Settings) {
+	m.UpdateSettings(u, func(s *store.Settings) {
 		s.Extensions = enabled
 	})
 	if enabled {
 		if m.extMgrPtr.Load() == nil {
-			m.initExtensions()
+			m.initExtensions(u)
 		}
 		return
 	}
-	cur := ggui.Peek(m.Page)
+	cur := u.Peek(m.Page)
 	if cur == PageExtensions || strings.HasPrefix(cur, PageExtensionPrefix) {
 		if LabsSupported() {
-			m.Go(PageLabs)
+			m.Go(u, PageLabs)
 		} else {
-			m.Go(PageDashboard)
+			m.Go(u, PageDashboard)
 		}
 	}
-	m.stopOwnedExtensions()
+	m.stopOwnedExtensions(u)
 }
 
-func (m *Model) stopOwnedExtensions() {
+func (m *Model) stopOwnedExtensions(u ggui.UI) {
 	if m == nil {
 		return
 	}
@@ -327,7 +327,7 @@ func (m *Model) stopOwnedExtensions() {
 	if m.host != nil {
 		m.post(m.refreshExtensions)
 	} else {
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 	}
 	if mgr != nil {
 		go func() {
@@ -336,9 +336,9 @@ func (m *Model) stopOwnedExtensions() {
 	}
 }
 
-func (m *Model) initExtensions() {
+func (m *Model) initExtensions(u ggui.UI) {
 	if m.extMgrPtr.Load() != nil {
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 		return
 	}
 	if m.Offline || m.dataDir == "" {
@@ -380,39 +380,39 @@ func (m *Model) initExtensions() {
 	if err != nil {
 		return
 	}
-	m.setExtensionManager(mgr, true)
+	m.setExtensionManager(u, mgr, true)
 	m.async(func(context.Context) error {
 		// Use a long-lived background context for Manager.Start: Manager stores
 		// this context as its lifetime baseCtx until Close() is called, whereas
 		// m.async cancels its callback ctx as soon as Start returns.
 		return mgr.Start(context.Background())
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.toastError(tr("Extensions failed to start"), err)
+			m.toastError(u, tr("Extensions failed to start"), err)
 		}
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 	})
 }
 
 func (m *Model) followExtensions() {
-	ggui.Effect(func() ggui.Cleanup {
-		set := m.Settings.Get()
-		eng := m.Engine.Get()
-		_ = m.SandboxEngineStatus.Get()
-		_ = m.Rows.Get()
-		cOpen := m.ContainersOpen.Get()
+	m.effect(func(r ggui.Read) ggui.Cleanup {
+		set := r.Get(m.Settings)
+		eng := r.Get(m.Engine)
+		_ = r.Get(m.SandboxEngineStatus)
+		_ = r.Get(m.Rows)
+		cOpen := r.Get(m.ContainersOpen)
 		m.developerMode.Store(set.DeveloperMode)
-		hi := m.updateHostInfoSnapshot(set, eng, cOpen)
+		hi := m.updateHostInfoSnapshot(r, set, eng, cOpen)
 
 		if set.Extensions {
 			// Extensions start in sandboxes, so not before rungvx was looked
 			// for: one started sooner fails with "rungvx binary not found"
 			// and stays failed, though rungvx is found a moment later.
 			if m.extMgrPtr.Load() == nil && (eng.Checked || m.Offline) {
-				m.initExtensions()
+				ggui.RunAction(m.initExtensions)
 			}
 		} else {
-			m.stopOwnedExtensions()
+			ggui.RunAction(m.stopOwnedExtensions)
 		}
 
 		if mgr := m.extMgrPtr.Load(); mgr != nil {
@@ -427,7 +427,7 @@ func (m *Model) followExtensions() {
 			dockerState := "stopped"
 			if hi.DockerReady {
 				dockerState = "ready"
-			} else if ggui.Peek(m.SandboxEngineStatus).Opening {
+			} else if r.Get(m.SandboxEngineStatus).Opening {
 				dockerState = "starting"
 			}
 			if dockerState != m.extDockerStateSent {
@@ -443,7 +443,7 @@ func (m *Model) followExtensions() {
 	})
 }
 
-func (m *Model) updateHostInfoSnapshot(set store.Settings, eng Engine, dockerReady bool) ext.HostInfo {
+func (m *Model) updateHostInfoSnapshot(r ggui.Read, set store.Settings, eng Engine, dockerReady bool) ext.HostInfo {
 	theme := "light"
 	switch set.Theme {
 	case "dark":
@@ -451,7 +451,7 @@ func (m *Model) updateHostInfoSnapshot(set store.Settings, eng Engine, dockerRea
 	case "light":
 		theme = "light"
 	default:
-		if ggui.Peek(ggui.SystemDark()) {
+		if r.Get(ggui.SystemDark()) {
 			theme = "dark"
 		}
 	}
@@ -522,10 +522,10 @@ func (h modelUIHost) PickFolder(ctx context.Context, _ string) (string, bool, er
 func (h modelUIHost) OpenTerminal(targetType, targetID, _ string) error {
 	switch targetType {
 	case "sandbox":
-		h.m.post(func() { h.m.ShowSandbox(targetID, SandboxTerminalTab) })
+		h.m.post(func(u ggui.UI) { h.m.ShowSandbox(u, targetID, SandboxTerminalTab) })
 		return nil
 	case "container":
-		h.m.post(func() { h.m.ShowContainer(targetID, containerTerminalTab) })
+		h.m.post(func(u ggui.UI) { h.m.ShowContainer(u, targetID, containerTerminalTab) })
 		return nil
 	default:
 		return errors.New("unsupported terminal target")
@@ -545,7 +545,7 @@ func (h modelUIHost) CopyText(text string) error {
 }
 
 func (h modelUIHost) ShowToast(level, message string) {
-	h.m.post(func() {
+	h.m.post(func(u ggui.UI) {
 		if h.m.quitting {
 			return
 		}
@@ -560,7 +560,7 @@ func (h modelUIHost) ShowToast(level, message string) {
 		default:
 			toast = toast.Info()
 		}
-		h.m.Toasts.Push(toast)
+		h.m.Toasts.Push(u, toast)
 	})
 }
 
@@ -573,12 +573,12 @@ const extensionLabel = "io.gvx.extension"
 
 // refreshExtStates reads how the sandbox of each extension that runs in one
 // is: the supervisor keeps them, as it does the user's own.
-func (m *Model) refreshExtStates() {
+func (m *Model) refreshExtStates(u ggui.UI) {
 	if m == nil || m.ExtStates == nil || m.sup == nil {
 		return
 	}
 	var states map[string]sandbox.State
-	for _, info := range ggui.Peek(m.Extensions) {
+	for _, info := range u.Peek(m.Extensions) {
 		if info.RuntimeType != ext.RuntimeSandbox {
 			continue
 		}
@@ -588,7 +588,7 @@ func (m *Model) refreshExtStates() {
 		id := ext.SandboxID(info.ID)
 		states[id] = m.sup.State(id)
 	}
-	m.ExtStates.Set(states)
+	u.Set(m.ExtStates, states)
 }
 
 // extensionRows are the extensions that run in a sandbox now, each as the
@@ -625,44 +625,44 @@ func extensionRows(list []ext.ExtensionInfo, states map[string]sandbox.State) []
 
 // OpenExtensionUnit opens the extension whose sandbox a row of the Sandboxes
 // page is: its first view, or where the extensions are kept if it has none.
-func (m *Model) OpenExtensionUnit(extID string) {
-	for _, info := range ggui.Peek(m.Extensions) {
+func (m *Model) OpenExtensionUnit(u ggui.UI, extID string) {
+	for _, info := range u.Peek(m.Extensions) {
 		if info.ID == extID && len(info.Views) > 0 {
-			m.Go(ExtensionPage(extID, info.Views[0].ID))
+			m.Go(u, ExtensionPage(extID, info.Views[0].ID))
 			return
 		}
 	}
-	m.Go(PageExtensions)
+	m.Go(u, PageExtensions)
 }
 
-func (m *Model) refreshExtensions() {
+func (m *Model) refreshExtensions(u ggui.UI) {
 	if m == nil || m.Extensions == nil {
 		return
 	}
 	mgr := m.extMgrPtr.Load()
 	if mgr == nil {
-		m.Extensions.Set(nil)
+		u.Set(m.Extensions, nil)
 		if m.ExtensionSecrets != nil {
-			m.ExtensionSecrets.Set(ext.SecretStoreStatus{})
+			u.Set(m.ExtensionSecrets, ext.SecretStoreStatus{})
 		}
-		m.syncLocalProxy(false)
+		m.syncLocalProxy(u, false)
 		return
 	}
 	list := mgr.List()
-	m.Extensions.Set(list)
-	m.refreshExtStates()
+	u.Set(m.Extensions, list)
+	m.refreshExtStates(u)
 	if m.ExtensionSecrets != nil {
-		m.ExtensionSecrets.Set(mgr.SecretStoreStatus())
+		u.Set(m.ExtensionSecrets, mgr.SecretStoreStatus())
 	}
 	if m.ExtBuildLogsTick != nil {
 		for _, info := range list {
 			if info.State == ext.StateBuilding {
-				m.ExtBuildLogsTick.Update(func(v int) int { return v + 1 })
+				u.Update(m.ExtBuildLogsTick, func(v int) int { return v + 1 })
 				break
 			}
 		}
 	}
-	m.syncLocalProxy(false)
+	m.syncLocalProxy(u, false)
 }
 
 func (m *Model) extensionLocalProxyRoutes() []localproxy.Route {
@@ -716,11 +716,11 @@ func (m *Model) ensureExtensionStream(extID, viewID, locale string) {
 			if ctx.Err() != nil {
 				return
 			}
-			m.post(func() {
+			m.post(func(u ggui.UI) {
 				sess.mu.Lock()
 				sess.streamErr = err.Error()
 				sess.mu.Unlock()
-				sess.rev.Update(func(v int) int { return v + 1 })
+				u.Update(sess.rev, func(v int) int { return v + 1 })
 			})
 			return
 		}
@@ -733,7 +733,7 @@ func (m *Model) ensureExtensionStream(extID, viewID, locale string) {
 					return
 				}
 				u := upd
-				m.post(func() {
+				m.post(func(uc ggui.UI) {
 					if ctx.Err() != nil {
 						return
 					}
@@ -763,7 +763,7 @@ func (m *Model) ensureExtensionStream(extID, viewID, locale string) {
 					sess.stale = u.Stale
 					sess.gone = u.Gone
 					sess.mu.Unlock()
-					sess.rev.Update(func(v int) int { return v + 1 })
+					uc.Update(sess.rev, func(v int) int { return v + 1 })
 				})
 			}
 		}
@@ -772,19 +772,19 @@ func (m *Model) ensureExtensionStream(extID, viewID, locale string) {
 
 // ---- Extension UI actions -----------------------------------------------
 
-func (m *Model) SendExtensionViewEvent(extID, viewID string, ev uiblock.Event) {
+func (m *Model) SendExtensionViewEvent(u ggui.UI, extID, viewID string, ev uiblock.Event) {
 	mgr := m.extMgrPtr.Load()
 	if mgr == nil {
 		return
 	}
 	if ev.Locale == "" {
-		ev.Locale = ggui.Peek(m.Lang)
+		ev.Locale = u.Peek(m.Lang)
 	}
 	m.async(func(context.Context) error {
 		return mgr.SendViewEvent(extID, viewID, ev)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil && !isIgnorableNoChangeHandlerError(ev, err) {
-			m.toastError(tr("Extension action failed"), err)
+			m.toastError(u, tr("Extension action failed"), err)
 		}
 	})
 }
@@ -798,113 +798,113 @@ func isIgnorableNoChangeHandlerError(ev uiblock.Event, err error) bool {
 		strings.Contains(msg, "has no change handler")
 }
 
-func (m *Model) ReloadExtensionView(extID, viewID string) {
+func (m *Model) ReloadExtensionView(u ggui.UI, extID, viewID string) {
 	m.cancelExtensionStream()
-	m.clearExtensionViewSession(extID, viewID)
-	m.refreshExtensions()
-	if page := ggui.Peek(m.Page); page == ExtensionPage(extID, viewID) {
-		m.ensureExtensionStream(extID, viewID, ggui.Peek(m.Lang))
+	m.clearExtensionViewSession(u, extID, viewID)
+	m.refreshExtensions(u)
+	if page := u.Peek(m.Page); page == ExtensionPage(extID, viewID) {
+		m.ensureExtensionStream(extID, viewID, u.Peek(m.Lang))
 	}
 }
 
-func (m *Model) RunExtensionCommand(extID, cmdID string) {
+func (m *Model) RunExtensionCommand(u ggui.UI, extID, cmdID string) {
 	mgr := m.extMgrPtr.Load()
 	if mgr == nil {
 		return
 	}
-	locale := ggui.Peek(m.Lang)
+	locale := u.Peek(m.Lang)
 	m.async(func(context.Context) error {
 		return mgr.RunCommand(extID, cmdID, locale)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.toastError(tr("Command failed"), err)
+			m.toastError(u, tr("Command failed"), err)
 		}
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 	})
 }
 
-func (m *Model) OpenExtensionWebUI(info ext.ExtensionInfo) {
+func (m *Model) OpenExtensionWebUI(u ggui.UI, info ext.ExtensionInfo) {
 	if info.WebUI == nil {
 		return
 	}
-	lp := ggui.Peek(m.LocalProxy)
+	lp := u.Peek(m.LocalProxy)
 	port := lp.HTTPSPort
 	if port <= 0 {
 		port = store.DefaultLocalProxyHTTPSPort
 	}
 	host := localproxy.BuildHost(info.ID)
 	url := localproxy.FormatURL("https", host, port) + info.WebUI.Path
-	m.Open(url)
+	m.Open(u, url)
 }
 
-func (m *Model) InstallGitExtension(repo, ref string, onDone func(error)) {
+func (m *Model) InstallGitExtension(u ggui.UI, repo, ref string, onDone func(ggui.UI, error)) {
 	mgr := m.extMgrPtr.Load()
 	if mgr == nil {
 		if onDone != nil {
-			onDone(errors.New("extension manager unavailable"))
+			onDone(u, errors.New("extension manager unavailable"))
 		}
 		return
 	}
 	m.async(func(context.Context) error {
 		_, err := mgr.InstallGit(strings.TrimSpace(repo), strings.TrimSpace(ref))
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.toastError(tr("Install failed"), err)
+			m.toastError(u, tr("Install failed"), err)
 		} else {
-			m.toastOK(tr("Extension installed"), tr("Review permissions and allow it to build."))
+			m.toastOK(u, tr("Extension installed"), tr("Review permissions and allow it to build."))
 		}
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 		if onDone != nil {
-			onDone(err)
+			onDone(u, err)
 		}
 	})
 }
 
-func (m *Model) InstallLocalExtension(dir string, onDone func(error)) {
+func (m *Model) InstallLocalExtension(u ggui.UI, dir string, onDone func(ggui.UI, error)) {
 	mgr := m.extMgrPtr.Load()
 	if mgr == nil {
 		if onDone != nil {
-			onDone(errors.New("extension manager unavailable"))
+			onDone(u, errors.New("extension manager unavailable"))
 		}
 		return
 	}
 	m.async(func(context.Context) error {
 		_, err := mgr.InstallLocal(strings.TrimSpace(dir))
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.toastError(tr("Install failed"), err)
+			m.toastError(u, tr("Install failed"), err)
 		} else {
-			m.toastOK(tr("Extension installed"), tr("Review permissions and allow it to build."))
+			m.toastOK(u, tr("Extension installed"), tr("Review permissions and allow it to build."))
 		}
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 		if onDone != nil {
-			onDone(err)
+			onDone(u, err)
 		}
 	})
 }
 
-func (m *Model) InstallImageExtension(ref string, onDone func(error)) {
+func (m *Model) InstallImageExtension(u ggui.UI, ref string, onDone func(ggui.UI, error)) {
 	mgr := m.extMgrPtr.Load()
 	if mgr == nil {
 		if onDone != nil {
-			onDone(errors.New("extension manager unavailable"))
+			onDone(u, errors.New("extension manager unavailable"))
 		}
 		return
 	}
 	m.async(func(context.Context) error {
 		_, err := mgr.InstallImage(strings.TrimSpace(ref))
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.toastError(tr("Install failed"), err)
+			m.toastError(u, tr("Install failed"), err)
 		} else {
-			m.toastOK(tr("Extension installed"), tr("Review permissions and allow it to build."))
+			m.toastOK(u, tr("Extension installed"), tr("Review permissions and allow it to build."))
 		}
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 		if onDone != nil {
-			onDone(err)
+			onDone(u, err)
 		}
 	})
 }
@@ -916,11 +916,11 @@ func (m *Model) AllowExtension(id string) {
 	}
 	m.async(func(context.Context) error {
 		return mgr.AllowAndBuild(id)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.toastError(tr("Could not start %s", id), err)
+			m.toastError(u, tr("Could not start %s", id), err)
 		}
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 	})
 }
 
@@ -931,11 +931,11 @@ func (m *Model) DenyExtension(id string) {
 	}
 	m.async(func(context.Context) error {
 		return mgr.Deny(id)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.toastError(tr("Could not deny %s", id), err)
+			m.toastError(u, tr("Could not deny %s", id), err)
 		}
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 	})
 }
 
@@ -946,11 +946,11 @@ func (m *Model) RevokeExtensionPermissions(id string) {
 	}
 	m.async(func(context.Context) error {
 		return mgr.RevokePermissions(id)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.toastError(tr("Could not revoke permissions"), err)
+			m.toastError(u, tr("Could not revoke permissions"), err)
 		}
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 	})
 }
 
@@ -961,11 +961,11 @@ func (m *Model) EnableExtension(id string) {
 	}
 	m.async(func(context.Context) error {
 		return mgr.Enable(id)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.toastError(tr("Could not enable %s", id), err)
+			m.toastError(u, tr("Could not enable %s", id), err)
 		}
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 	})
 }
 
@@ -976,11 +976,11 @@ func (m *Model) DisableExtension(id string) {
 	}
 	m.async(func(context.Context) error {
 		return mgr.Disable(id)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.toastError(tr("Could not disable %s", id), err)
+			m.toastError(u, tr("Could not disable %s", id), err)
 		}
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 	})
 }
 
@@ -991,11 +991,11 @@ func (m *Model) RebuildExtension(id string) {
 	}
 	m.async(func(context.Context) error {
 		return mgr.Rebuild(id)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.toastError(tr("Rebuild failed"), err)
+			m.toastError(u, tr("Rebuild failed"), err)
 		}
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 	})
 }
 
@@ -1009,28 +1009,28 @@ func (m *Model) UpdateExtension(id string) {
 		var err error
 		updated, needsApproval, err = mgr.Update(id)
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		switch {
 		case err != nil:
-			m.toastError(tr("Update failed"), err)
+			m.toastError(u, tr("Update failed"), err)
 		case !updated:
-			m.toastOK(tr("Already up to date"), id)
+			m.toastOK(u, tr("Already up to date"), id)
 		case needsApproval:
-			m.toastOK(tr("Extension updated"), tr("Review new permissions and allow it to build."))
+			m.toastOK(u, tr("Extension updated"), tr("Review new permissions and allow it to build."))
 		default:
-			m.toastOK(tr("Extension updated"), id)
+			m.toastOK(u, tr("Extension updated"), id)
 		}
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 	})
 }
 
-func (m *Model) UninstallExtension(id string, purgeData bool) {
+func (m *Model) UninstallExtension(u ggui.UI, id string, purgeData bool) {
 	mgr := m.extMgrPtr.Load()
 	if mgr == nil {
 		return
 	}
-	if cur := ggui.Peek(m.Page); strings.HasPrefix(cur, PageExtensionPrefix+id+"/") {
-		m.Go(PageExtensions)
+	if cur := u.Peek(m.Page); strings.HasPrefix(cur, PageExtensionPrefix+id+"/") {
+		m.Go(u, PageExtensions)
 	}
 	m.extStreamMu.Lock()
 	activeForID := strings.HasPrefix(m.extStreamKey, id+"/")
@@ -1040,14 +1040,14 @@ func (m *Model) UninstallExtension(id string, purgeData bool) {
 	}
 	m.async(func(context.Context) error {
 		return mgr.Uninstall(id, purgeData)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.toastError(tr("Uninstall failed"), err)
+			m.toastError(u, tr("Uninstall failed"), err)
 		} else {
-			m.dropExtensionViewSessions(id)
-			m.toastOK(tr("Extension uninstalled"), id)
+			m.dropExtensionViewSessions(u, id)
+			m.toastOK(u, tr("Extension uninstalled"), id)
 		}
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 	})
 }
 
@@ -1058,11 +1058,11 @@ func (m *Model) RemoveExtensionFolder(id, dir string) {
 	}
 	m.async(func(context.Context) error {
 		return mgr.RemoveAllowedFolder(id, dir)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.toastError(tr("Could not remove folder"), err)
+			m.toastError(u, tr("Could not remove folder"), err)
 		}
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 	})
 }
 
@@ -1073,11 +1073,11 @@ func (m *Model) SetExtensionSetting(id, key string, val any) {
 	}
 	m.async(func(context.Context) error {
 		return mgr.SetSetting(id, key, val)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.toastError(tr("Could not save setting"), err)
+			m.toastError(u, tr("Could not save setting"), err)
 		}
-		m.refreshExtensions()
+		m.refreshExtensions(u)
 	})
 }
 

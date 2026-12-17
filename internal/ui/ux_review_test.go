@@ -126,7 +126,7 @@ func TestStopAllForUpdateDoesNotSetQuitting(t *testing.T) {
 	p.Frame()
 
 	called := false
-	m.StopAllForUpdate(func() { called = true })
+	ggui.RunAction(func(u ggui.UI) { m.StopAllForUpdate(u, func() { called = true }) })
 	settle(t, p, func() bool { return called }, "StopAllForUpdate callback")
 	if m.quitting {
 		t.Fatal("StopAllForUpdate must not set m.quitting = true")
@@ -149,27 +149,27 @@ func TestCloseEditorConfirmsOnlyWhenDirty(t *testing.T) {
 	p.Frame()
 
 	// Clean editor closes immediately.
-	m.NewSandbox("nginx:alpine")
+	ggui.RunAction(func(u ggui.UI) { m.NewSandbox(u, "nginx:alpine") })
 	p.Frame()
-	m.CloseEditor()
-	if ggui.Peek(m.EditorOpen) {
+	ggui.RunAction(func(u ggui.UI) { m.CloseEditor(u) })
+	if snapshot(m.EditorOpen) {
 		t.Fatal("clean editor did not close immediately")
 	}
-	if ggui.Peek(m.ConfirmOpen) {
+	if snapshot(m.ConfirmOpen) {
 		t.Fatal("clean editor should not open confirm dialog")
 	}
 
 	// Dirty editor asks for confirmation.
-	m.NewSandbox("nginx:alpine")
-	m.Draft.Update(func(d Draft) Draft { d.Memory = "1g"; return d })
+	ggui.RunAction(func(u ggui.UI) { m.NewSandbox(u, "nginx:alpine") })
+	ggui.RunAction(func(u ggui.UI) { u.Update(m.Draft, func(d Draft) Draft { d.Memory = "1g"; return d }) })
 	p.Frame()
-	m.CloseEditor()
-	if !ggui.Peek(m.ConfirmOpen) || !ggui.Peek(m.EditorOpen) {
-		t.Fatalf("dirty editor should open confirm dialog and stay open: confirm=%v editor=%v", ggui.Peek(m.ConfirmOpen), ggui.Peek(m.EditorOpen))
+	ggui.RunAction(func(u ggui.UI) { m.CloseEditor(u) })
+	if !snapshot(m.ConfirmOpen) || !snapshot(m.EditorOpen) {
+		t.Fatalf("dirty editor should open confirm dialog and stay open: confirm=%v editor=%v", snapshot(m.ConfirmOpen), snapshot(m.EditorOpen))
 	}
-	m.ConfirmOpen.Set(false)
-	m.RunConfirmed()
-	if ggui.Peek(m.EditorOpen) {
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ConfirmOpen, false) })
+	ggui.RunAction(func(u ggui.UI) { m.RunConfirmed(u) })
+	if snapshot(m.EditorOpen) {
 		t.Fatal("confirming discard should close editor")
 	}
 }

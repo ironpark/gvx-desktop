@@ -70,7 +70,7 @@ func TestOverviewCustomize(t *testing.T) {
 		}
 		return false
 	}
-	order := func() []string { return tileIDs(ggui.Peek(m.Overview)) }
+	order := func() []string { return tileIDs(snapshot(m.Overview)) }
 	saved := func() string {
 		s, err := st.Settings()
 		if err != nil {
@@ -85,7 +85,7 @@ func TestOverviewCustomize(t *testing.T) {
 	}
 	p.Tap("Customize")
 	p.Frame()
-	if !ggui.Peek(m.OverviewEdit) || !shows("Done") || !shows("Reset to default") || !shows("Move Usage later") || shows("Customize") {
+	if !snapshot(m.OverviewEdit) || !shows("Done") || !shows("Reset to default") || !shows("Move Usage later") || shows("Customize") {
 		t.Fatalf("the editor:\n%s", p.Semantics())
 	}
 
@@ -98,7 +98,7 @@ func TestOverviewCustomize(t *testing.T) {
 	}
 	p.Tap("Cancel")
 	p.Frame()
-	if got := order(); !slices.Equal(got, tileIDs(defaultOverview())) || ggui.Peek(m.OverviewEdit) || saved() != "" {
+	if got := order(); !slices.Equal(got, tileIDs(defaultOverview())) || snapshot(m.OverviewEdit) || saved() != "" {
 		t.Errorf("after Cancel: %v, kept %q", got, saved())
 	}
 
@@ -115,9 +115,9 @@ func TestOverviewCustomize(t *testing.T) {
 	}
 
 	// Its width, by the buttons, and its place, by dragging it onto another.
-	m.SizeTile(TileAttention, TileHalf)
+	ggui.RunAction(func(u ggui.UI) { m.SizeTile(u, TileAttention, TileHalf) })
 	p.Frame()
-	if got := ggui.Peek(m.Overview)[0]; got.Size != TileHalf {
+	if got := snapshot(m.Overview)[0]; got.Size != TileHalf {
 		t.Errorf("sized %c", got.Size)
 	}
 	from, ok := p.Find("Move Top by CPU earlier")
@@ -141,12 +141,12 @@ func TestOverviewCustomize(t *testing.T) {
 
 	p.Tap("Done")
 	p.Frame()
-	if ggui.Peek(m.OverviewEdit) || shows("Done") {
+	if snapshot(m.OverviewEdit) || shows("Done") {
 		t.Error("Done left the editor open")
 	}
 	line := saved()
-	if got := parseOverview(line); !slices.Equal(got, ggui.Peek(m.Overview)) || line == "" {
-		t.Errorf("kept %q for %v", line, ggui.Peek(m.Overview))
+	if got := parseOverview(line); !slices.Equal(got, snapshot(m.Overview)) || line == "" {
+		t.Errorf("kept %q for %v", line, snapshot(m.Overview))
 	}
 
 	// Reset is the default page again, kept as no line at all.
@@ -160,13 +160,13 @@ func TestOverviewCustomize(t *testing.T) {
 	}
 
 	// Leaving the page keeps what was changed, as Done does.
-	m.EditOverview()
-	m.ToggleTile(TileQuick)
-	m.Go(PageSettings)
+	ggui.RunAction(func(u ggui.UI) { m.EditOverview(u) })
+	ggui.RunAction(func(u ggui.UI) { m.ToggleTile(u, TileQuick) })
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageSettings) })
 	p.Frame()
 	// The presets' tile is off the default page, so the toggle turned it on.
-	if ggui.Peek(m.OverviewEdit) || !slices.Contains(parseOverview(saved()), Tile{ID: TileQuick, Size: TileFull}) || saved() == "" {
-		t.Errorf("left while editing: edit %v, kept %q", ggui.Peek(m.OverviewEdit), saved())
+	if snapshot(m.OverviewEdit) || !slices.Contains(parseOverview(saved()), Tile{ID: TileQuick, Size: TileFull}) || saved() == "" {
+		t.Errorf("left while editing: edit %v, kept %q", snapshot(m.OverviewEdit), saved())
 	}
 }
 
@@ -196,7 +196,7 @@ func TestHideOverviewSetting(t *testing.T) {
 		return false
 	}
 
-	if got := ggui.Peek(m.Page); got != PageDashboard {
+	if got := snapshot(m.Page); got != PageDashboard {
 		t.Fatalf("initial page = %q, want %q", got, PageDashboard)
 	}
 	if !hasNav("Overview") {
@@ -204,13 +204,13 @@ func TestHideOverviewSetting(t *testing.T) {
 	}
 
 	// Hiding Overview while on PageDashboard redirects immediately to PageSandboxes.
-	m.EditOverview()
-	m.UpdateSettings(func(s *store.Settings) { s.HideOverview = true })
+	ggui.RunAction(func(u ggui.UI) { m.EditOverview(u) })
+	ggui.RunAction(func(u ggui.UI) { m.UpdateSettings(u, func(s *store.Settings) { s.HideOverview = true }) })
 	p.Frame()
-	if got := ggui.Peek(m.Page); got != PageSandboxes {
+	if got := snapshot(m.Page); got != PageSandboxes {
 		t.Fatalf("page after HideOverview = %q, want %q", got, PageSandboxes)
 	}
-	if ggui.Peek(m.OverviewEdit) {
+	if snapshot(m.OverviewEdit) {
 		t.Fatal("OverviewEdit remained true after hiding Overview")
 	}
 	if hasNav("Overview") {
@@ -218,9 +218,9 @@ func TestHideOverviewSetting(t *testing.T) {
 	}
 
 	// Navigating to PageDashboard while hidden redirects to PageSandboxes.
-	m.Go(PageDashboard)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageDashboard) })
 	p.Frame()
-	if got := ggui.Peek(m.Page); got != PageSandboxes {
+	if got := snapshot(m.Page); got != PageSandboxes {
 		t.Fatalf("Go(PageDashboard) while hidden = %q, want %q", got, PageSandboxes)
 	}
 
@@ -233,14 +233,14 @@ func TestHideOverviewSetting(t *testing.T) {
 		m2.Attach(p2)
 	})
 	p2.Frame()
-	if got := ggui.Peek(m2.Page); got != PageSandboxes {
+	if got := snapshot(m2.Page); got != PageSandboxes {
 		p2.Close()
 		t.Fatalf("restarted model page = %q, want %q", got, PageSandboxes)
 	}
 	p2.Close()
 
 	// Re-enabling via Settings switch restores Overview in sidebar and allows navigation.
-	m.Go(PageSettings)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageSettings) })
 	p.Frame()
 	p.Tap("Show Overview")
 	p.Frame()
@@ -254,9 +254,9 @@ func TestHideOverviewSetting(t *testing.T) {
 	if !hasNav("Overview") {
 		t.Fatalf("Overview missing from sidebar after re-enabling:\n%s", p.Semantics())
 	}
-	m.Go(PageDashboard)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageDashboard) })
 	p.Frame()
-	if got := ggui.Peek(m.Page); got != PageDashboard {
+	if got := snapshot(m.Page); got != PageDashboard {
 		t.Fatalf("Go(PageDashboard) after re-enabling = %q, want %q", got, PageDashboard)
 	}
 }

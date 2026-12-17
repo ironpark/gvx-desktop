@@ -40,8 +40,8 @@ var networkCols = []listCol{
 // that is opened in the sheet under it.
 func networksPage(m *Model) ggui.Widget {
 	all := ggui.Map(m.DockerNetworks, func(l Listing[dockerapi.Network]) []dockerapi.Network { return sortNetworks(l.Items) }).WithEqual(nil)
-	visible := ggui.Derived(func() []dockerapi.Network {
-		return filterNetworks(scopeNetworks(all.Get(), m.NetworkScope.Get()), m.NetworkQuery.Get())
+	visible := ggui.Derived(func(r ggui.Read) []dockerapi.Network {
+		return filterNetworks(scopeNetworks(r.Get(all), r.Get(m.NetworkScope)), r.Get(m.NetworkQuery))
 	}).WithEqual(nil)
 
 	tabs := make([]ui.TabPage, len(networkScopes))
@@ -50,8 +50,8 @@ func networksPage(m *Model) ggui.Widget {
 		tabs[i] = ui.Tab(networkScopeTitle(scope), nil).Header(tabHead(networkScopeTitle(scope), count))
 	}
 	scopeBind := ggui.Bind(
-		func() int { return max(slices.Index(networkScopes, m.NetworkScope.Get()), 0) },
-		func(i int) { m.NetworkScope.Set(networkScopes[i]) },
+		func(r ggui.Read) int { return max(slices.Index(networkScopes, r.Get(m.NetworkScope)), 0) },
+		func(u ggui.UI, i int) { u.Set(m.NetworkScope, networkScopes[i]) },
 	)
 	closed := ggui.Not(m.ContainersOpen)
 	bar := widget.Column(
@@ -62,16 +62,16 @@ func networksPage(m *Model) ggui.Widget {
 				if on {
 					label, icon = tr("List"), lucide.List
 				}
-				return ui.Button(label, func() { m.NetworkMap.Set(!on) }).Outline().Size(ui.ButtonSmall).Icon(glyph(icon, 14))
+				return ui.Button(label, func(u ggui.UI) { u.Set(m.NetworkMap, !on) }).Outline().Size(ui.ButtonSmall).Leading(glyph(icon, 14))
 			}),
-			tip(iconButton(lucide.RefreshCw, tr("Refresh networks"), func() {
-				m.LoadDockerNetworks()
-				m.LoadDocker()
+			tip(iconButton(lucide.RefreshCw, tr("Refresh networks"), func(u ggui.UI) {
+				m.LoadDockerNetworks(u)
+				m.LoadDocker(u)
 			}).BindDisabled(closed), tr("Refresh")),
-			ui.Button(tr("Prune"), m.AskPruneNetworks).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.Eraser, 14)).BindDisabled(ggui.Derived(func() bool {
-				return !m.ContainersOpen.Get() || m.BusyOps.Get()["net:prune"]
+			ui.Button(tr("Prune"), m.AskPruneNetworks).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.Eraser, 14)).BindDisabled(ggui.Derived(func(r ggui.Read) bool {
+				return !r.Get(m.ContainersOpen) || r.Get(m.BusyOps)["net:prune"]
 			})),
-			ui.Button(tr("Create network"), m.OpenNetworkDialog).Size(ui.ButtonSmall).Icon(glyph(lucide.Plus, 14)).BindDisabled(closed),
+			ui.Button(tr("Create network"), m.OpenNetworkDialog).Size(ui.ButtonSmall).Leading(glyph(lucide.Plus, 14)).BindDisabled(closed),
 		)),
 		// The tabs and the filter are the list's: the map draws what runs,
 		// whatever the list was narrowed to.
@@ -96,12 +96,12 @@ func networksPage(m *Model) ggui.Widget {
 		return selectedItems(items, sel, netKey, netCanSelect)
 	}).WithEqual(nil)
 	checkedCount := ggui.Map(checkedItems, func(items []dockerapi.Network) int { return len(items) })
-	clearChecked := func() { clearSelection(checked) }
+	clearChecked := func(u ggui.UI) { clearSelection(u, checked) }
 	ticks := selectCheckboxColumn(visible, checked, netKey, netLabel, netCanSelect)
 	bulkBar := ggui.If(ggui.Map(checkedCount, func(n int) bool { return n > 0 }), func() ggui.Widget {
-		remove := ui.Button(tr("Remove…"), func() {
-			m.AskRemoveNetworks(ggui.Peek(checkedItems), clearChecked)
-		}).Destructive().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.Trash, 13)).BindDisabled(ggui.Map(m.BusyOps, func(b map[string]bool) bool {
+		remove := ui.Button(tr("Remove…"), func(u ggui.UI) {
+			m.AskRemoveNetworks(u, u.Peek(checkedItems), clearChecked)
+		}).Destructive().Size(ui.ButtonExtraSmall).Leading(glyph(lucide.Trash, 13)).BindDisabled(ggui.Map(m.BusyOps, func(b map[string]bool) bool {
 			return b["net:bulk"]
 		}))
 		return widget.Box(bulkActionStrip(checkedCount, clearChecked, remove)).Pad(8, pageSide, 0, pageSide)
@@ -112,20 +112,20 @@ func networksPage(m *Model) ggui.Widget {
 	nav := &rowNav{}
 	step := func(key string) func(int) {
 		return func(by int) {
-			rows := ggui.Peek(visible)
+			rows := snapshot(visible)
 			at := slices.IndexFunc(rows, func(n dockerapi.Network) bool { return n.ID == key })
 			if i := at + by; at >= 0 && i >= 0 && i < len(rows) {
 				nav.claim = rows[i].ID
 			}
 		}
 	}
-	list := widget.EachKeyed(visible, netKey, func(it widget.EachItem[dockerapi.Network]) ggui.Widget {
-		key := it.Initial().ID
-		return listRow(it.Initial().Name, networkCells(m, it.Value), func() { m.SelectNetwork(key) }).
-			Named(ggui.Map(it.Value, netLabel)).
+	list := widget.EachKeyed(visible, netKey, func(_ ggui.Build, _ string, it ggui.Source[dockerapi.Network]) ggui.Widget {
+		key := snapshot(it).ID
+		return listRow(snapshot(it).Name, networkCells(m, it), func(u ggui.UI) { m.SelectNetwork(u, key) }).
+			Named(ggui.Map(it, netLabel)).
 			Selected(ggui.Map(m.Network, func(n dockerapi.Network) bool { return n.ID == key })).
-			Lead(ticks.Cell(it.Value)).
-			Actions(networkRowActions(m, it.Value)).
+			Lead(ticks.Cell(it)).
+			Actions(networkRowActions(m, it)).
 			Nav(nav, key, step(key))
 	}).Stretch()
 
@@ -133,16 +133,16 @@ func networksPage(m *Model) ggui.Widget {
 		state int
 		err   string
 	}
-	state := ggui.Derived(func() netViewState {
-		l := m.DockerNetworks.Get()
+	state := ggui.Derived(func(r ggui.Read) netViewState {
+		l := r.Get(m.DockerNetworks)
 		switch {
-		case m.ContainersAccess.Get() != ContainersOpen:
+		case r.Get(m.ContainersAccess) != ContainersOpen:
 			return netViewState{}
 		case l.Err != "":
 			return netViewState{state: networksFailed, err: l.Err}
 		case !l.Loaded:
 			return netViewState{state: networksLoading}
-		case len(visible.Get()) == 0:
+		case len(r.Get(visible)) == 0:
 			return netViewState{state: networksFiltered}
 		}
 		return netViewState{state: networksListed}
@@ -158,9 +158,9 @@ func networksPage(m *Model) ggui.Widget {
 		case networksFiltered:
 			return widget.Center(widget.Column(
 				ui.Caption(tr("No networks match the current filter.")),
-				ui.Button(tr("Clear filter"), func() {
-					m.NetworkQuery.Set("")
-					m.NetworkScope.Set(NetworkScopeAll)
+				ui.Button(tr("Clear filter"), func(u ggui.UI) {
+					u.Set(m.NetworkQuery, "")
+					u.Set(m.NetworkScope, NetworkScopeAll)
 				}).Outline().Size(ui.ButtonExtraSmall),
 			).Gap(10).Align(widget.AlignCenter))
 		}
@@ -249,9 +249,9 @@ func networkCells(m *Model, r ggui.Readable[dockerapi.Network]) ggui.Widget {
 		names      string
 		none       bool // host and none, which hold no container apart
 	}
-	members := ggui.View(ggui.Derived(func() membersView {
-		n := r.Get()
-		mem := networkMembers(n, m.DockerContainers.Get().Items)
+	members := ggui.View(ggui.Derived(func(rd ggui.Read) membersView {
+		n := rd.Get(r)
+		mem := networkMembers(n, rd.Get(m.DockerContainers).Items)
 		v := membersView{n: len(mem), none: n.Name == "host" || n.Name == "none"}
 		var names []string
 		for _, x := range mem {
@@ -338,7 +338,7 @@ func networkRemovable(n dockerapi.Network) string {
 
 func networkRemoveButton(m *Model, n dockerapi.Network, busy bool) ggui.Widget {
 	why := networkRemovable(n)
-	b := iconButton(lucide.Trash, tr("Remove %s", n.Name), func() { m.AskRemoveNetwork(n) }).Disabled(why != "" || busy)
+	b := iconButton(lucide.Trash, tr("Remove %s", n.Name), func(u ggui.UI) { m.AskRemoveNetwork(u, n) }).Disabled(why != "" || busy)
 	if why != "" {
 		return tip(b, why)
 	}
@@ -348,16 +348,16 @@ func networkRemoveButton(m *Model, n dockerapi.Network, busy bool) ggui.Widget {
 // networkMenu is what can be done with a network.
 func networkMenu(m *Model, n dockerapi.Network, busy bool) ggui.Widget {
 	return moreMenu(tr("More actions for %s", n.Name),
-		ui.MenuItem(tr("Copy name"), func() { m.Copy(n.Name, n.Name) }),
-		ui.MenuItem(tr("Copy ID"), func() { m.Copy(n.ID, n.ShortID()) }),
-		ui.MenuItem(tr("Copy docker run command"), func() {
-			m.Copy("docker run --rm -it --network "+n.Name+" alpine sh", "docker run")
+		ui.MenuItem(tr("Copy name"), func(u ggui.UI) { m.Copy(u, n.Name, n.Name) }),
+		ui.MenuItem(tr("Copy ID"), func(u ggui.UI) { m.Copy(u, n.ID, n.ShortID()) }),
+		ui.MenuItem(tr("Copy docker run command"), func(u ggui.UI) {
+			m.Copy(u, "docker run --rm -it --network "+n.Name+" alpine sh", "docker run")
 		}).Disabled(n.Name == "none"),
-		ui.MenuItem(tr("Copy docker network inspect command"), func() {
-			m.Copy("docker network inspect "+n.Name, "docker network inspect")
+		ui.MenuItem(tr("Copy docker network inspect command"), func(u ggui.UI) {
+			m.Copy(u, "docker network inspect "+n.Name, "docker network inspect")
 		}),
 		ui.MenuSeparator(),
-		ui.MenuItem(tr("Remove…"), func() { m.AskRemoveNetwork(n) }).Destructive().Disabled(networkRemovable(n) != "" || busy),
+		ui.MenuItem(tr("Remove…"), func(u ggui.UI) { m.AskRemoveNetwork(u, n) }).Destructive().Disabled(networkRemovable(n) != "" || busy),
 	)
 }
 
@@ -366,8 +366,8 @@ func networkMenu(m *Model, n dockerapi.Network, busy bool) ggui.Widget {
 func networkSheet(m *Model) ggui.Widget {
 	// While the sheet goes down it keeps the network it showed.
 	last := ""
-	shown := ggui.Derived(func() string {
-		if id := m.Network.Get().ID; id != "" {
+	shown := ggui.Derived(func(r ggui.Read) string {
+		if id := r.Get(m.Network).ID; id != "" {
 			last = id
 		}
 		return last
@@ -383,15 +383,15 @@ func networkSheet(m *Model) ggui.Widget {
 			busy    bool
 		}
 		var kept dockerapi.Network
-		v := ggui.Derived(func() view {
-			ctrs := m.DockerContainers.Get().Items
-			for _, n := range m.DockerNetworks.Get().Items {
+		v := ggui.Derived(func(r ggui.Read) view {
+			ctrs := r.Get(m.DockerContainers).Items
+			for _, n := range r.Get(m.DockerNetworks).Items {
 				if n.ID == id {
 					kept = n
 					break
 				}
 			}
-			return view{kept, networkMembers(kept, ctrs), networkCandidates(kept, ctrs), m.BusyOps.Get()["net:"+id]}
+			return view{kept, networkMembers(kept, ctrs), networkCandidates(kept, ctrs), r.Get(m.BusyOps)["net:"+id]}
 		}).WithEqual(func(a, b view) bool {
 			return a.n.Equal(b.n) && a.busy == b.busy && slicesEqualMembers(a.members, b.members) &&
 				slices.EqualFunc(a.others, b.others, func(x, y dockerapi.Container) bool {
@@ -460,7 +460,7 @@ func networkHead(m *Model, n dockerapi.Network, members []NetworkMember, others 
 	}
 	actions := []ggui.Widget{networkConnectMenu(m, n, others, busy)}
 	if networkRemovable(n) == "" {
-		actions = append(actions, ui.Button(tr("Remove"), func() { m.AskRemoveNetwork(n) }).Outline().Icon(glyph(lucide.Trash, 14)).Disabled(busy))
+		actions = append(actions, ui.Button(tr("Remove"), func(u ggui.UI) { m.AskRemoveNetwork(u, n) }).Outline().Leading(glyph(lucide.Trash, 14)).Disabled(busy))
 	}
 	actions = append(actions, networkMenu(m, n, busy))
 	// The name and what it is share the room before the actions, which
@@ -486,17 +486,17 @@ func networkConnectMenu(m *Model, n dockerapi.Network, others []dockerapi.Contai
 		return ggui.Empty()
 	}
 	face := widget.Row(glyph(lucide.Plus, 14), widget.Text(tr("Connect container")).Size(12).Weight(ggui.WeightMedium).NoWrap()).Gap(6).Align(widget.AlignCenter)
-	var entries []ggui.Widget
+	var entries []ui.MenuEntry
 	for _, c := range others {
 		label := c.Name()
 		if c.State != "running" {
 			label += "  ·  " + c.State
 		}
-		entries = append(entries, ui.MenuItem(label, func() { m.ConnectNetwork(n, c) }))
+		entries = append(entries, ui.MenuItem(label, func(u ggui.UI) { m.ConnectNetwork(u, n, c) }))
 	}
 	menu := ui.MenuWith(face, entries...).Name(tr("Connect a container to %s", n.Name)).Disabled(len(others) == 0 || busy)
 	menu.Popup().Align(widget.PopupEnd)
-	w := uitheme.Override(func(t *uitheme.Theme) { *t = *ui.ButtonDefault.Restyle(t, ui.ButtonSmall.Base) }, menu)
+	w := restyled(func(t *uitheme.Theme) *uitheme.Theme { return ui.ButtonDefault.Restyle(t, ui.ButtonSmall.Base) }, menu)
 	if len(others) == 0 {
 		return tip(w, tr("Every container is on it already, or there is none."))
 	}
@@ -539,7 +539,7 @@ func networkInfo(m *Model, n dockerapi.Network) ggui.Widget {
 		kvText(tr("Name"), n.Name),
 		kv("ID", widget.Row(
 			widget.Flexible(ui.Mono(n.ID).Size(12).NoWrap().Ellipsis()),
-			tip(iconButton(lucide.Copy, tr("Copy ID"), func() { m.Copy(n.ID, n.ShortID()) }), tr("Copy ID")),
+			tip(iconButton(lucide.Copy, tr("Copy ID"), func(u ggui.UI) { m.Copy(u, n.ID, n.ShortID()) }), tr("Copy ID")),
 		).Gap(6).Align(widget.AlignCenter)),
 		kvText(tr("Driver"), n.Driver),
 		kvText(tr("Subnet"), sub),
@@ -625,18 +625,18 @@ func networkMemberCells(m *Model, n dockerapi.Network, mem NetworkMember, busy b
 	if addr != "" {
 		row = append(row,
 			ui.Mono(addr).Size(12).Color(colorGray).NoWrap(),
-			tip(iconButton(lucide.Copy, tr("Copy address"), func() { m.Copy(addr, addr) }), tr("Copy address")),
+			tip(iconButton(lucide.Copy, tr("Copy address"), func(u ggui.UI) { m.Copy(u, addr, addr) }), tr("Copy address")),
 		)
 	}
 	if mem.State != "" {
 		id := mem.ID
-		row = append(row, tip(iconButton(lucide.ArrowRight, tr("Show %s", displayName), func() {
-			m.ShowContainer(id, 1)
+		row = append(row, tip(iconButton(lucide.ArrowRight, tr("Show %s", displayName), func(u ggui.UI) {
+			m.ShowContainer(u, id, 1)
 		}), tr("Show container")))
 	}
 	if n.Name != "host" && n.Name != "none" {
-		row = append(row, tip(iconButton(lucide.Unplug, tr("Disconnect %s", displayName), func() {
-			m.AskDisconnectNetwork(n, mem)
+		row = append(row, tip(iconButton(lucide.Unplug, tr("Disconnect %s", displayName), func(u ggui.UI) {
+			m.AskDisconnectNetwork(u, n, mem)
 		}).Disabled(busy), tr("Disconnect")))
 	}
 	return row

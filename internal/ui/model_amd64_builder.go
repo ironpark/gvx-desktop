@@ -107,15 +107,15 @@ func defaultRunVMHelper(ctx context.Context, subcmd string) (vmhelper.CheckResul
 
 // CheckAmd64 runs `<exe> __vm-helper check` in the background to check Apple
 // silicon, macOS 13+, virtualization entitlement, and Rosetta availability.
-func (m *Model) CheckAmd64() {
+func (m *Model) CheckAmd64(u ggui.UI) {
 	if m.Offline {
 		return
 	}
-	cur := ggui.Peek(m.Amd64Check)
+	cur := u.Peek(m.Amd64Check)
 	if cur.Checking || cur.Installing {
 		return
 	}
-	m.Amd64Check.Update(func(c Amd64CheckState) Amd64CheckState {
+	u.Update(m.Amd64Check, func(c Amd64CheckState) Amd64CheckState {
 		c.Checking = true
 		return c
 	})
@@ -127,26 +127,26 @@ func (m *Model) CheckAmd64() {
 		var err error
 		res, err = run(ctx, vmhelper.CmdCheck)
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		next := Amd64CheckState{Checked: true, Result: res}
 		if err != nil {
 			next.Err = firstLine(err.Error())
 		}
-		m.Amd64Check.Set(next)
+		u.Set(m.Amd64Check, next)
 	})
 }
 
 // InstallRosetta runs `<exe> __vm-helper install-rosetta` so macOS shows its
 // Rosetta installation prompt, then refreshes Amd64Check with the result.
-func (m *Model) InstallRosetta() {
+func (m *Model) InstallRosetta(u ggui.UI) {
 	if m.Offline {
 		return
 	}
-	cur := ggui.Peek(m.Amd64Check)
+	cur := u.Peek(m.Amd64Check)
 	if cur.Installing || cur.Checking {
 		return
 	}
-	m.Amd64Check.Update(func(c Amd64CheckState) Amd64CheckState {
+	u.Update(m.Amd64Check, func(c Amd64CheckState) Amd64CheckState {
 		c.Installing = true
 		c.Err = ""
 		return c
@@ -159,17 +159,17 @@ func (m *Model) InstallRosetta() {
 		var err error
 		res, err = run(ctx, vmhelper.CmdInstallRosetta)
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		next := Amd64CheckState{Checked: true, Result: res}
 		if err != nil {
 			next.Err = firstLine(err.Error())
-			m.toastError(tr("Rosetta installation failed"), err)
+			m.toastError(u, tr("Rosetta installation failed"), err)
 		} else if res.Err != "" {
-			m.toastError(tr("Rosetta installation failed"), errors.New(res.Err))
+			m.toastError(u, tr("Rosetta installation failed"), errors.New(res.Err))
 		} else if res.Rosetta == vmhelper.RosettaInstalled {
-			m.toastOK(tr("Rosetta installed"), tr("You can now turn on amd64 builds."))
+			m.toastOK(u, tr("Rosetta installed"), tr("You can now turn on amd64 builds."))
 		}
-		m.Amd64Check.Set(next)
+		u.Set(m.Amd64Check, next)
 	})
 }
 
@@ -201,11 +201,11 @@ func (m *Model) amd64Config() (*engine.Amd64Config, error) {
 	}, nil
 }
 
-func (m *Model) refreshAmd64State() {
+func (m *Model) refreshAmd64State(u ggui.UI) {
 	if m.Offline || m.sandboxEngine == nil {
 		return
 	}
-	m.Amd64State.Set(m.sandboxEngine.Amd64State())
+	u.Set(m.Amd64State, m.sandboxEngine.Amd64State())
 }
 
 const (
@@ -215,7 +215,7 @@ const (
 )
 
 func (m *Model) watchAmd64Check() {
-	ggui.Watch(m.Amd64Check, func(c Amd64CheckState) {
+	m.watch(m.Amd64Check, func(_ ggui.UI, c Amd64CheckState) ggui.Cleanup {
 		switch {
 		case !c.Checked || c.Err != "":
 			m.rosettaState.Store(rosettaUnknown)
@@ -224,6 +224,7 @@ func (m *Model) watchAmd64Check() {
 		default:
 			m.rosettaState.Store(rosettaMissing)
 		}
+		return nil
 	})
 }
 
@@ -308,11 +309,11 @@ func (m *Model) microVMConfig(set store.Settings) (*engine.MicroVMConfig, error)
 	}, nil
 }
 
-func (m *Model) refreshMicroVMState() {
+func (m *Model) refreshMicroVMState(u ggui.UI) {
 	if m.Offline || m.sandboxEngine == nil {
 		return
 	}
-	m.MicroVMState.Set(m.sandboxEngine.MicroVMState())
+	u.Set(m.MicroVMState, m.sandboxEngine.MicroVMState())
 }
 
 // SetMicroVMContainers turns the experimental per-container Linux micro-VM
@@ -320,27 +321,27 @@ func (m *Model) refreshMicroVMState() {
 // virtualization support (Apple silicon, macOS 13+, Virtualization); Rosetta is
 // NOT required so arm64 containers with --runtime=microvm work immediately.
 // Turning it off is always allowed and stops any running micro-VM containers.
-func (m *Model) SetMicroVMContainers(on bool) {
-	set := ggui.Peek(m.Settings)
+func (m *Model) SetMicroVMContainers(u ggui.UI, on bool) {
+	set := u.Peek(m.Settings)
 	if set.MicroVMContainers == on {
 		return
 	}
-	if on && !ggui.Peek(m.Amd64Check).MicroVMOK() {
+	if on && !u.Peek(m.Amd64Check).MicroVMOK() {
 		return
 	}
-	m.UpdateSettings(func(s *store.Settings) { s.MicroVMContainers = on })
+	m.UpdateSettings(u, func(s *store.Settings) { s.MicroVMContainers = on })
 	if m.Offline || m.sandboxEngine == nil {
 		return
 	}
-	m.applyMicroVMConfig(on)
+	m.applyMicroVMConfig(u, on)
 }
 
 // SetMicroVMResources persists the default per-VM CPU and memory limits (clamped
 // to valid host bounds) and updates the live engine configuration without
 // disrupting running micro-VMs.
-func (m *Model) SetMicroVMResources(cpus, memMiB int) {
+func (m *Model) SetMicroVMResources(u ggui.UI, cpus, memMiB int) {
 	cpus, memMiB = clampMicroVMResources(cpus, memMiB)
-	cur := ggui.Peek(m.Settings)
+	cur := u.Peek(m.Settings)
 	if cur.MicroVMCPUs == cpus && cur.MicroVMMemoryMiB == memMiB {
 		return
 	}
@@ -348,30 +349,30 @@ func (m *Model) SetMicroVMResources(cpus, memMiB int) {
 		cur.MicroVMMemoryMiB == 0 && memMiB == store.DefaultMicroVMMemoryMiB {
 		return
 	}
-	m.UpdateSettings(func(s *store.Settings) {
+	m.UpdateSettings(u, func(s *store.Settings) {
 		s.MicroVMCPUs = cpus
 		s.MicroVMMemoryMiB = memMiB
 	})
 	if m.Offline || m.sandboxEngine == nil {
 		return
 	}
-	if set := ggui.Peek(m.Settings); set.MicroVMContainers {
-		m.applyMicroVMConfig(true)
+	if set := u.Peek(m.Settings); set.MicroVMContainers {
+		m.applyMicroVMConfig(u, true)
 	}
 }
 
 // AddMicroVMImage registers an image reference or wildcard pattern so containers
 // created from matching images automatically run in the Linux micro-VM runtime.
-func (m *Model) AddMicroVMImage(raw string) {
+func (m *Model) AddMicroVMImage(u ggui.UI, raw string) {
 	pat := engine.NormalizeMicroVMImagePattern(raw)
 	if pat == "" {
 		return
 	}
-	cur := ggui.Peek(m.Settings)
+	cur := u.Peek(m.Settings)
 	if slices.Contains(cur.MicroVMImages, pat) {
 		return
 	}
-	m.UpdateSettings(func(s *store.Settings) {
+	m.UpdateSettings(u, func(s *store.Settings) {
 		if !slices.Contains(s.MicroVMImages, pat) {
 			s.MicroVMImages = append(slices.Clone(s.MicroVMImages), pat)
 		}
@@ -379,23 +380,23 @@ func (m *Model) AddMicroVMImage(raw string) {
 	if m.Offline || m.sandboxEngine == nil {
 		return
 	}
-	if set := ggui.Peek(m.Settings); set.MicroVMContainers {
-		m.applyMicroVMConfig(true)
+	if set := u.Peek(m.Settings); set.MicroVMContainers {
+		m.applyMicroVMConfig(u, true)
 	}
 }
 
 // RemoveMicroVMImage unregisters a micro-VM image rule and updates the live
 // engine configuration without disrupting running micro-VMs.
-func (m *Model) RemoveMicroVMImage(raw string) {
+func (m *Model) RemoveMicroVMImage(u ggui.UI, raw string) {
 	pat := engine.NormalizeMicroVMImagePattern(raw)
 	if pat == "" {
 		pat = strings.TrimSpace(raw)
 	}
-	cur := ggui.Peek(m.Settings)
+	cur := u.Peek(m.Settings)
 	if !slices.Contains(cur.MicroVMImages, pat) && !slices.Contains(cur.MicroVMImages, raw) {
 		return
 	}
-	m.UpdateSettings(func(s *store.Settings) {
+	m.UpdateSettings(u, func(s *store.Settings) {
 		next := make([]string, 0, len(s.MicroVMImages))
 		for _, item := range s.MicroVMImages {
 			if item == pat || item == raw {
@@ -412,12 +413,12 @@ func (m *Model) RemoveMicroVMImage(raw string) {
 	if m.Offline || m.sandboxEngine == nil {
 		return
 	}
-	if set := ggui.Peek(m.Settings); set.MicroVMContainers {
-		m.applyMicroVMConfig(true)
+	if set := u.Peek(m.Settings); set.MicroVMContainers {
+		m.applyMicroVMConfig(u, true)
 	}
 }
 
-func (m *Model) applyMicroVMConfig(on bool) {
+func (m *Model) applyMicroVMConfig(u ggui.UI, on bool) {
 	if m.Offline || m.sandboxEngine == nil {
 		return
 	}
@@ -427,28 +428,28 @@ func (m *Model) applyMicroVMConfig(on bool) {
 	var cfg *engine.MicroVMConfig
 	if on {
 		var err error
-		cfg, err = m.microVMConfig(ggui.Peek(m.Settings))
+		cfg, err = m.microVMConfig(u.Peek(m.Settings))
 		if err != nil {
-			m.toastError(tr("Could not configure micro-VM runtime"), err)
+			m.toastError(u, tr("Could not configure micro-VM runtime"), err)
 			return
 		}
 	}
 	m.async(func(context.Context) error {
 		return eng.SetMicroVM(cfg)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if m.microVMGen != gen {
 			return
 		}
-		m.refreshMicroVMState()
-		m.refreshEngineRunning()
+		m.refreshMicroVMState(u)
+		m.refreshEngineRunning(u)
 		m.refreshEngineContainerRuntimes()
 		if err != nil {
-			m.toastError(tr("Could not configure micro-VM runtime"), err)
+			m.toastError(u, tr("Could not configure micro-VM runtime"), err)
 		}
 	})
 }
 
-func (m *Model) syncAmd64BuildxNode(on bool) {
+func (m *Model) syncAmd64BuildxNode(_ ggui.UI, on bool) {
 	if m.syncAmd64NodeHook != nil {
 		m.syncAmd64NodeHook(on)
 		return
@@ -459,22 +460,22 @@ func (m *Model) syncAmd64BuildxNode(on bool) {
 // SetAmd64Builds turns the experimental amd64 builder VM on or off. Turning it
 // on requires both the sandbox engine and passing host requirements; turning it
 // off is always allowed.
-func (m *Model) SetAmd64Builds(on bool) {
-	set := ggui.Peek(m.Settings)
+func (m *Model) SetAmd64Builds(u ggui.UI, on bool) {
+	set := u.Peek(m.Settings)
 	if set.Amd64Builds == on {
 		return
 	}
-	if on && !ggui.Peek(m.Amd64Check).OK() {
+	if on && !u.Peek(m.Amd64Check).OK() {
 		return
 	}
-	m.UpdateSettings(func(s *store.Settings) { s.Amd64Builds = on })
+	m.UpdateSettings(u, func(s *store.Settings) { s.Amd64Builds = on })
 	if m.Offline || m.sandboxEngine == nil {
 		return
 	}
-	m.applyAmd64Config(on)
+	m.applyAmd64Config(u, on)
 }
 
-func (m *Model) applyAmd64Config(on bool) {
+func (m *Model) applyAmd64Config(u ggui.UI, on bool) {
 	if m.Offline || m.sandboxEngine == nil {
 		return
 	}
@@ -486,54 +487,54 @@ func (m *Model) applyAmd64Config(on bool) {
 		var err error
 		cfg, err = m.amd64Config()
 		if err != nil {
-			m.toastError(tr("Could not configure amd64 builds"), err)
+			m.toastError(u, tr("Could not configure amd64 builds"), err)
 			return
 		}
 	}
 	m.async(func(context.Context) error {
 		return eng.SetAmd64(cfg)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if m.amd64Gen != gen {
 			return
 		}
-		m.refreshAmd64State()
+		m.refreshAmd64State(u)
 		if err != nil {
-			m.toastError(tr("Could not configure amd64 builds"), err)
+			m.toastError(u, tr("Could not configure amd64 builds"), err)
 			return
 		}
-		set := ggui.Peek(m.Settings)
-		m.syncAmd64BuildxNode(on && set.Amd64Builds)
+		set := u.Peek(m.Settings)
+		m.syncAmd64BuildxNode(u, on && set.Amd64Builds)
 	})
 }
 
 // AskResetAmd64Disk confirms and deletes the amd64 builder's persistent cache
 // disk, stopping the VM first if it is running.
-func (m *Model) AskResetAmd64Disk() {
-	if m.Offline || m.sandboxEngine == nil || ggui.Peek(m.Amd64Resetting) {
+func (m *Model) AskResetAmd64Disk(u ggui.UI) {
+	if m.Offline || m.sandboxEngine == nil || u.Peek(m.Amd64Resetting) {
 		return
 	}
-	m.Confirm(
+	m.Confirm(u,
 		tr("Reset amd64 build cache?"),
 		tr("Stops the amd64 builder VM if it is running and deletes its persistent disk image. The next amd64 build starts with an empty cache."),
 		tr("Reset build cache"),
-		func() {
-			if m.sandboxEngine == nil || ggui.Peek(m.Amd64Resetting) {
+		func(u ggui.UI) {
+			if m.sandboxEngine == nil || u.Peek(m.Amd64Resetting) {
 				return
 			}
 			eng := m.sandboxEngine
-			m.Amd64Resetting.Set(true)
+			u.Set(m.Amd64Resetting, true)
 			m.async(func(ctx context.Context) error {
 				ctx, cancel := context.WithTimeout(ctx, time.Minute)
 				defer cancel()
 				return eng.ResetAmd64Disk(ctx)
-			}, func(err error) {
-				m.Amd64Resetting.Set(false)
-				m.refreshAmd64State()
+			}, func(u ggui.UI, err error) {
+				u.Set(m.Amd64Resetting, false)
+				m.refreshAmd64State(u)
 				if err != nil {
-					m.toastError(tr("Could not reset amd64 build cache"), err)
+					m.toastError(u, tr("Could not reset amd64 build cache"), err)
 					return
 				}
-				m.toastOK(tr("amd64 build cache reset"), "")
+				m.toastOK(u, tr("amd64 build cache reset"), "")
 			})
 		},
 	)

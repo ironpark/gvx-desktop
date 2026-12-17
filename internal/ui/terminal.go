@@ -57,7 +57,7 @@ func (r shellRun) Equal(o shellRun) bool { return r.target.Equal(o.target) && r.
 // what it runs and a way to start it again.
 func terminalTab(m *Model, target ggui.Readable[shellTarget], caption string, tools ...ggui.Widget) ggui.Widget {
 	restarts := ggui.State(0)
-	restart := func() { restarts.Set(ggui.Peek(restarts) + 1) }
+	restart := func(u ggui.UI) { u.Set(restarts, u.Peek(restarts)+1) }
 	activeSess := ggui.State[*term.Session](nil)
 	run := ggui.Combine(target, restarts, func(t shellTarget, n int) shellRun { return shellRun{t, n} }).WithEqual(shellRun.Equal)
 	canRun := ggui.Map(target, func(t shellTarget) bool { return t.Why == "" && t.Key != "" && t.Start != nil })
@@ -72,17 +72,17 @@ func terminalTab(m *Model, target ggui.Readable[shellTarget], caption string, to
 		}
 		return shellView(m, t, restart, activeSess)
 	})
-	copyBtn := tip(iconButton(lucide.Copy, tr("Copy selection"), func() {
-		if s := ggui.Peek(activeSess); s != nil {
+	copyBtn := tip(iconButton(lucide.Copy, tr("Copy selection"), func(u ggui.UI) {
+		if s := u.Peek(activeSess); s != nil {
 			if sel := s.Selection(); sel != "" {
-				m.Copy(sel, tr("Terminal selection"))
+				m.Copy(u, sel, tr("Terminal selection"))
 			} else if txt := s.Text(); txt != "" {
-				m.Copy(txt, tr("Terminal screen"))
+				m.Copy(u, txt, tr("Terminal screen"))
 			}
 		}
 	}).BindDisabled(ggui.Not(hasSess)), tr("Copy"))
-	pasteBtn := tip(iconButton(lucide.ClipboardPaste, tr("Paste"), func() {
-		if s := ggui.Peek(activeSess); s != nil {
+	pasteBtn := tip(iconButton(lucide.ClipboardPaste, tr("Paste"), func(u ggui.UI) {
+		if s := u.Peek(activeSess); s != nil {
 			if txt := ggui.CurrentClipboard().Read(); txt != "" {
 				s.ClearSelection()
 				s.Paste(txt)
@@ -121,88 +121,90 @@ func (a shellState) Equal(b shellState) bool {
 
 // shellView starts a shell in t and shows it, ending it when it is
 // disposed of.
-func shellView(m *Model, t shellTarget, restart func(), activeSess *ggui.StateValue[*term.Session]) ggui.Widget {
-	st := ggui.State(shellState{}).WithEqual(shellState.Equal)
-	var (
-		sess     *term.Session
-		disposed bool // both belong to the UI thread
-	)
-	ggui.OnCleanup(func() {
-		disposed = true
-		if sess != nil {
-			if ggui.Peek(activeSess) == sess {
-				activeSess.Set(nil)
-			}
-			m.closeTerminal(sess)
-		}
-	})
-	start := t.Start
-	go func() {
-		prog, err := start(80, 24)
-		m.post(func() {
-			if disposed {
-				if prog != nil {
-					go func() { prog.Kill(); _ = prog.Close(); prog.Wait() }()
+func shellView(m *Model, t shellTarget, restart func(ggui.UI), activeSess *ggui.StateValue[*term.Session]) ggui.Widget {
+	return ggui.Component(func(b ggui.Build) ggui.Widget {
+		st := ggui.State(shellState{}).WithEqual(shellState.Equal)
+		var (
+			sess     *term.Session
+			disposed bool // both belong to the UI thread
+		)
+		b.OnCleanup(func() {
+			disposed = true
+			if sess != nil {
+				if snapshot(activeSess) == sess {
+					ggui.RunAction(func(u ggui.UI) { u.Set(activeSess, nil) })
 				}
-				return
+				m.closeTerminal(sess)
 			}
-			if err != nil {
-				st.Set(shellState{err: err})
-				return
-			}
-			s, err := term.New(prog, term.Options{Cols: 80, Rows: 24, Wake: m.repaint})
-			if err != nil {
-				st.Set(shellState{err: err})
-				return
-			}
-			sess = s
-			activeSess.Set(s)
-			m.openTerminal(s, t.TargetID)
-			st.Set(shellState{s: s})
-			go func() {
-				<-s.Done()
-				_, code := s.Exited()
-				m.post(func() {
-					if !disposed {
-						st.Set(shellState{s: s, exited: true, code: code})
-					}
-				})
-			}()
 		})
-	}()
+		start := t.Start
+		go func() {
+			prog, err := start(80, 24)
+			m.post(func(u ggui.UI) {
+				if disposed {
+					if prog != nil {
+						go func() { prog.Kill(); _ = prog.Close(); prog.Wait() }()
+					}
+					return
+				}
+				if err != nil {
+					u.Set(st, shellState{err: err})
+					return
+				}
+				s, err := term.New(prog, term.Options{Cols: 80, Rows: 24, Wake: m.repaint})
+				if err != nil {
+					u.Set(st, shellState{err: err})
+					return
+				}
+				sess = s
+				u.Set(activeSess, s)
+				m.openTerminal(s, t.TargetID)
+				u.Set(st, shellState{s: s})
+				go func() {
+					<-s.Done()
+					_, code := s.Exited()
+					m.post(func(u ggui.UI) {
+						if !disposed {
+							u.Set(st, shellState{s: s, exited: true, code: code})
+						}
+					})
+				}()
+			})
+		}()
 
-	screen := ggui.View(ggui.Map(st, func(s shellState) shellState { return shellState{s: s.s, err: s.err} }).WithEqual(shellState.Equal), func(s shellState) ggui.Widget {
-		var u unavailable
-		switch {
-		case errors.As(s.err, &u):
-			return terminalEmpty(u.title, u.text, ui.Button(tr("Retry"), restart).Outline().Size(ui.ButtonSmall))
-		case s.err != nil:
-			return widget.Column(
-				ui.Alert(tr("Could not start a shell"), s.err.Error()).Destructive().Icon(icons.Alert),
-				widget.Row(ui.Button(tr("Retry"), restart).Outline().Size(ui.ButtonSmall)),
-			).Gap(10).Stretch()
-		case s.s == nil:
-			return widget.Box(widget.Center(widget.Row(ui.Spinner().Size(14), ui.Caption(tr("Starting a shell…"))).Gap(8).Align(widget.AlignCenter))).
-				Radius(8).Border(1, colorBorder)
-		}
-		return widget.Box(newTerminalView(s.s, true)).Radius(8).Border(1, colorBorder).Clip()
+		screen := ggui.View(ggui.Map(st, func(s shellState) shellState { return shellState{s: s.s, err: s.err} }).WithEqual(shellState.Equal), func(s shellState) ggui.Widget {
+			var u unavailable
+			switch {
+			case errors.As(s.err, &u):
+				return terminalEmpty(u.title, u.text, ui.Button(tr("Retry"), restart).Outline().Size(ui.ButtonSmall))
+			case s.err != nil:
+				return widget.Column(
+					ui.Alert(tr("Could not start a shell"), s.err.Error()).Destructive().Icon(icons.Alert),
+					widget.Row(ui.Button(tr("Retry"), restart).Outline().Size(ui.ButtonSmall)),
+				).Gap(10).Stretch()
+			case s.s == nil:
+				return widget.Box(widget.Center(widget.Row(ui.Spinner().Size(14), ui.Caption(tr("Starting a shell…"))).Gap(8).Align(widget.AlignCenter))).
+					Radius(8).Outline(1, colorBorder)
+			}
+			return widget.Box(newTerminalView(s.s, true)).Radius(8).Outline(1, colorBorder).Clip()
+		})
+		ended := ggui.View(ggui.Map(st, func(s shellState) shellState { return shellState{exited: s.exited, code: s.code} }).WithEqual(shellState.Equal), func(s shellState) ggui.Widget {
+			if !s.exited {
+				return ggui.Empty()
+			}
+			text := tr("The shell ended.")
+			if s.code >= 0 {
+				text = tr("The shell ended (exit %d).", s.code)
+			}
+			return widget.Row(
+				glyph(lucide.SquareTerminal, 14).Color(colorGray),
+				widget.Expanded(ui.Caption(text).Size(12)),
+				ui.Button(tr("Restart"), restart).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.RotateCcw, 14)),
+			).Gap(8).Align(widget.AlignCenter)
+		})
+		// The screen takes what the sheet has left.
+		return widget.Column(widget.Expanded(screen), ended).Gap(8).Stretch()
 	})
-	ended := ggui.View(ggui.Map(st, func(s shellState) shellState { return shellState{exited: s.exited, code: s.code} }).WithEqual(shellState.Equal), func(s shellState) ggui.Widget {
-		if !s.exited {
-			return ggui.Empty()
-		}
-		text := tr("The shell ended.")
-		if s.code >= 0 {
-			text = tr("The shell ended (exit %d).", s.code)
-		}
-		return widget.Row(
-			glyph(lucide.SquareTerminal, 14).Color(colorGray),
-			widget.Expanded(ui.Caption(text).Size(12)),
-			ui.Button(tr("Restart"), restart).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.RotateCcw, 14)),
-		).Gap(8).Align(widget.AlignCenter)
-	})
-	// The screen takes what the sheet has left.
-	return widget.Column(widget.Expanded(screen), ended).Gap(8).Stretch()
 }
 
 // liveTerminals are the shells running in the app's terminals, which the
@@ -310,5 +312,5 @@ func (m *Model) repaint() {
 		}
 		return
 	}
-	m.post(func() {}) // a probe paints each frame whole
+	m.post(func(ggui.UI) {}) // a probe paints each frame whole
 }

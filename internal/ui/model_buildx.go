@@ -569,24 +569,24 @@ func (m *Model) amd64Socket() string {
 
 // syncSandboxBuilder configures docker buildx quietly in the background,
 // surfacing problems as a short status note in Settings.
-func (m *Model) syncSandboxBuilder() {
+func (m *Model) syncSandboxBuilder(u ggui.UI) {
 	if m.Offline || m.sandboxEngine == nil {
 		return
 	}
 	m.buildxSyncGen++
 	gen := m.buildxSyncGen
-	set := ggui.Peek(m.Settings)
+	set := u.Peek(m.Settings)
 	run := m.runCLI
 	sockPath := m.sandboxEngine.BuilderSocket()
 	amd64Sock := m.amd64Socket()
-	dockerHost := m.dockerHost()
+	dockerHost := compute(func(r ggui.Read) string { return m.dockerHost(r) })
 
 	if sockPath == "" {
 		return
 	}
 	amd64Want := set.Amd64Builds
 	nextAmd64NodeSync(m, amd64Want)
-	m.BuildxStatus.Update(func(s BuildxStatus) BuildxStatus { s.Busy = true; return s })
+	u.Update(m.BuildxStatus, func(s BuildxStatus) BuildxStatus { s.Busy = true; return s })
 	var (
 		st             BuildxStatus
 		prevSave       string
@@ -612,12 +612,12 @@ func (m *Model) syncSandboxBuilder() {
 		)
 		amd64BuildxMu.Unlock()
 		return nil
-	}, func(error) {
+	}, func(u ggui.UI, _ error) {
 		if m.buildxSyncGen != gen {
 			return
 		}
 		if (savePrev && prevSave != "") || installedAlias {
-			m.UpdateSettings(func(s *store.Settings) {
+			m.UpdateSettings(u, func(s *store.Settings) {
 				if savePrev && prevSave != "" {
 					s.DockerBuilderBefore = prevSave
 				}
@@ -626,13 +626,13 @@ func (m *Model) syncSandboxBuilder() {
 				}
 			})
 		}
-		m.BuildxStatus.Set(st)
+		u.Set(m.BuildxStatus, st)
 	})
 }
 
 // UseSandboxBuilder re-runs buildx configuration on demand from Settings.
-func (m *Model) UseSandboxBuilder() {
-	m.syncSandboxBuilder()
+func (m *Model) UseSandboxBuilder(u ggui.UI) {
+	m.syncSandboxBuilder(u)
 }
 
 // syncAmd64Node appends the amd64 builder's node (engine.Amd64NodeName,
@@ -649,7 +649,7 @@ func (m *Model) syncAmd64Node(on bool) {
 	if m.Offline || m.sandboxEngine == nil {
 		return
 	}
-	set := ggui.Peek(m.Settings)
+	set := snapshot(m.Settings)
 	wantInitial := on && set.Amd64Builds
 	gen := nextAmd64NodeSync(m, wantInitial)
 	run := m.runCLI
@@ -690,18 +690,18 @@ func (m *Model) syncAmd64Node(on bool) {
 			errMsg = firstLine(err.Error())
 		}
 		return nil
-	}, func(error) {
+	}, func(u ggui.UI, _ error) {
 		if skipped {
 			return
 		}
 		if current, _ := checkAmd64NodeSync(m, gen); !current {
 			return
 		}
-		curSet := ggui.Peek(m.Settings)
+		curSet := u.Peek(m.Settings)
 		if present && !curSet.Amd64Builds {
 			return
 		}
-		m.BuildxStatus.Update(func(s BuildxStatus) BuildxStatus {
+		u.Update(m.BuildxStatus, func(s BuildxStatus) BuildxStatus {
 			s.Amd64Node = present
 			if errMsg != "" && s.Err == "" {
 				s.Err = errMsg

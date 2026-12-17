@@ -59,7 +59,7 @@ func ownedPods(list []kubeapi.Pod, ref WorkloadRef) []kubeapi.Pod {
 }
 
 // GoKube opens the page of one of the cluster's views.
-func (m *Model) GoKube(view int) { m.Go(kubePage(view)) }
+func (m *Model) GoKube(u ggui.UI, view int) { m.Go(u, kubePage(view)) }
 
 // kubePage is the page of a view of the cluster.
 func kubePage(view int) string {
@@ -79,70 +79,70 @@ func clusterPage(page string) bool {
 }
 
 // ShowPods opens the Pods view on all the pods the System switch leaves.
-func (m *Model) ShowPods() { m.showPods(WorkloadRef{}, "") }
+func (m *Model) ShowPods(u ggui.UI) { m.showPods(u, WorkloadRef{}, "") }
 
 // ShowWorkloadPods opens the Pods view on the pods of a workload, the
 // system's with them for a workload of its own.
-func (m *Model) ShowWorkloadPods(w kubeapi.Workload) { m.showPods(refOf(w), "") }
+func (m *Model) ShowWorkloadPods(u ggui.UI, w kubeapi.Workload) { m.showPods(u, refOf(w), "") }
 
 // ShowNodePods opens the Pods view on the pods of a node, the system's
 // among them: a node runs both.
-func (m *Model) ShowNodePods(node string) {
-	m.SystemPods.Set(true)
-	m.showPods(WorkloadRef{}, node)
+func (m *Model) ShowNodePods(u ggui.UI, node string) {
+	u.Set(m.SystemPods, true)
+	m.showPods(u, WorkloadRef{}, node)
 }
 
 // showPods opens the Pods view on the pods of owner and on node, or all
 // for neither, in every namespace and with no filter. A cluster that is
 // not up has no pods to show: its page opens instead, where it is started.
-func (m *Model) showPods(owner WorkloadRef, node string) {
-	if ggui.Peek(m.PodsAccess) != PodsOpen {
-		m.Go(PageKubernetes)
+func (m *Model) showPods(u ggui.UI, owner WorkloadRef, node string) {
+	if u.Peek(m.PodsAccess) != PodsOpen {
+		m.Go(u, PageKubernetes)
 		return
 	}
 	if systemNamespace(owner.Namespace) {
-		m.SystemPods.Set(true)
+		u.Set(m.SystemPods, true)
 	}
-	m.PodOwner.Set(owner)
-	m.PodNode.Set(node)
-	m.PodQuery.Set("")
-	m.KubeNamespace.Set("")
-	m.PodSheet.Set(false)
-	m.Go(PagePods)
+	u.Set(m.PodOwner, owner)
+	u.Set(m.PodNode, node)
+	u.Set(m.PodQuery, "")
+	u.Set(m.KubeNamespace, "")
+	u.Set(m.PodSheet, false)
+	m.Go(u, PagePods)
 }
 
 // OpenPod shows a pod's details in the sheet under the Pods view.
-func (m *Model) OpenPod(key string) {
+func (m *Model) OpenPod(u ggui.UI, key string) {
 	if ns, _, _ := strings.Cut(key, "/"); systemNamespace(ns) {
-		m.SystemPods.Set(true)
+		u.Set(m.SystemPods, true)
 	}
-	m.SelectPod(key)
-	m.PodSheet.Set(true)
-	m.raiseSheet()
-	m.Go(PagePods)
+	m.SelectPod(u, key)
+	u.Set(m.PodSheet, true)
+	m.raiseSheet(u)
+	m.Go(u, PagePods)
 }
 
 // ClosePod puts the pod's details away and leaves the Pods view.
-func (m *Model) ClosePod() { m.PodSheet.Set(false) }
+func (m *Model) ClosePod(u ggui.UI) { u.Set(m.PodSheet, false) }
 
 // podOpen reports whether the chosen pod's details show: what reads its
 // logs, events and YAML reads them then.
-func (m *Model) podOpen() bool {
-	return m.Page.Get() == PagePods && m.PodSheet.Get() && m.Pod.Get().Name() != ""
+func (m *Model) podOpen(r ggui.Read) bool {
+	return r.Get(m.Page) == PagePods && r.Get(m.PodSheet) && r.Get(m.Pod).Name() != ""
 }
 
 // visiblePods are the pods the Pods view lists: those the System switch,
 // the workload and the node leave, in the chosen namespace, with the query
 // in them.
-func (m *Model) visiblePods() []kubeapi.Pod {
-	list := ownedPods(userPods(m.Pods.Get().Items, m.SystemPods.Get()), m.PodOwner.Get())
-	ns, node := m.KubeNamespace.Get(), m.PodNode.Get()
+func (m *Model) visiblePods(r ggui.Read) []kubeapi.Pod {
+	list := ownedPods(userPods(r.Get(m.Pods).Items, r.Get(m.SystemPods)), r.Get(m.PodOwner))
+	ns, node := r.Get(m.KubeNamespace), r.Get(m.PodNode)
 	if ns != "" || node != "" {
 		list = slices.DeleteFunc(slices.Clone(list), func(p kubeapi.Pod) bool {
 			return ns != "" && p.Namespace() != ns || node != "" && p.Spec.Node != node
 		})
 	}
-	return sortPods(filterPods(list, m.PodQuery.Get()))
+	return sortPods(filterPods(list, r.Get(m.PodQuery)))
 }
 
 // ---- Workloads ----------------------------------------------------------
@@ -255,18 +255,18 @@ func (m *Model) ScaleWorkload(w kubeapi.Workload, n int) {
 }
 
 // AskScale opens the dialog that scales a workload.
-func (m *Model) AskScale(w kubeapi.Workload) {
-	m.ScaleTarget.Set(w)
-	m.ScaleReplicas.Set(float64(w.Desired))
-	m.ScaleOpen.Set(true)
+func (m *Model) AskScale(u ggui.UI, w kubeapi.Workload) {
+	u.Set(m.ScaleTarget, w)
+	u.Set(m.ScaleReplicas, float64(w.Desired))
+	u.Set(m.ScaleOpen, true)
 }
 
 // AskRestart confirms and restarts a workload's pods, as kubectl rollout
 // restart does.
-func (m *Model) AskRestart(w kubeapi.Workload) {
-	m.Offer(tr("Restart %s %s?", w.Kind, w.Name()),
+func (m *Model) AskRestart(u ggui.UI, w kubeapi.Workload) {
+	m.Offer(u, tr("Restart %s %s?", w.Kind, w.Name()),
 		tr("Its pods are replaced from its template, a few at a time, as kubectl rollout restart does."),
-		tr("Restart"), func() {
+		tr("Restart"), func(ggui.UI) {
 			m.kubeDo(tr("Could not restart %s", w.Name()), func(ctx context.Context, c *kubeapi.Client) error {
 				return c.Restart(ctx, w.Kind, w.Namespace(), w.Name(), time.Now())
 			})
@@ -274,12 +274,12 @@ func (m *Model) AskRestart(w kubeapi.Workload) {
 }
 
 // TriggerCronJob manually creates a Job from a CronJob.
-func (m *Model) TriggerCronJob(w kubeapi.Workload) {
+func (m *Model) TriggerCronJob(u ggui.UI, w kubeapi.Workload) {
 	if !w.Triggerable() {
 		return
 	}
 	if m.Offline {
-		m.toastOK(tr("Triggered %s", w.Name()), "")
+		m.toastOK(u, tr("Triggered %s", w.Name()), "")
 		return
 	}
 	file := m.activeKubeconfig()
@@ -294,18 +294,18 @@ func (m *Model) TriggerCronJob(w kubeapi.Workload) {
 		defer cancel()
 		jobName, err = c.TriggerCronJob(ctx, w.Namespace(), w.Name())
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.toastError(tr("Could not trigger %s", w.Name()), err)
+			m.toastError(u, tr("Could not trigger %s", w.Name()), err)
 			return
 		}
-		m.toastOK(tr("Triggered %s", w.Name()), tr("Created Job %s", jobName))
-		m.LoadPods()
+		m.toastOK(u, tr("Triggered %s", w.Name()), tr("Created Job %s", jobName))
+		m.LoadPods(u)
 	})
 }
 
 // SetNodeSchedulable cordons or uncordons a Kubernetes node.
-func (m *Model) SetNodeSchedulable(nodeName string, schedulable bool) {
+func (m *Model) SetNodeSchedulable(u ggui.UI, nodeName string, schedulable bool) {
 	if nodeName == "" {
 		return
 	}
@@ -316,7 +316,7 @@ func (m *Model) SetNodeSchedulable(nodeName string, schedulable bool) {
 		doneMsg = tr("Uncordoned %s", nodeName)
 	}
 	if m.Offline {
-		m.toastOK(doneMsg, "")
+		m.toastOK(u, doneMsg, "")
 		return
 	}
 	file := m.activeKubeconfig()
@@ -329,28 +329,28 @@ func (m *Model) SetNodeSchedulable(nodeName string, schedulable bool) {
 		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 		return c.SetNodeSchedulable(ctx, nodeName, schedulable)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.toastError(title, err)
+			m.toastError(u, title, err)
 			return
 		}
-		m.toastOK(doneMsg, "")
-		m.LoadPods()
+		m.toastOK(u, doneMsg, "")
+		m.LoadPods(u)
 	})
 }
 
 // AskDrainNode confirms and drains non-DaemonSet pods off nodeName.
-func (m *Model) AskDrainNode(nodeName string) {
+func (m *Model) AskDrainNode(u ggui.UI, nodeName string) {
 	if nodeName == "" {
 		return
 	}
-	m.Confirm(
+	m.Confirm(u,
 		tr("Drain node %s?", nodeName),
 		tr("Cordons the node and evicts non-DaemonSet pods so they reschedule elsewhere."),
 		tr("Drain"),
-		func() {
+		func(u ggui.UI) {
 			if m.Offline {
-				m.toastOK(tr("Drained %s", nodeName), "")
+				m.toastOK(u, tr("Drained %s", nodeName), "")
 				return
 			}
 			file := m.activeKubeconfig()
@@ -365,53 +365,53 @@ func (m *Model) AskDrainNode(nodeName string) {
 				defer cancel()
 				evicted, err = c.DrainNode(ctx, nodeName)
 				return err
-			}, func(err error) {
+			}, func(u ggui.UI, err error) {
 				if err != nil {
-					m.toastError(tr("Could not drain %s", nodeName), err)
+					m.toastError(u, tr("Could not drain %s", nodeName), err)
 					return
 				}
-				m.toastOK(tr("Drained %s", nodeName), trn(evicted, "Evicted %d pod", "Evicted %d pods"))
-				m.LoadPods()
+				m.toastOK(u, tr("Drained %s", nodeName), trn(evicted, "Evicted %d pod", "Evicted %d pods"))
+				m.LoadPods(u)
 			})
 		},
 	)
 }
 
-func (m *Model) AskDeleteIngress(ing kubeapi.Ingress) {
-	m.Confirm(tr("Delete Ingress %s?", ing.Name()), tr("Removes the Ingress rule from namespace %s.", ing.Namespace()), tr("Delete"), func() {
+func (m *Model) AskDeleteIngress(u ggui.UI, ing kubeapi.Ingress) {
+	m.Confirm(u, tr("Delete Ingress %s?", ing.Name()), tr("Removes the Ingress rule from namespace %s.", ing.Namespace()), tr("Delete"), func(ggui.UI) {
 		m.kubeDo(tr("Could not delete %s", ing.Name()), func(ctx context.Context, c *kubeapi.Client) error {
 			return c.DeleteIngress(ctx, ing.Namespace(), ing.Name())
 		})
 	})
 }
 
-func (m *Model) AskDeleteConfigMap(cm kubeapi.ConfigMap) {
-	m.Confirm(tr("Delete ConfigMap %s?", cm.Name()), tr("Removes the ConfigMap from namespace %s.", cm.Namespace()), tr("Delete"), func() {
+func (m *Model) AskDeleteConfigMap(u ggui.UI, cm kubeapi.ConfigMap) {
+	m.Confirm(u, tr("Delete ConfigMap %s?", cm.Name()), tr("Removes the ConfigMap from namespace %s.", cm.Namespace()), tr("Delete"), func(ggui.UI) {
 		m.kubeDo(tr("Could not delete %s", cm.Name()), func(ctx context.Context, c *kubeapi.Client) error {
 			return c.DeleteConfigMap(ctx, cm.Namespace(), cm.Name())
 		})
 	})
 }
 
-func (m *Model) AskDeleteSecret(sec kubeapi.Secret) {
-	m.Confirm(tr("Delete Secret %s?", sec.Name()), tr("Removes the Secret from namespace %s.", sec.Namespace()), tr("Delete"), func() {
+func (m *Model) AskDeleteSecret(u ggui.UI, sec kubeapi.Secret) {
+	m.Confirm(u, tr("Delete Secret %s?", sec.Name()), tr("Removes the Secret from namespace %s.", sec.Namespace()), tr("Delete"), func(ggui.UI) {
 		m.kubeDo(tr("Could not delete %s", sec.Name()), func(ctx context.Context, c *kubeapi.Client) error {
 			return c.DeleteSecret(ctx, sec.Namespace(), sec.Name())
 		})
 	})
 }
 
-func (m *Model) AskDeletePVC(pvc kubeapi.PersistentVolumeClaim) {
-	m.Confirm(tr("Delete PVC %s?", pvc.Name()), tr("Removes the PersistentVolumeClaim from namespace %s.", pvc.Namespace()), tr("Delete"), func() {
+func (m *Model) AskDeletePVC(u ggui.UI, pvc kubeapi.PersistentVolumeClaim) {
+	m.Confirm(u, tr("Delete PVC %s?", pvc.Name()), tr("Removes the PersistentVolumeClaim from namespace %s.", pvc.Namespace()), tr("Delete"), func(ggui.UI) {
 		m.kubeDo(tr("Could not delete %s", pvc.Name()), func(ctx context.Context, c *kubeapi.Client) error {
 			return c.DeletePVC(ctx, pvc.Namespace(), pvc.Name())
 		})
 	})
 }
 
-func (m *Model) OpenSecretInspector(sec kubeapi.Secret) {
-	m.SecretViewTarget.Set(sec)
-	m.SecretViewOpen.Set(true)
+func (m *Model) OpenSecretInspector(u ggui.UI, sec kubeapi.Secret) {
+	u.Set(m.SecretViewTarget, sec)
+	u.Set(m.SecretViewOpen, true)
 }
 
 func ingressesEqual(a, b Listing[kubeapi.Ingress]) bool {
@@ -443,9 +443,9 @@ func nodeUsageEqual(a, b map[string]kubeapi.Usage) bool {
 }
 
 // AskDeleteWorkload confirms and deletes a workload, with its pods.
-func (m *Model) AskDeleteWorkload(w kubeapi.Workload) {
-	n := len(ownedPods(ggui.Peek(m.Pods).Items, refOf(w)))
-	m.Confirm(tr("Delete %s %s?", w.Kind, w.Name()), workloadDeleteText(w, n), tr("Delete"), func() {
+func (m *Model) AskDeleteWorkload(u ggui.UI, w kubeapi.Workload) {
+	n := len(ownedPods(u.Peek(m.Pods).Items, refOf(w)))
+	m.Confirm(u, tr("Delete %s %s?", w.Kind, w.Name()), workloadDeleteText(w, n), tr("Delete"), func(ggui.UI) {
 		m.kubeDo(tr("Could not delete %s", w.Name()), func(ctx context.Context, c *kubeapi.Client) error {
 			return c.DeleteWorkload(ctx, w.Kind, w.Namespace(), w.Name())
 		})
@@ -477,11 +477,11 @@ func (m *Model) kubeDo(title string, work func(ctx context.Context, c *kubeapi.C
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		return work(ctx, c)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.toastError(title, err)
+			m.toastError(u, title, err)
 		}
-		m.LoadPods()
+		m.LoadPods(u)
 	})
 }
 
@@ -666,10 +666,10 @@ func ingressURL(ing kubeapi.Ingress, spec sandbox.Spec) string {
 // wantsDetails reports whether the cluster's workloads and services are
 // read with its pods, as they are while a page shows them; services are
 // also read while a port forward runs to one, which ends when it goes.
-func (m *Model) wantsDetails() (workloads, services bool) {
-	page := ggui.Peek(m.Page)
+func (m *Model) wantsDetails(u ggui.UI) (workloads, services bool) {
+	page := u.Peek(m.Page)
 	shown := clusterPage(page) || page == PageKubernetes
-	return shown, shown || slices.ContainsFunc(ggui.Peek(m.Forwards), func(f PortForward) bool { return f.Target.Service != "" })
+	return shown, shown || slices.ContainsFunc(u.Peek(m.Forwards), func(f PortForward) bool { return f.Target.Service != "" })
 }
 
 // clusterList is what one refresh of the cluster reads.
@@ -727,83 +727,83 @@ func listCluster(ctx context.Context, c *kubeapi.Client, workloads, services, in
 
 // setDetails keeps what a refresh read of the workloads, services, ingresses,
 // config resources, Helm releases, and metrics.
-func (m *Model) setDetails(l clusterList, workloads, services, ingresses, resources, helm, metrics, nodeMetrics bool) {
+func (m *Model) setDetails(u ggui.UI, l clusterList, workloads, services, ingresses, resources, helm, metrics, nodeMetrics bool) {
 	if metrics {
-		m.PodUsage.Set(podUses(l.metrics))
+		u.Set(m.PodUsage, podUses(l.metrics))
 	}
 	if nodeMetrics && l.nodeMetricsErr == nil {
 		nu := make(map[string]kubeapi.Usage, len(l.nodeMetrics))
 		for _, nm := range l.nodeMetrics {
 			nu[nm.Name()] = nm.Used()
 		}
-		m.NodeUsage.Set(nu)
+		u.Set(m.NodeUsage, nu)
 	}
 	if workloads {
 		wl := Listing[kubeapi.Workload]{Items: sortWorkloads(l.workloads), Loaded: true}
 		if l.wlErr != nil {
 			wl.Err = l.wlErr.Error()
 		}
-		m.Workloads.Set(wl)
+		u.Set(m.Workloads, wl)
 	}
 	if services {
 		sv := Listing[kubeapi.Service]{Items: sortServices(l.services), Loaded: true}
 		if l.svErr != nil {
 			sv.Err = l.svErr.Error()
 		}
-		m.Services.Set(sv)
+		u.Set(m.Services, sv)
 	}
 	if ingresses {
 		ig := Listing[kubeapi.Ingress]{Items: l.ingresses, Loaded: true}
 		if l.ingErr != nil {
 			ig.Err = l.ingErr.Error()
 		}
-		m.Ingresses.Set(ig)
+		u.Set(m.Ingresses, ig)
 	}
 	if resources {
 		cm := Listing[kubeapi.ConfigMap]{Items: l.configMaps, Loaded: true}
 		if l.cmErr != nil {
 			cm.Err = l.cmErr.Error()
 		}
-		m.ConfigMaps.Set(cm)
+		u.Set(m.ConfigMaps, cm)
 
 		sec := Listing[kubeapi.Secret]{Items: l.secrets, Loaded: true}
 		if l.secErr != nil {
 			sec.Err = l.secErr.Error()
 		}
-		m.Secrets.Set(sec)
+		u.Set(m.Secrets, sec)
 
 		pvc := Listing[kubeapi.PersistentVolumeClaim]{Items: l.pvcs, Loaded: true}
 		if l.pvcErr != nil {
 			pvc.Err = l.pvcErr.Error()
 		}
-		m.PVCs.Set(pvc)
+		u.Set(m.PVCs, pvc)
 	}
 	if helm {
 		hr := Listing[kubeapi.HelmRelease]{Items: l.helmReleases, Loaded: true}
 		if l.helmErr != nil {
 			hr.Err = l.helmErr.Error()
 		}
-		m.HelmReleases.Set(hr)
-		m.openListedHelm()
+		u.Set(m.HelmReleases, hr)
+		m.openListedHelm(u)
 	}
 }
 
 // clearCluster forgets what was read of the cluster, as it stops.
-func (m *Model) clearCluster() {
+func (m *Model) clearCluster(u ggui.UI) {
 	m.stopPodLogStream()
-	m.Pods.Set(Listing[kubeapi.Pod]{})
-	m.PodEvents.Set(Listing[kubeapi.Event]{})
-	m.PodYAML.Set(YAMLState{})
-	m.Workloads.Set(Listing[kubeapi.Workload]{})
-	m.Services.Set(Listing[kubeapi.Service]{})
-	m.Ingresses.Set(Listing[kubeapi.Ingress]{})
-	m.ConfigMaps.Set(Listing[kubeapi.ConfigMap]{})
-	m.Secrets.Set(Listing[kubeapi.Secret]{})
-	m.PVCs.Set(Listing[kubeapi.PersistentVolumeClaim]{})
-	m.HelmReleases.Set(Listing[kubeapi.HelmRelease]{})
-	m.PodUsage.Set(nil)
-	m.NodeUsage.Set(nil)
-	m.KubeNodes.Set(nil)
+	u.Set(m.Pods, Listing[kubeapi.Pod]{})
+	u.Set(m.PodEvents, Listing[kubeapi.Event]{})
+	u.Set(m.PodYAML, YAMLState{})
+	u.Set(m.Workloads, Listing[kubeapi.Workload]{})
+	u.Set(m.Services, Listing[kubeapi.Service]{})
+	u.Set(m.Ingresses, Listing[kubeapi.Ingress]{})
+	u.Set(m.ConfigMaps, Listing[kubeapi.ConfigMap]{})
+	u.Set(m.Secrets, Listing[kubeapi.Secret]{})
+	u.Set(m.PVCs, Listing[kubeapi.PersistentVolumeClaim]{})
+	u.Set(m.HelmReleases, Listing[kubeapi.HelmRelease]{})
+	u.Set(m.PodUsage, nil)
+	u.Set(m.NodeUsage, nil)
+	u.Set(m.KubeNodes, nil)
 }
 
 // ---- Namespaces, sorting, YAML, Apply -----------------------------------
@@ -897,18 +897,18 @@ const (
 	NodeSortVersion = "version"
 )
 
-func (m *Model) ToggleWorkloadSort(key string) {
+func (m *Model) ToggleWorkloadSort(u ggui.UI, key string) {
 	defaultDesc := key == WorkloadSortAge || key == WorkloadSortReady
-	m.WorkloadSort.Set(nextTableSort(ggui.Peek(m.WorkloadSort), key, defaultDesc))
+	u.Set(m.WorkloadSort, nextTableSort(u.Peek(m.WorkloadSort), key, defaultDesc))
 }
 
-func (m *Model) ToggleServiceSort(key string) {
+func (m *Model) ToggleServiceSort(u ggui.UI, key string) {
 	defaultDesc := key == ServiceSortAge
-	m.ServiceSort.Set(nextTableSort(ggui.Peek(m.ServiceSort), key, defaultDesc))
+	u.Set(m.ServiceSort, nextTableSort(u.Peek(m.ServiceSort), key, defaultDesc))
 }
 
-func (m *Model) ToggleNodeSort(key string) {
-	m.NodeSort.Set(nextTableSort(ggui.Peek(m.NodeSort), key, false))
+func (m *Model) ToggleNodeSort(u ggui.UI, key string) {
+	u.Set(m.NodeSort, nextTableSort(u.Peek(m.NodeSort), key, false))
 }
 
 func sortWorkloadsBy(list []kubeapi.Workload, s TableSort) []kubeapi.Workload {
@@ -1026,19 +1026,19 @@ func nodeSortRank(n ClusterNode) int {
 }
 
 // OpenResourceYAML fetches and displays clean YAML for a Kubernetes resource.
-func (m *Model) OpenResourceYAML(kind, namespace, name string) {
+func (m *Model) OpenResourceYAML(u ggui.UI, kind, namespace, name string) {
 	title := kind + " " + name
 	if namespace != "" {
 		title = kind + " " + namespace + "/" + name
 	}
-	m.YAMLViewTitle.Set(title)
-	m.YAMLViewText.Set("")
-	m.YAMLViewErr.Set("")
-	m.YAMLViewLoading.Set(true)
-	m.YAMLViewOpen.Set(true)
+	u.Set(m.YAMLViewTitle, title)
+	u.Set(m.YAMLViewText, "")
+	u.Set(m.YAMLViewErr, "")
+	u.Set(m.YAMLViewLoading, true)
+	u.Set(m.YAMLViewOpen, true)
 	if m.Offline {
-		m.YAMLViewLoading.Set(false)
-		m.YAMLViewText.Set(fmt.Sprintf("apiVersion: v1\nkind: %s\nmetadata:\n  name: %s\n  namespace: %s\n", kind, name, namespace))
+		u.Set(m.YAMLViewLoading, false)
+		u.Set(m.YAMLViewText, fmt.Sprintf("apiVersion: v1\nkind: %s\nmetadata:\n  name: %s\n  namespace: %s\n", kind, name, namespace))
 		return
 	}
 	file := m.activeKubeconfig()
@@ -1053,50 +1053,50 @@ func (m *Model) OpenResourceYAML(kind, namespace, name string) {
 		defer cancel()
 		text, err = c.ObjectYAML(ctx, kind, namespace, name)
 		return err
-	}, func(err error) {
-		m.YAMLViewLoading.Set(false)
+	}, func(u ggui.UI, err error) {
+		u.Set(m.YAMLViewLoading, false)
 		if err != nil {
-			m.YAMLViewErr.Set(err.Error())
+			u.Set(m.YAMLViewErr, err.Error())
 			return
 		}
-		m.YAMLViewText.Set(text)
+		u.Set(m.YAMLViewText, text)
 	})
 }
 
 // OpenApplyYAML opens the Apply YAML manifest dialog.
-func (m *Model) OpenApplyYAML() {
-	m.ApplyYAMLErr.Set("")
-	m.ApplyYAMLBusy.Set(false)
-	m.ApplyYAMLOpen.Set(true)
+func (m *Model) OpenApplyYAML(u ggui.UI) {
+	u.Set(m.ApplyYAMLErr, "")
+	u.Set(m.ApplyYAMLBusy, false)
+	u.Set(m.ApplyYAMLOpen, true)
 }
 
 // LoadApplyYAMLFile reads a local YAML file into the Apply YAML editor.
-func (m *Model) LoadApplyYAMLFile(path string) {
+func (m *Model) LoadApplyYAMLFile(u ggui.UI, path string) {
 	if path == "" {
 		return
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		m.ApplyYAMLErr.Set(err.Error())
+		u.Set(m.ApplyYAMLErr, err.Error())
 		return
 	}
-	m.ApplyYAMLErr.Set("")
-	m.ApplyYAMLText.Set(string(data))
+	u.Set(m.ApplyYAMLErr, "")
+	u.Set(m.ApplyYAMLText, string(data))
 }
 
 // SubmitApplyYAML applies the YAML manifest(s) in ApplyYAMLText via Server-Side Apply.
-func (m *Model) SubmitApplyYAML() {
-	raw := strings.TrimSpace(ggui.Peek(m.ApplyYAMLText))
-	if raw == "" || ggui.Peek(m.ApplyYAMLBusy) {
+func (m *Model) SubmitApplyYAML(u ggui.UI) {
+	raw := strings.TrimSpace(u.Peek(m.ApplyYAMLText))
+	if raw == "" || u.Peek(m.ApplyYAMLBusy) {
 		return
 	}
-	m.ApplyYAMLErr.Set("")
+	u.Set(m.ApplyYAMLErr, "")
 	if m.Offline {
-		m.ApplyYAMLOpen.Set(false)
-		m.toastOK(tr("Manifest applied"), "")
+		u.Set(m.ApplyYAMLOpen, false)
+		m.toastOK(u, tr("Manifest applied"), "")
 		return
 	}
-	m.ApplyYAMLBusy.Set(true)
+	u.Set(m.ApplyYAMLBusy, true)
 	file := m.activeKubeconfig()
 	var results []kubeapi.ApplyResult
 	m.async(func(ctx context.Context) error {
@@ -1109,34 +1109,34 @@ func (m *Model) SubmitApplyYAML() {
 		defer cancel()
 		results, err = c.ApplyYAML(ctx, raw)
 		return err
-	}, func(err error) {
-		m.ApplyYAMLBusy.Set(false)
+	}, func(u ggui.UI, err error) {
+		u.Set(m.ApplyYAMLBusy, false)
 		if err != nil {
-			m.ApplyYAMLErr.Set(err.Error())
+			u.Set(m.ApplyYAMLErr, err.Error())
 			return
 		}
-		m.ApplyYAMLOpen.Set(false)
-		m.ApplyYAMLText.Set("")
-		m.toastOK(trn(len(results), "Applied %d resource", "Applied %d resources"), "")
-		m.LoadPods()
+		u.Set(m.ApplyYAMLOpen, false)
+		u.Set(m.ApplyYAMLText, "")
+		m.toastOK(u, trn(len(results), "Applied %d resource", "Applied %d resources"), "")
+		m.LoadPods(u)
 	})
 }
 
 // ---- Multi-cluster & kind.yaml import -----------------------------------
 
-func (m *Model) activeClusterName() string {
-	if name := strings.TrimSpace(ggui.Peek(m.ActiveCluster)); name != "" {
+func (m *Model) activeClusterName(r ggui.Read) string {
+	if name := strings.TrimSpace(r.Get(m.ActiveCluster)); name != "" {
 		return name
 	}
 	return recipes.DefaultClusterName
 }
 
 func (m *Model) activeKubeconfig() string {
-	return recipes.ClusterKubeconfig(m.activeClusterName())
+	return recipes.ClusterKubeconfig(compute(func(r ggui.Read) string { return m.activeClusterName(r) }))
 }
 
-func (m *Model) activeClusterRow(rows []Row) (Row, bool) {
-	want := m.activeClusterName()
+func (m *Model) activeClusterRow(rd ggui.Read, rows []Row) (Row, bool) {
+	want := m.activeClusterName(rd)
 	var fallback Row
 	hasFallback := false
 	for _, r := range rows {
@@ -1154,61 +1154,61 @@ func (m *Model) activeClusterRow(rows []Row) (Row, bool) {
 }
 
 // SelectCluster switches the Kubernetes views to cluster name and reloads.
-func (m *Model) SelectCluster(name string) {
+func (m *Model) SelectCluster(u ggui.UI, name string) {
 	name = recipes.SanitizeClusterName(name)
 	if name == "" {
 		name = recipes.DefaultClusterName
 	}
-	if ggui.Peek(m.ActiveCluster) == name {
+	if u.Peek(m.ActiveCluster) == name {
 		return
 	}
-	m.ActiveCluster.Set(name)
-	m.clearCluster()
+	u.Set(m.ActiveCluster, name)
+	m.clearCluster(u)
 	m.podsAnswered = false
-	m.CheckKubeconfig()
-	m.LoadPods()
+	m.CheckKubeconfig(u)
+	m.LoadPods(u)
 }
 
 // OpenNewCluster opens the create-cluster / kind.yaml import dialog.
-func (m *Model) OpenNewCluster() {
-	set := ggui.Peek(m.Settings)
+func (m *Model) OpenNewCluster(u ggui.UI) {
+	set := u.Peek(m.Settings)
 	// A name that is free, so that Create is one tap away, and the version
 	// new clusters are made with.
-	m.NewClusterName.Set(suggestClusterName(ggui.Peek(m.Specs)))
-	m.NewClusterImage.Set(m.DefaultK3sImage())
-	m.NewClusterServiceLB.Set(!set.K3sNoServiceLB)
-	m.NewClusterTraefik.Set(!set.K3sNoTraefik)
-	m.NewClusterPorts.Set("")
-	m.NewClusterMounts.Set("")
-	m.NewClusterWarnings.Set(nil)
-	m.NewClusterErr.Set("")
-	m.NewClusterOpen.Set(true)
-	m.LoadK3sVersions(false)
+	u.Set(m.NewClusterName, suggestClusterName(u.Peek(m.Specs)))
+	u.Set(m.NewClusterImage, compute(func(r ggui.Read) string { return m.DefaultK3sImage(r) }))
+	u.Set(m.NewClusterServiceLB, !set.K3sNoServiceLB)
+	u.Set(m.NewClusterTraefik, !set.K3sNoTraefik)
+	u.Set(m.NewClusterPorts, "")
+	u.Set(m.NewClusterMounts, "")
+	u.Set(m.NewClusterWarnings, nil)
+	u.Set(m.NewClusterErr, "")
+	u.Set(m.NewClusterOpen, true)
+	m.LoadK3sVersions(u, false)
 }
 
 // ImportKindYAMLFile reads a Kind Cluster YAML file and populates the new-cluster dialog.
-func (m *Model) ImportKindYAMLFile(path string) {
+func (m *Model) ImportKindYAMLFile(u ggui.UI, path string) {
 	if path == "" {
 		return
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		m.NewClusterErr.Set(err.Error())
+		u.Set(m.NewClusterErr, err.Error())
 		return
 	}
-	res, err := recipes.ParseKindConfig(string(data), m.DefaultK3sImage(), recipes.OldRungvxForK3s(ggui.Peek(m.Engine).Version.Version))
+	res, err := recipes.ParseKindConfig(string(data), compute(func(r ggui.Read) string { return m.DefaultK3sImage(r) }), recipes.OldRungvxForK3s(u.Peek(m.Engine).Version.Version))
 	if err != nil {
-		m.NewClusterErr.Set(err.Error())
+		u.Set(m.NewClusterErr, err.Error())
 		return
 	}
-	m.NewClusterErr.Set("")
+	u.Set(m.NewClusterErr, "")
 	if res.Config.Name != "" {
-		m.NewClusterName.Set(res.Config.Name)
+		u.Set(m.NewClusterName, res.Config.Name)
 	}
 	if res.Config.Image != "" {
-		m.NewClusterImage.Set(res.Config.Image)
+		u.Set(m.NewClusterImage, res.Config.Image)
 	}
-	m.NewClusterPorts.Set(strings.Join(res.Config.ExtraPorts, "\n"))
+	u.Set(m.NewClusterPorts, strings.Join(res.Config.ExtraPorts, "\n"))
 	var mountLines []string
 	for _, mt := range res.Config.ExtraMounts {
 		line := mt.Source + ":" + mt.Target
@@ -1217,37 +1217,37 @@ func (m *Model) ImportKindYAMLFile(path string) {
 		}
 		mountLines = append(mountLines, line)
 	}
-	m.NewClusterMounts.Set(strings.Join(mountLines, "\n"))
-	m.NewClusterWarnings.Set(res.Warnings)
+	u.Set(m.NewClusterMounts, strings.Join(mountLines, "\n"))
+	u.Set(m.NewClusterWarnings, res.Warnings)
 }
 
 // SubmitNewCluster validates and creates a new k3s cluster sandbox and starts it.
-func (m *Model) SubmitNewCluster() {
-	name := recipes.SanitizeClusterName(ggui.Peek(m.NewClusterName))
+func (m *Model) SubmitNewCluster(u ggui.UI) {
+	name := recipes.SanitizeClusterName(u.Peek(m.NewClusterName))
 	if name == "" {
-		m.NewClusterErr.Set(tr("Enter a cluster name."))
+		u.Set(m.NewClusterErr, tr("Enter a cluster name."))
 		return
 	}
-	specs := ggui.Peek(m.Specs)
+	specs := u.Peek(m.Specs)
 	if _, exists := recipes.ClusterServerSpec(specs, name); exists {
-		m.NewClusterErr.Set(tr("A cluster named %s already exists.", name))
+		u.Set(m.NewClusterErr, tr("A cluster named %s already exists.", name))
 		return
 	}
 	var extraPorts []string
-	for line := range strings.SplitSeq(ggui.Peek(m.NewClusterPorts), "\n") {
+	for line := range strings.SplitSeq(u.Peek(m.NewClusterPorts), "\n") {
 		if p := strings.TrimSpace(line); p != "" {
 			extraPorts = append(extraPorts, p)
 		}
 	}
 	var extraMounts []sandbox.Mount
-	for line := range strings.SplitSeq(ggui.Peek(m.NewClusterMounts), "\n") {
+	for line := range strings.SplitSeq(u.Peek(m.NewClusterMounts), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
 		parts := strings.Split(line, ":")
 		if len(parts) < 2 {
-			m.NewClusterErr.Set(tr("Invalid bind mount %q (use host:container[:ro]).", line))
+			u.Set(m.NewClusterErr, tr("Invalid bind mount %q (use host:container[:ro]).", line))
 			return
 		}
 		mt := sandbox.Mount{
@@ -1260,34 +1260,34 @@ func (m *Model) SubmitNewCluster() {
 	}
 	spec := recipes.NewClusterServer(recipes.ClusterConfig{
 		Name:  name,
-		Image: ggui.Peek(m.NewClusterImage),
+		Image: u.Peek(m.NewClusterImage),
 		// Traefik is reached through the load balancer.
-		ServiceLB:   ggui.Peek(m.NewClusterServiceLB) || ggui.Peek(m.NewClusterTraefik),
-		Traefik:     ggui.Peek(m.NewClusterTraefik),
+		ServiceLB:   u.Peek(m.NewClusterServiceLB) || u.Peek(m.NewClusterTraefik),
+		Traefik:     u.Peek(m.NewClusterTraefik),
 		ExtraPorts:  extraPorts,
 		ExtraMounts: extraMounts,
 	}, specs)
-	spec = m.onFreeWebPorts(spec)
+	spec = m.onFreeWebPorts(u, spec)
 	spec.Name = uniqueName(specs, spec.Name)
-	m.saveSpecs(append(slices.Clone(specs), spec))
-	m.NewClusterOpen.Set(false)
-	m.ActiveCluster.Set(name)
-	m.clearCluster()
+	m.saveSpecs(u, append(slices.Clone(specs), spec))
+	u.Set(m.NewClusterOpen, false)
+	u.Set(m.ActiveCluster, name)
+	m.clearCluster(u)
 	m.podsAnswered = false
-	m.StartSandbox(spec.ID)
-	m.toastOK(tr("Created cluster %s", name), tr("API server on 127.0.0.1:%d", recipes.ClusterAPIPort(spec)))
+	m.StartSandbox(u, spec.ID)
+	m.toastOK(u, tr("Created cluster %s", name), tr("API server on 127.0.0.1:%d", recipes.ClusterAPIPort(spec)))
 }
 
 // onFreeWebPorts puts a new cluster's ports 80 and 443, which ServiceLB and
 // Traefik answer on, on ports of this computer that are free: 8080 and
 // 8443, or the next pair when another cluster has those or something else
 // listens there, so the cluster starts beside it.
-func (m *Model) onFreeWebPorts(spec sandbox.Spec) sandbox.Spec {
+func (m *Model) onFreeWebPorts(u ggui.UI, spec sandbox.Spec) sandbox.Spec {
 	var free func(int) bool
 	if !m.Offline {
 		free = loopbackPortFree
 	}
-	h, s := recipes.FreeWebPorts(ggui.Peek(m.Specs), free)
+	h, s := recipes.FreeWebPorts(u.Peek(m.Specs), free)
 	return recipes.WithWebPorts(spec, h, s)
 }
 

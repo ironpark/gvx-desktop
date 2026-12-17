@@ -39,56 +39,56 @@ func yamlEditor(value ggui.Binding[string], lines int, placeholder, name string,
 		Style(ggui.TextStyle{Font: uitheme.Default().Mono.Font, Size: 12, LineHeight: yamlLineHeight / 12}).
 		Colors(yamlColors())
 	in := f.Input()
-	has := func() bool { return len(ggui.Peek(offered).choices) > 0 }
-	none := func() {
+	has := func() bool { return len(snapshot(offered).choices) > 0 }
+	none := func(u ggui.UI) {
 		if has() {
-			offered.Set(yamlSuggest{})
+			u.Set(offered, yamlSuggest{})
 		}
 	}
 	// What is offered follows what is typed: the caret is where the last
 	// edit left it.
-	offer := func() {
+	offer := func(u ggui.UI) {
 		st := in.EditingState()
 		if choose == nil || st.Composing || st.Anchor != st.Caret {
-			none()
+			none(u)
 			return
 		}
 		cur, ok := yamlCursorAt(st.Text, st.Caret)
 		if !ok {
-			none()
+			none(u)
 			return
 		}
 		list := choose(cur)
 		if len(list) > yamlChoicesShown {
 			list = list[:yamlChoicesShown]
 		}
-		offered.Set(yamlSuggest{choices: list, from: cur.from, prefix: cur.prefix})
+		u.Set(offered, yamlSuggest{choices: list, from: cur.from, prefix: cur.prefix})
 	}
-	move := func(by int) {
-		s := ggui.Peek(offered)
+	move := func(u ggui.UI, by int) {
+		s := u.Peek(offered)
 		s.at = (s.at + by + len(s.choices)) % len(s.choices)
-		offered.Set(s)
+		u.Set(offered, s)
 	}
-	take := func() {
-		s := ggui.Peek(offered)
+	take := func(u ggui.UI) {
+		s := u.Peek(offered)
 		st := in.EditingState()
 		// The caret may have gone elsewhere by a click since.
 		if len(s.choices) == 0 || st.Caret < s.from || st.Text[s.from:st.Caret] != s.prefix {
-			none()
+			none(u)
 			return
 		}
 		in.Select(s.from, st.Caret)
 		in.Replace(s.choices[min(s.at, len(s.choices)-1)].insert)
 	}
 	plain := func(ev ggui.KeyEvent) bool { return ev.Kind == ggui.KeyPress && ev.Mods == (ggui.Mods{}) }
-	f.OnChange(func(string) { offer() })
+	f.OnChange(func(string) { ggui.RunAction(func(u ggui.UI) { offer(u) }) })
 	// Tab and Escape are the field's only while something is offered:
 	// otherwise Tab leaves the field and Escape closes what the field is in.
 	f.ClaimKeys(func(ev ggui.KeyEvent) bool {
 		return plain(ev) && has() && (ev.Key == ggui.KeyTab || ev.Key == ggui.KeyEscape)
 	})
 	arrows := func(ev ggui.KeyEvent) bool {
-		return plain(ev) && len(ggui.Peek(offered).choices) > 1 && (ev.Key == ggui.KeyArrowUp || ev.Key == ggui.KeyArrowDown)
+		return plain(ev) && len(snapshot(offered).choices) > 1 && (ev.Key == ggui.KeyArrowUp || ev.Key == ggui.KeyArrowDown)
 	}
 	f.OnKey(func(ev ggui.KeyEvent) bool {
 		if ev.Kind != ggui.KeyPress {
@@ -97,12 +97,12 @@ func yamlEditor(value ggui.Binding[string], lines int, placeholder, name string,
 		switch ev.Key {
 		case ggui.KeyTab:
 			if plain(ev) && has() {
-				take()
+				ggui.RunAction(func(u ggui.UI) { take(u) })
 				return true
 			}
 		case ggui.KeyEscape:
 			if has() {
-				none()
+				ggui.RunAction(func(u ggui.UI) { none(u) })
 				return true
 			}
 		case ggui.KeyEnter, ggui.KeyNumpadEnter:
@@ -116,10 +116,10 @@ func yamlEditor(value ggui.Binding[string], lines int, placeholder, name string,
 			// Up and down go through what is offered, when there is more
 			// than one: any other way, the caret leaves the word.
 			if arrows(ev) {
-				move(map[bool]int{true: 1, false: -1}[ev.Key == ggui.KeyArrowDown])
+				ggui.RunAction(func(u ggui.UI) { move(u, map[bool]int{true: 1, false: -1}[ev.Key == ggui.KeyArrowDown]) })
 				return true
 			}
-			none()
+			ggui.RunAction(func(u ggui.UI) { none(u) })
 		}
 		return false
 	})
@@ -129,7 +129,10 @@ func yamlEditor(value ggui.Binding[string], lines int, placeholder, name string,
 	if choose == nil {
 		return field
 	}
-	field = &yamlAtCaret{field: field, offered: offered}
+	boxed := field
+	field = ggui.Custom(func(m *ggui.Mount) *yamlAtCaret {
+		return &yamlAtCaret{field: m.Slot(boxed), offered: offered}
+	})
 	if can == nil {
 		can = ggui.State(true)
 	}
@@ -150,19 +153,29 @@ func yamlKeyCap(label string) ggui.Widget {
 // yamlAtCaret is a YAML field with what is offered for the word being
 // typed listed at the caret, over whatever is under the field.
 type yamlAtCaret struct {
-	field   ggui.Widget
+	field   ggui.ChildSlot
 	offered *ggui.StateValue[yamlSuggest]
+	shown   yamlSuggest // what is offered, as of the last layout
 	env     ggui.Env
 }
 
-func (w *yamlAtCaret) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	w.env = env
-	return w.field.Layout(c, env)
+// Layout implements ggui.CustomNode.
+func (w *yamlAtCaret) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+	lc.Present()
+	w.env = lc.Env()
+	// Read here and not in Paint: the list is painted outside the field,
+	// which a repaint of the field alone would not reach.
+	w.shown = lc.Get(w.offered)
+	size := lc.Measure(w.field, c)
+	lc.Place(w.field, ggui.Point{})
+	return size
 }
 
-func (w *yamlAtCaret) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Paint(w.field, r)
-	s := w.offered.Get()
+// Paint implements ggui.CustomNode.
+func (w *yamlAtCaret) Paint(pc *ggui.Paint) {
+	dst := pc.Canvas()
+	pc.Child(w.field)
+	s := w.shown
 	if len(s.choices) == 0 {
 		return
 	}
@@ -172,11 +185,14 @@ func (w *yamlAtCaret) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if !ok {
 		return
 	}
+	// The list is made for what is offered now and painted once the tree
+	// is, when this paint is over: it is no child of the field's, and is
+	// measured and painted as it is, on the overlay's own Canvas.
 	list := yamlChoiceList(s)
 	dst.Overlay(func(dst *ggui.Canvas) {
 		const gap, edge = 4.0, 8.0
 		room := dst.Size()
-		size := list.Layout(ggui.Loose(ggui.Sz(420, 240)), w.env)
+		size := ggui.MeasureWidget(list, ggui.Loose(ggui.Sz(420, 240)), w.env)
 		at := ggui.Pt(caret.Origin.X-9, caret.Origin.Y+caret.Size.H+gap)
 		// Over the caret where there is no room under it, and no further
 		// right than the window goes.
@@ -202,5 +218,5 @@ func yamlChoiceList(s yamlSuggest) ggui.Widget {
 		rows[i] = row
 	}
 	return widget.Box(widget.Column(rows...).Stretch()).Pad(4).Radius(8).
-		Fill(uitheme.Popover).Border(1, colorBorder).Shadow(uitheme.Default().PanelShadow)
+		Fill(uitheme.Popover).Outline(1, colorBorder).Shadow(uitheme.Default().PanelShadow)
 }

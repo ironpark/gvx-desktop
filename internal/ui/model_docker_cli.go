@@ -73,11 +73,11 @@ func probeBundledDockerState(setting string) BundledDockerState {
 // ~/.gvx/cli-plugins when present, registers cliPluginsExtraDirs when the
 // bundled CLI is active (no external system docker installed), and updates
 // Model.BundledDocker.
-func (m *Model) syncBundledDocker() {
+func (m *Model) syncBundledDocker(u ggui.UI) {
 	if m.Offline {
 		return
 	}
-	setting := ggui.Peek(m.Settings).DockerPath
+	setting := u.Peek(m.Settings).DockerPath
 	var st BundledDockerState
 	m.async(func(ctx context.Context) error {
 		b := dockercli.Bundled()
@@ -95,8 +95,8 @@ func (m *Model) syncBundledDocker() {
 		_, _ = dockercli.Sync(registerPlugins)
 		st = probeBundledDockerState(setting)
 		return nil
-	}, func(error) {
-		m.BundledDocker.Set(st)
+	}, func(u ggui.UI, _ error) {
+		u.Set(m.BundledDocker, st)
 		if st.Available && st.Using {
 			m.CheckLink(m.DockerLink)
 		}
@@ -104,30 +104,30 @@ func (m *Model) syncBundledDocker() {
 }
 
 // refreshBundledDockerState re-reads bundled CLI availability and PATH state.
-func (m *Model) refreshBundledDockerState() {
+func (m *Model) refreshBundledDockerState(u ggui.UI) {
 	if m.Offline {
 		return
 	}
-	setting := ggui.Peek(m.Settings).DockerPath
+	setting := u.Peek(m.Settings).DockerPath
 	var st BundledDockerState
 	m.async(func(ctx context.Context) error {
 		st = probeBundledDockerState(setting)
 		return nil
-	}, func(error) {
-		st.Busy = ggui.Peek(m.BundledDocker).Busy
-		m.BundledDocker.Set(st)
+	}, func(u ggui.UI, _ error) {
+		st.Busy = u.Peek(m.BundledDocker).Busy
+		u.Set(m.BundledDocker, st)
 	})
 }
 
 // AddBundledDockerToPATH links the bundled Docker CLI + plugins and appends
 // ~/.gvx/bin to the user's terminal PATH (at the end, so any system-installed
 // docker retains precedence).
-func (m *Model) AddBundledDockerToPATH() {
-	if m.Offline || ggui.Peek(m.BundledDocker).Busy {
+func (m *Model) AddBundledDockerToPATH(u ggui.UI) {
+	if m.Offline || u.Peek(m.BundledDocker).Busy {
 		return
 	}
-	setting := ggui.Peek(m.Settings).DockerPath
-	m.BundledDocker.Update(func(s BundledDockerState) BundledDockerState { s.Busy = true; return s })
+	setting := u.Peek(m.Settings).DockerPath
+	u.Update(m.BundledDocker, func(s BundledDockerState) BundledDockerState { s.Busy = true; return s })
 	var st BundledDockerState
 	m.async(func(ctx context.Context) error {
 		if _, err := dockercli.Sync(true); err != nil {
@@ -138,26 +138,26 @@ func (m *Model) AddBundledDockerToPATH() {
 		}
 		st = probeBundledDockerState(setting)
 		return nil
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.BundledDocker.Update(func(s BundledDockerState) BundledDockerState { s.Busy = false; return s })
-			m.toastError(tr("Could not add ~/.gvx/bin to PATH"), err)
+			u.Update(m.BundledDocker, func(s BundledDockerState) BundledDockerState { s.Busy = false; return s })
+			m.toastError(u, tr("Could not add ~/.gvx/bin to PATH"), err)
 			return
 		}
-		m.BundledDocker.Set(st)
-		m.refreshRungvPathState()
-		m.toastOK(tr("Added ~/.gvx/bin to PATH"), tr("Updated %s. Open a new terminal to use docker.", tildePath(st.Profile)))
+		u.Set(m.BundledDocker, st)
+		m.refreshRungvPathState(u)
+		m.toastOK(u, tr("Added ~/.gvx/bin to PATH"), tr("Updated %s. Open a new terminal to use docker.", tildePath(st.Profile)))
 		m.CheckLink(m.DockerLink)
 	})
 }
 
 // RemoveBundledDockerFromPATH removes the GVX Desktop ~/.gvx/bin PATH entry.
-func (m *Model) RemoveBundledDockerFromPATH() {
-	if m.Offline || ggui.Peek(m.BundledDocker).Busy {
+func (m *Model) RemoveBundledDockerFromPATH(u ggui.UI) {
+	if m.Offline || u.Peek(m.BundledDocker).Busy {
 		return
 	}
-	setting := ggui.Peek(m.Settings).DockerPath
-	m.BundledDocker.Update(func(s BundledDockerState) BundledDockerState { s.Busy = true; return s })
+	setting := u.Peek(m.Settings).DockerPath
+	u.Update(m.BundledDocker, func(s BundledDockerState) BundledDockerState { s.Busy = true; return s })
 	var st BundledDockerState
 	m.async(func(ctx context.Context) error {
 		if _, err := dockercli.RemoveFromPath(); err != nil {
@@ -165,14 +165,14 @@ func (m *Model) RemoveBundledDockerFromPATH() {
 		}
 		st = probeBundledDockerState(setting)
 		return nil
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.BundledDocker.Update(func(s BundledDockerState) BundledDockerState { s.Busy = false; return s })
-			m.toastError(tr("Could not remove ~/.gvx/bin from PATH"), err)
+			u.Update(m.BundledDocker, func(s BundledDockerState) BundledDockerState { s.Busy = false; return s })
+			m.toastError(u, tr("Could not remove ~/.gvx/bin from PATH"), err)
 			return
 		}
-		m.BundledDocker.Set(st)
-		m.refreshRungvPathState()
-		m.toastOK(tr("Removed ~/.gvx/bin from PATH"), tr("Updated %s.", tildePath(st.Profile)))
+		u.Set(m.BundledDocker, st)
+		m.refreshRungvPathState(u)
+		m.toastOK(u, tr("Removed ~/.gvx/bin from PATH"), tr("Updated %s.", tildePath(st.Profile)))
 	})
 }

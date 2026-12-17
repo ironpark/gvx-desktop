@@ -443,7 +443,7 @@ func TestBuildxSyncAmd64NodeFastToggleOnOff(t *testing.T) {
 	p.Frame()
 
 	m.sandboxEngine = &fakeSandboxEngine{}
-	m.BuildxStatus.Set(BuildxStatus{Checked: true, Ready: true, Selected: true})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.BuildxStatus, BuildxStatus{Checked: true, Ready: true, Selected: true}) })
 
 	var (
 		mu       sync.Mutex
@@ -474,7 +474,7 @@ func TestBuildxSyncAmd64NodeFastToggleOnOff(t *testing.T) {
 	// a fast ON -> OFF toggle before the first CLI command acquires the lock.
 	amd64BuildxMu.Lock()
 	m.syncAmd64Node(true)
-	m.UpdateSettings(func(s *store.Settings) { s.Amd64Builds = false })
+	ggui.RunAction(func(u ggui.UI) { m.UpdateSettings(u, func(s *store.Settings) { s.Amd64Builds = false }) })
 	m.syncAmd64Node(false)
 	amd64BuildxMu.Unlock()
 
@@ -507,7 +507,7 @@ doneWait:
 	if slices.Contains(gotOps, "append") {
 		t.Errorf("stale ON goroutine ran --append after OFF superseded it: ops=%v", gotOps)
 	}
-	if ggui.Peek(m.BuildxStatus).Amd64Node {
+	if snapshot(m.BuildxStatus).Amd64Node {
 		t.Fatalf("BuildxStatus.Amd64Node = true after fast ON->OFF, want false")
 	}
 }

@@ -88,9 +88,9 @@ func mountsEditor(m *Model, d *ggui.StateValue[Draft], asText func() ggui.Widget
 			if text {
 				label = tr("Edit as a list")
 			}
-			return ui.Button(label, func() {
-				m.CloseMountForm()
-				m.MountsAsText.Set(!text)
+			return ui.Button(label, func(u ggui.UI) {
+				m.CloseMountForm(u)
+				u.Set(m.MountsAsText, !text)
 			}).Ghost().Size(ui.ButtonExtraSmall)
 		}),
 	).Align(widget.AlignCenter)
@@ -114,7 +114,7 @@ func mountsEditor(m *Model, d *ggui.StateValue[Draft], asText func() ggui.Widget
 					return mountFormView(m)
 				}
 				return widget.Row(ui.ButtonWith(widget.Row(glyph(lucide.Plus, 14), widget.Text(tr("Add mount")).Size(12.5)).Gap(6).Align(widget.AlignCenter),
-					func() { m.AddMount(sandbox.MountBind) }).Outline().Size(ui.ButtonSmall).Name(tr("Add mount")))
+					func(u ggui.UI) { m.AddMount(u, sandbox.MountBind) }).Outline().Size(ui.ButtonSmall).Name(tr("Add mount")))
 			}),
 		).Gap(8).Stretch()
 	}
@@ -135,14 +135,14 @@ func mountsEditor(m *Model, d *ggui.StateValue[Draft], asText func() ggui.Widget
 func mountRowView(m *Model, r MountRow) ggui.Widget {
 	where := r.Line
 	note := widget.Text(r.Err).Size(12).Color(colorRed)
-	edit := func() { m.CloseMountForm(); m.MountsAsText.Set(true) }
+	edit := func(u ggui.UI) { m.CloseMountForm(u); u.Set(m.MountsAsText, true) }
 	if r.Err == "" {
 		where = r.Mount.Target
 		if r.Mount.Source != "" {
 			where = r.Mount.Source + "  →  " + r.Mount.Target
 		}
 		note = widget.Text(mountSummary(r.Mount)).Size(12).Color(colorDim)
-		edit = func() { m.EditMount(r) }
+		edit = func(u ggui.UI) { m.EditMount(u, r) }
 	}
 	lines := []ggui.Widget{ui.OverflowTooltip(ui.Mono(where).Size(12).NoWrap().Ellipsis())}
 	if r.Err != "" || mountSummary(r.Mount) != "" {
@@ -152,7 +152,7 @@ func mountRowView(m *Model, r MountRow) ggui.Widget {
 		widget.Box(widget.Row(ui.Badge(mountKindLabel(r.Type)).Outline())).Width(118),
 		widget.Expanded(widget.Column(lines...).Gap(2).Stretch()),
 		tip(iconButton(lucide.Pencil, tr("Edit mount %s", r.Mount.Target), edit), tr("Edit")),
-		tip(iconButton(lucide.Trash, tr("Remove mount %s", r.Mount.Target), func() { m.RemoveMount(r) }), tr("Remove")),
+		tip(iconButton(lucide.Trash, tr("Remove mount %s", r.Mount.Target), func(u ggui.UI) { m.RemoveMount(u, r) }), tr("Remove")),
 	).Gap(8).Align(widget.AlignCenter)).Pad(5, 0)
 }
 
@@ -173,7 +173,7 @@ func mountFormView(m *Model) ggui.Widget {
 	browse := func(placeholder, name string) ggui.Widget {
 		return widget.Row(
 			widget.Expanded(ui.TextField(source).Placeholder(placeholder).Name(name)),
-			ui.Button(tr("Browse…"), func() { browseFolder(m, source, nil) }).Outline(),
+			ui.Button(tr("Browse…"), func(u ggui.UI) { browseFolder(u, m, source, nil) }).Outline(),
 		).Gap(8)
 	}
 	fields := ggui.View(kind, func(t sandbox.MountType) ggui.Widget {
@@ -249,5 +249,5 @@ func mountFormView(m *Model) ggui.Widget {
 				return ui.Button(label, m.SaveMount).Size(ui.ButtonSmall).BindDisabled(invalid)
 			}),
 		).Gap(8).Align(widget.AlignCenter),
-	).Gap(12).Stretch()).Pad(12).Radius(8).Border(1, colorBorder)
+	).Gap(12).Stretch()).Pad(12).Radius(8).Outline(1, colorBorder)
 }

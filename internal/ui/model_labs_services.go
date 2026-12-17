@@ -287,41 +287,41 @@ func localProxyHTTPSURLFor(running bool, httpsPort int, routes []localproxy.Rout
 // resource kind ("sandbox", "container", "k8s") and name, or "" when the local
 // proxy is not running or has no matching route. Call from the UI thread.
 func (m *Model) LocalProxyURLFor(kind, name string) string {
-	st := ggui.Peek(m.LocalProxy)
+	st := snapshot(m.LocalProxy)
 	return localProxyHTTPSURLFor(st.Running, st.HTTPSPort, st.Routes, kind, name)
 }
 
 // followLocalProxy watches Settings, sandboxes, containers, and port forwards
 // to keep the Labs *.localhost reverse proxy running and its routes synced.
 func (m *Model) followLocalProxy() {
-	ggui.Effect(func() ggui.Cleanup {
-		set := m.Settings.Get()
-		rows := m.Rows.Get()
-		ctrs := m.DockerContainers.Get().Items
-		fwds := m.Forwards.Get()
-		_ = m.Services.Get()
-		_ = m.ActiveCluster.Get()
-		m.syncLocalProxyWith(set, rows, ctrs, fwds, false)
+	m.effect(func(r ggui.Read) ggui.Cleanup {
+		set := r.Get(m.Settings)
+		rows := r.Get(m.Rows)
+		ctrs := r.Get(m.DockerContainers).Items
+		fwds := r.Get(m.Forwards)
+		_ = r.Get(m.Services)
+		_ = r.Get(m.ActiveCluster)
+		ggui.RunAction(func(u ggui.UI) { m.syncLocalProxyWith(u, set, rows, ctrs, fwds, false) })
 		return nil
 	})
 }
 
-func (m *Model) syncLocalProxy(forceRetry bool) {
-	m.syncLocalProxyWith(
-		ggui.Peek(m.Settings),
-		ggui.Peek(m.Rows),
-		ggui.Peek(m.DockerContainers).Items,
-		ggui.Peek(m.Forwards),
+func (m *Model) syncLocalProxy(u ggui.UI, forceRetry bool) {
+	m.syncLocalProxyWith(u,
+		u.Peek(m.Settings),
+		u.Peek(m.Rows),
+		u.Peek(m.DockerContainers).Items,
+		u.Peek(m.Forwards),
 		forceRetry,
 	)
 }
 
-func (m *Model) syncLocalProxyWith(set store.Settings, rows []Row, containers []dockerapi.Container, forwards []PortForward, forceRetry bool) {
+func (m *Model) syncLocalProxyWith(u ggui.UI, set store.Settings, rows []Row, containers []dockerapi.Container, forwards []PortForward, forceRetry bool) {
 	wantRunning := set.LocalProxy
 	cfgHTTP := set.LocalProxyHTTPPortOrDefault()
 	cfgHTTPS := set.LocalProxyHTTPSPortOrDefault()
 	routes := deriveLocalProxyRoutes(rows, containers, forwards)
-	extraRoutes := append(m.extensionLocalProxyRoutes(), m.kubeLocalProxyRoutes()...)
+	extraRoutes := append(m.extensionLocalProxyRoutes(), m.kubeLocalProxyRoutes(u)...)
 	if len(extraRoutes) > 0 {
 		taken := make(map[string]bool, len(routes))
 		for _, rt := range routes {
@@ -351,7 +351,7 @@ func (m *Model) syncLocalProxyWith(set store.Settings, rows []Row, containers []
 	m.localProxyRoutes = slices.Clone(routes)
 	if m.LocalRoutes != nil {
 		shown := slices.Clone(routes)
-		m.post(func() { m.LocalRoutes.Set(shown) })
+		m.post(func(u ggui.UI) { u.Set(m.LocalRoutes, shown) })
 	}
 	boundHTTP := m.localProxyBoundHTTP
 	boundHTTPS := m.localProxyBoundHTTPS
@@ -364,7 +364,7 @@ func (m *Model) syncLocalProxyWith(set store.Settings, rows []Row, containers []
 
 	portsChanged := srv != nil && (boundHTTP != cfgHTTP || boundHTTPS != cfgHTTPS)
 
-	m.LocalProxy.Update(func(st LocalProxyState) LocalProxyState {
+	u.Update(m.LocalProxy, func(st LocalProxyState) LocalProxyState {
 		st.Enabled = wantRunning
 		st.Routes = slices.Clone(routes)
 		if !st.Running {
@@ -392,7 +392,7 @@ func (m *Model) syncLocalProxyWith(set store.Settings, rows []Row, containers []
 			httpPort, httpsPort := srv.HTTPPort(), srv.HTTPSPort()
 			ca := srv.CAPath()
 			srvRoutes := srv.Routes()
-			m.LocalProxy.Update(func(st LocalProxyState) LocalProxyState {
+			u.Update(m.LocalProxy, func(st LocalProxyState) LocalProxyState {
 				st.Enabled = true
 				st.Running = true
 				st.HTTPAddr = httpAddr
@@ -412,7 +412,7 @@ func (m *Model) syncLocalProxyWith(set store.Settings, rows []Row, containers []
 			}
 			return
 		}
-		if !forceRetry && !portsChanged && wasWant && ggui.Peek(m.LocalProxy).Err != "" {
+		if !forceRetry && !portsChanged && wasWant && u.Peek(m.LocalProxy).Err != "" {
 			return
 		}
 		m.reconcileLocalProxy(true, cfgHTTP, cfgHTTPS, "start")
@@ -420,7 +420,7 @@ func (m *Model) syncLocalProxyWith(set store.Settings, rows []Row, containers []
 	}
 
 	if !running && inFlight != "start" {
-		m.LocalProxy.Update(func(st LocalProxyState) LocalProxyState {
+		u.Update(m.LocalProxy, func(st LocalProxyState) LocalProxyState {
 			st.Enabled = false
 			st.Running = false
 			st.HTTPAddr = ""
@@ -539,7 +539,7 @@ func (m *Model) reconcileLocalProxy(want bool, cfgHTTP, cfgHTTPS int, op string)
 		caPathAfter = srv.CAPath()
 		routesAfter = srv.Routes()
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		m.localProxyMu.Lock()
 		stale := m.localProxySyncGen != gen
 		if !stale {
@@ -555,7 +555,7 @@ func (m *Model) reconcileLocalProxy(want bool, cfgHTTP, cfgHTTPS int, op string)
 			srv.SetRoutes(latestRoutes)
 			routesAfter = srv.Routes()
 		}
-		m.LocalProxy.Update(func(st LocalProxyState) LocalProxyState {
+		u.Update(m.LocalProxy, func(st LocalProxyState) LocalProxyState {
 			st.Running = runningAfter
 			st.HTTPAddr = httpAddrAfter
 			st.HTTPSAddr = httpsAddrAfter
@@ -578,35 +578,35 @@ func (m *Model) reconcileLocalProxy(want bool, cfgHTTP, cfgHTTPS int, op string)
 }
 
 // SetLocalProxy enables or disables the Labs *.localhost reverse proxy.
-func (m *Model) SetLocalProxy(enabled bool) {
-	if ggui.Peek(m.Settings).LocalProxy != enabled {
-		m.UpdateSettings(func(s *store.Settings) {
+func (m *Model) SetLocalProxy(u ggui.UI, enabled bool) {
+	if u.Peek(m.Settings).LocalProxy != enabled {
+		m.UpdateSettings(u, func(s *store.Settings) {
 			s.LocalProxy = enabled
 		})
 	}
-	m.syncLocalProxy(false)
+	m.syncLocalProxy(u, false)
 }
 
 // SetLocalProxyPorts updates the configured HTTP and HTTPS loopback ports for
 // the local reverse proxy and restarts it immediately if running.
-func (m *Model) SetLocalProxyPorts(httpPort, httpsPort int) {
+func (m *Model) SetLocalProxyPorts(u ggui.UI, httpPort, httpsPort int) {
 	if httpPort < 1 || httpPort > 65535 || httpsPort < 1 || httpsPort > 65535 || httpPort == httpsPort {
 		return
 	}
-	cur := ggui.Peek(m.Settings)
+	cur := u.Peek(m.Settings)
 	if cur.LocalProxyHTTPPortOrDefault() == httpPort && cur.LocalProxyHTTPSPortOrDefault() == httpsPort {
 		return
 	}
-	m.UpdateSettings(func(s *store.Settings) {
+	m.UpdateSettings(u, func(s *store.Settings) {
 		s.LocalProxyHTTPPort = httpPort
 		s.LocalProxyHTTPSPort = httpsPort
 	})
-	m.syncLocalProxy(false)
+	m.syncLocalProxy(u, false)
 }
 
 // RetryLocalProxy clears the last local proxy error and retries starting it.
-func (m *Model) RetryLocalProxy() {
-	m.syncLocalProxy(true)
+func (m *Model) RetryLocalProxy(u ggui.UI) {
+	m.syncLocalProxy(u, true)
 }
 
 // CloseLocalProxy stops the local proxy cleanly on shutdown.
@@ -680,15 +680,15 @@ type mcpSnapshot struct {
 	offline        bool
 }
 
-func (m *Model) refreshMCPSnapshot() {
-	specs := ggui.Peek(m.Specs)
-	states := ggui.Peek(m.States)
-	ctrs := ggui.Peek(m.DockerContainers).Items
-	containersOpen := ggui.Peek(m.ContainersOpen)
-	proxy := ggui.Peek(m.LocalProxy)
-	set := ggui.Peek(m.Settings)
-	imgs := ggui.Peek(m.Images).Items
-	dockerHost := m.dockerBackendHost()
+func (m *Model) refreshMCPSnapshot(u ggui.UI) {
+	specs := u.Peek(m.Specs)
+	states := u.Peek(m.States)
+	ctrs := u.Peek(m.DockerContainers).Items
+	containersOpen := u.Peek(m.ContainersOpen)
+	proxy := u.Peek(m.LocalProxy)
+	set := u.Peek(m.Settings)
+	imgs := u.Peek(m.Images).Items
+	dockerHost := compute(func(r ggui.Read) string { return m.dockerBackendHost(r) })
 
 	m.storeMCPSnapshot(specs, states, ctrs, containersOpen, dockerHost, set, proxy, imgs)
 }
@@ -742,17 +742,17 @@ func (m *Model) snapshotMCP() mcpSnapshot {
 
 // callUI executes fn on the UI goroutine via m.post and waits for its result
 // or context cancellation. Used by MCP HTTP handlers for safe UI mutations.
-func (m *Model) callUI(ctx context.Context, fn func() error) error {
+func (m *Model) callUI(ctx context.Context, fn func(ggui.UI) error) error {
 	if m.host == nil {
 		return errors.New("desktop UI host is not attached")
 	}
 	done := make(chan error, 1)
-	m.post(func() {
+	m.post(func(u ggui.UI) {
 		if m.quitting {
 			done <- errors.New("GVX Desktop is shutting down")
 			return
 		}
-		done <- fn()
+		done <- fn(u)
 	})
 	select {
 	case err := <-done:
@@ -766,30 +766,30 @@ func (m *Model) callUI(ctx context.Context, fn func() error) error {
 // goroutine and watches Settings.MCPServer / Settings.MCPPort to start, stop,
 // or restart the built-in MCP server.
 func (m *Model) followMCPServer() {
-	ggui.Effect(func() ggui.Cleanup {
-		specs := m.Specs.Get()
-		states := m.States.Get()
-		ctrs := m.DockerContainers.Get().Items
-		containersOpen := m.ContainersOpen.Get()
-		proxy := m.LocalProxy.Get()
-		_ = m.DockerEndpoint.Get()
-		set := m.Settings.Get()
-		imgs := m.Images.Get().Items
-		m.storeMCPSnapshot(specs, states, ctrs, containersOpen, m.dockerBackendHost(), set, proxy, imgs)
+	m.effect(func(r ggui.Read) ggui.Cleanup {
+		specs := r.Get(m.Specs)
+		states := r.Get(m.States)
+		ctrs := r.Get(m.DockerContainers).Items
+		containersOpen := r.Get(m.ContainersOpen)
+		proxy := r.Get(m.LocalProxy)
+		_ = r.Get(m.DockerEndpoint)
+		set := r.Get(m.Settings)
+		imgs := r.Get(m.Images).Items
+		m.storeMCPSnapshot(specs, states, ctrs, containersOpen, m.dockerBackendHost(r), set, proxy, imgs)
 		return nil
 	})
-	ggui.Effect(func() ggui.Cleanup {
-		set := m.Settings.Get()
-		m.syncMCPServerWith(set, false)
+	m.effect(func(r ggui.Read) ggui.Cleanup {
+		set := r.Get(m.Settings)
+		ggui.RunAction(func(u ggui.UI) { m.syncMCPServerWith(u, set, false) })
 		return nil
 	})
 }
 
-func (m *Model) syncMCPServer(forceRetry bool) {
-	m.syncMCPServerWith(ggui.Peek(m.Settings), forceRetry)
+func (m *Model) syncMCPServer(u ggui.UI, forceRetry bool) {
+	m.syncMCPServerWith(u, u.Peek(m.Settings), forceRetry)
 }
 
-func (m *Model) syncMCPServerWith(set store.Settings, forceRetry bool) {
+func (m *Model) syncMCPServerWith(u ggui.UI, set store.Settings, forceRetry bool) {
 	wantRunning := set.MCPServer
 	cfgPort := set.MCPPortOrDefault()
 
@@ -803,7 +803,7 @@ func (m *Model) syncMCPServerWith(set store.Settings, forceRetry bool) {
 
 	portChanged := srv != nil && boundPort != cfgPort
 
-	m.MCPServer.Update(func(st MCPServerState) MCPServerState {
+	u.Update(m.MCPServer, func(st MCPServerState) MCPServerState {
 		st.Enabled = wantRunning
 		if !st.Running {
 			st.Port = cfgPort
@@ -828,7 +828,7 @@ func (m *Model) syncMCPServerWith(set store.Settings, forceRetry bool) {
 			ep := srv.EndpointURL()
 			port := srv.Port()
 			stats := srv.Stats()
-			m.MCPServer.Update(func(st MCPServerState) MCPServerState {
+			u.Update(m.MCPServer, func(st MCPServerState) MCPServerState {
 				st.Enabled = true
 				st.Running = true
 				st.Addr = addr
@@ -846,7 +846,7 @@ func (m *Model) syncMCPServerWith(set store.Settings, forceRetry bool) {
 		if inFlight == "start" && !forceRetry && !portChanged {
 			return
 		}
-		if !forceRetry && !portChanged && wasWant && ggui.Peek(m.MCPServer).Err != "" {
+		if !forceRetry && !portChanged && wasWant && u.Peek(m.MCPServer).Err != "" {
 			return
 		}
 		m.reconcileMCPServer(true, cfgPort, "start")
@@ -854,7 +854,7 @@ func (m *Model) syncMCPServerWith(set store.Settings, forceRetry bool) {
 	}
 
 	if !running && inFlight != "start" {
-		m.MCPServer.Update(func(st MCPServerState) MCPServerState {
+		u.Update(m.MCPServer, func(st MCPServerState) MCPServerState {
 			st.Enabled = false
 			st.Running = false
 			st.Addr = ""
@@ -946,11 +946,11 @@ func (m *Model) reconcileMCPServer(want bool, cfgPort int, op string) {
 				Token:   token,
 				Backend: &modelMCPBackend{m: m},
 				OnActivity: func(stats mcpserver.Stats) {
-					m.post(func() {
+					m.post(func(u ggui.UI) {
 						if m.quitting {
 							return
 						}
-						m.MCPServer.Update(func(st MCPServerState) MCPServerState {
+						u.Update(m.MCPServer, func(st MCPServerState) MCPServerState {
 							st.CallCount = stats.CallCount
 							st.LastTool = stats.LastTool
 							st.LastCalledAt = stats.LastCalledAt
@@ -978,7 +978,7 @@ func (m *Model) reconcileMCPServer(want bool, cfgPort int, op string) {
 		}
 		statsAfter = srv.Stats()
 		return err
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		m.mcpMu.Lock()
 		stale := m.mcpSyncGen != gen
 		if !stale {
@@ -988,7 +988,7 @@ func (m *Model) reconcileMCPServer(want bool, cfgPort int, op string) {
 		if stale || m.quitting {
 			return
 		}
-		m.MCPServer.Update(func(st MCPServerState) MCPServerState {
+		u.Update(m.MCPServer, func(st MCPServerState) MCPServerState {
 			st.Running = runningAfter
 			st.Addr = addrAfter
 			st.EndpointURL = epAfter
@@ -1009,33 +1009,33 @@ func (m *Model) reconcileMCPServer(want bool, cfgPort int, op string) {
 }
 
 // SetMCPServer enables or disables the Labs built-in MCP server.
-func (m *Model) SetMCPServer(enabled bool) {
-	if ggui.Peek(m.Settings).MCPServer != enabled {
-		m.UpdateSettings(func(s *store.Settings) {
+func (m *Model) SetMCPServer(u ggui.UI, enabled bool) {
+	if u.Peek(m.Settings).MCPServer != enabled {
+		m.UpdateSettings(u, func(s *store.Settings) {
 			s.MCPServer = enabled
 		})
 	}
-	m.syncMCPServer(false)
+	m.syncMCPServer(u, false)
 }
 
 // SetMCPPort updates the configured MCP server loopback port and restarts the
 // server immediately if running.
-func (m *Model) SetMCPPort(port int) {
+func (m *Model) SetMCPPort(u ggui.UI, port int) {
 	if port < 1 || port > 65535 {
 		return
 	}
-	if ggui.Peek(m.Settings).MCPPortOrDefault() == port {
+	if u.Peek(m.Settings).MCPPortOrDefault() == port {
 		return
 	}
-	m.UpdateSettings(func(s *store.Settings) {
+	m.UpdateSettings(u, func(s *store.Settings) {
 		s.MCPPort = port
 	})
-	m.syncMCPServer(false)
+	m.syncMCPServer(u, false)
 }
 
 // RetryMCPServer clears the last MCP server error and retries starting it.
-func (m *Model) RetryMCPServer() {
-	m.syncMCPServer(true)
+func (m *Model) RetryMCPServer(u ggui.UI) {
+	m.syncMCPServer(u, true)
 }
 
 // CloseMCPServer stops the built-in MCP server cleanly on shutdown.
@@ -1147,8 +1147,8 @@ func (b *modelMCPBackend) CreateSandbox(ctx context.Context, req mcpserver.Creat
 		return mcpserver.SandboxInfo{}, errors.New("image is required")
 	}
 	var info mcpserver.SandboxInfo
-	err := b.m.callUI(ctx, func() error {
-		specs := slices.Clone(ggui.Peek(b.m.Specs))
+	err := b.m.callUI(ctx, func(u ggui.UI) error {
+		specs := slices.Clone(u.Peek(b.m.Specs))
 		baseName := strings.TrimSpace(req.Name)
 		if baseName == "" {
 			baseName = sandbox.SuggestName(img)
@@ -1171,16 +1171,16 @@ func (b *modelMCPBackend) CreateSandbox(ctx context.Context, req mcpserver.Creat
 			return err
 		}
 		specs = append(specs, spec)
-		b.m.saveSpecs(specs)
-		b.m.Select(spec.ID)
+		b.m.saveSpecs(u, specs)
+		b.m.Select(u, spec.ID)
 		if req.ShouldStart() {
-			if !ggui.Peek(b.m.Engine).Ready() {
-				b.m.refreshMCPSnapshot()
-				return errors.New(engineProblem(ggui.Peek(b.m.Engine)))
+			if !u.Peek(b.m.Engine).Ready() {
+				b.m.refreshMCPSnapshot(u)
+				return errors.New(engineProblem(u.Peek(b.m.Engine)))
 			}
-			b.m.StartSandbox(spec.ID)
+			b.m.StartSandbox(u, spec.ID)
 		}
-		b.m.refreshMCPSnapshot()
+		b.m.refreshMCPSnapshot(u)
 		snap := b.m.snapshotMCP()
 		info = sandboxInfoFrom(spec, b.sandboxState(snap, spec.ID), snap)
 		return nil
@@ -1190,18 +1190,18 @@ func (b *modelMCPBackend) CreateSandbox(ctx context.Context, req mcpserver.Creat
 
 func (b *modelMCPBackend) StartSandbox(ctx context.Context, target string) (mcpserver.SandboxInfo, error) {
 	var info mcpserver.SandboxInfo
-	err := b.m.callUI(ctx, func() error {
-		spec, err := resolveSandboxSpec(ggui.Peek(b.m.Specs), target)
+	err := b.m.callUI(ctx, func(u ggui.UI) error {
+		spec, err := resolveSandboxSpec(u.Peek(b.m.Specs), target)
 		if err != nil {
 			return err
 		}
 		if !b.m.sup.State(spec.ID).Status.Active() {
-			if !ggui.Peek(b.m.Engine).Ready() {
-				return errors.New(engineProblem(ggui.Peek(b.m.Engine)))
+			if !u.Peek(b.m.Engine).Ready() {
+				return errors.New(engineProblem(u.Peek(b.m.Engine)))
 			}
-			b.m.StartSandbox(spec.ID)
+			b.m.StartSandbox(u, spec.ID)
 		}
-		b.m.refreshMCPSnapshot()
+		b.m.refreshMCPSnapshot(u)
 		snap := b.m.snapshotMCP()
 		info = sandboxInfoFrom(spec, b.sandboxState(snap, spec.ID), snap)
 		return nil
@@ -1215,21 +1215,21 @@ func (b *modelMCPBackend) StopSandbox(ctx context.Context, target string) (mcpse
 		stopIDs []string
 		timeout time.Duration
 	)
-	if err := b.m.callUI(ctx, func() error {
+	if err := b.m.callUI(ctx, func(u ggui.UI) error {
 		var err error
-		spec, err = resolveSandboxSpec(ggui.Peek(b.m.Specs), target)
+		spec, err = resolveSandboxSpec(u.Peek(b.m.Specs), target)
 		if err != nil {
 			return err
 		}
-		b.m.setResume(spec.ID, false)
+		b.m.setResume(u, spec.ID, false)
 		stopIDs = []string{spec.ID}
 		if spec.Recipe == recipes.Kubernetes {
-			for _, a := range agentsOfServer(ggui.Peek(b.m.Specs), spec) {
-				b.m.setResume(a, false)
+			for _, a := range agentsOfServer(u.Peek(b.m.Specs), spec) {
+				b.m.setResume(u, a, false)
 				stopIDs = append(stopIDs, a)
 			}
 		}
-		timeout = time.Duration(ggui.Peek(b.m.Settings).StopTimeout) * time.Second
+		timeout = time.Duration(u.Peek(b.m.Settings).StopTimeout) * time.Second
 		if timeout <= 0 {
 			timeout = 15 * time.Second
 		}
@@ -1249,9 +1249,9 @@ func (b *modelMCPBackend) StopSandbox(ctx context.Context, target string) (mcpse
 	}
 
 	var info mcpserver.SandboxInfo
-	err := b.m.callUI(ctx, func() error {
-		b.m.refreshStates()
-		b.m.refreshMCPSnapshot()
+	err := b.m.callUI(ctx, func(u ggui.UI) error {
+		b.m.refreshStates(u)
+		b.m.refreshMCPSnapshot(u)
 		snap := b.m.snapshotMCP()
 		info = sandboxInfoFrom(spec, b.sandboxState(snap, spec.ID), snap)
 		return nil
@@ -1264,8 +1264,8 @@ func (b *modelMCPBackend) DeleteSandbox(ctx context.Context, target string) erro
 		gone    []string
 		timeout time.Duration
 	)
-	if err := b.m.callUI(ctx, func() error {
-		specs := ggui.Peek(b.m.Specs)
+	if err := b.m.callUI(ctx, func(u ggui.UI) error {
+		specs := u.Peek(b.m.Specs)
 		spec, err := resolveSandboxSpec(specs, target)
 		if err != nil {
 			return err
@@ -1274,7 +1274,7 @@ func (b *modelMCPBackend) DeleteSandbox(ctx context.Context, target string) erro
 		if spec.Recipe == recipes.Kubernetes {
 			gone = append(gone, agentsOfServer(specs, spec)...)
 		}
-		timeout = time.Duration(ggui.Peek(b.m.Settings).StopTimeout) * time.Second
+		timeout = time.Duration(u.Peek(b.m.Settings).StopTimeout) * time.Second
 		if timeout <= 0 {
 			timeout = 15 * time.Second
 		}
@@ -1293,23 +1293,23 @@ func (b *modelMCPBackend) DeleteSandbox(ctx context.Context, target string) erro
 		return err
 	}
 
-	return b.m.callUI(ctx, func() error {
+	return b.m.callUI(ctx, func(u ggui.UI) error {
 		for _, g := range gone {
 			b.m.sup.Forget(g)
-			b.m.setResume(g, false)
+			b.m.setResume(u, g, false)
 		}
-		specs := slices.DeleteFunc(slices.Clone(ggui.Peek(b.m.Specs)), func(s sandbox.Spec) bool {
+		specs := slices.DeleteFunc(slices.Clone(u.Peek(b.m.Specs)), func(s sandbox.Spec) bool {
 			return slices.Contains(gone, s.ID)
 		})
-		if slices.Contains(gone, ggui.Peek(b.m.Selected)) {
+		if slices.Contains(gone, u.Peek(b.m.Selected)) {
 			next := ""
 			if len(specs) > 0 {
 				next = specs[0].ID
 			}
-			b.m.Select(next)
+			b.m.Select(u, next)
 		}
-		b.m.saveSpecs(specs)
-		b.m.refreshMCPSnapshot()
+		b.m.saveSpecs(u, specs)
+		b.m.refreshMCPSnapshot(u)
 		return nil
 	})
 }
@@ -1403,15 +1403,15 @@ func (b *modelMCPBackend) CreateSnapshot(ctx context.Context, target string, lea
 	if err != nil {
 		return mcpserver.SnapshotInfo{}, err
 	}
-	b.m.post(func() {
+	b.m.post(func(u ggui.UI) {
 		if b.m.quitting {
 			return
 		}
 		if !leaveRunning {
-			b.m.setResume(spec.ID, false)
+			b.m.setResume(u, spec.ID, false)
 		}
-		b.m.LoadSnapshots()
-		b.m.refreshStates()
+		b.m.LoadSnapshots(u)
+		b.m.refreshStates(u)
 	})
 	for _, s := range b.m.sup.Snapshots(spec.ID) {
 		if s.Dir == dir {
@@ -1483,7 +1483,7 @@ func (b *modelMCPBackend) RestoreSnapshot(ctx context.Context, target string, sn
 		return mcpserver.SandboxInfo{}, fmt.Errorf("snapshot %q not found for sandbox %q", snapshot, spec.Name)
 	}
 	var info mcpserver.SandboxInfo
-	err = b.m.callUI(ctx, func() error {
+	err = b.m.callUI(ctx, func(u ggui.UI) error {
 		curSpec, ok := b.m.spec(spec.ID)
 		if !ok {
 			return fmt.Errorf("sandbox %q was deleted", spec.Name)
@@ -1494,9 +1494,9 @@ func (b *modelMCPBackend) RestoreSnapshot(ctx context.Context, target string, sn
 		if err := b.m.sup.Restore(curSpec, found.Dir); err != nil {
 			return err
 		}
-		b.m.setResume(curSpec.ID, true)
-		b.m.refreshStates()
-		b.m.refreshMCPSnapshot()
+		b.m.setResume(u, curSpec.ID, true)
+		b.m.refreshStates(u)
+		b.m.refreshMCPSnapshot(u)
 		snapNow := b.m.snapshotMCP()
 		info = sandboxInfoFrom(curSpec, b.sandboxState(snapNow, curSpec.ID), snapNow)
 		return nil
@@ -1705,15 +1705,15 @@ func (b *modelMCPBackend) ListRoutes(_ context.Context) ([]mcpserver.RouteInfo, 
 
 // ---- Kubernetes *.k8s.localhost routes ----------------------------------
 
-func (m *Model) kubeLocalProxyRoutes() []localproxy.Route {
-	if ggui.Peek(m.PodsAccess) != PodsOpen {
+func (m *Model) kubeLocalProxyRoutes(u ggui.UI) []localproxy.Route {
+	if u.Peek(m.PodsAccess) != PodsOpen {
 		return nil
 	}
-	services := ggui.Peek(m.Services).Items
+	services := u.Peek(m.Services).Items
 	if len(services) == 0 {
 		return nil
 	}
-	clusterName := m.activeClusterName()
+	clusterName := compute(func(r ggui.Read) string { return m.activeClusterName(r) })
 	kubeconfig := m.activeKubeconfig()
 	var out []localproxy.Route
 	for _, svc := range services {

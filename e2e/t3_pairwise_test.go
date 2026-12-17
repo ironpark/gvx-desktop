@@ -30,7 +30,6 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
 
 	"github.com/ironpark/gvx-desktop/internal/engine"
 	"github.com/ironpark/gvx-desktop/internal/ext"
@@ -255,16 +254,14 @@ func e2e4StartProbeUIWithManager(t *testing.T, dataDir string, mgr *ext.Manager,
 
 	var m *ui.Model
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.Provide(ggui.ReducedMotionKey, true, ui.Build(m))
+		return testTheme(ggui.Provide(ggui.ReducedMotionKey, true, ui.Build(m)))
 	}, sz)
 	p.Setup(func() {
-		preset := uitheme.Preset{Base: uitheme.BaseZinc, Accent: uitheme.AccentBlue}
-		uitheme.Bind(ggui.Const(false), preset.Dark(), preset.Light())
 		m = ui.NewModel(st, dataDir)
 		m.Offline = true
 		m.Attach(p)
 		if mgr != nil {
-			m.SetExtensionManager(mgr)
+			ggui.RunAction(func(u ggui.UI) { m.SetExtensionManager(u, mgr) })
 		}
 	})
 	t.Cleanup(func() {
@@ -789,7 +786,7 @@ func main() {
 	_ = mgr.Close(3 * time.Second)
 
 	p, m := e2e4StartProbeUI(t, dataDir, true, ggui.Sz(1280, 840))
-	m.Go("ext:t3-form/main")
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, "ext:t3-form/main") })
 
 	e2e4WaitSemantics(t, p, 10*time.Second, func(sem *ggui.SemTree) bool {
 		return e2e4SemContains(sem, "tick-") && e2e4SemContains(sem, "Overwrite")
@@ -1488,7 +1485,7 @@ func TestT3_08_GitInstallApprovalBuildSandboxPageExt(t *testing.T) {
 
 	// Verify PageExtension routes/renders cleanly in ui.Model (no panic, shows extension card).
 	p, m := e2e4StartProbeUI(t, dataDir, false, ggui.Sz(1280, 840))
-	m.Go("ext:t3-gitbuild/main")
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, "ext:t3-gitbuild/main") })
 	sem := e2e4WaitSemantics(t, p, 5*time.Second, func(sem *ggui.SemTree) bool {
 		return e2e4SemContains(sem, "t3-gitbuild") &&
 			e2e4SemContains(sem, "Main") &&
@@ -1671,7 +1668,7 @@ func main() {
 
 	// UI renders Dev · Unsandboxed indicator on PageExtension.
 	p, m := e2e4StartProbeUI(t, dataDir, true, ggui.Sz(1280, 840))
-	m.Go("ext:t3-devmode/main")
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, "ext:t3-devmode/main") })
 	e2e4WaitSemantics(t, p, 10*time.Second, func(sem *ggui.SemTree) bool {
 		return e2e4SemContains(sem, "binary-ui-ready") && e2e4SemContains(sem, "Unsandboxed")
 	})
@@ -2023,9 +2020,9 @@ title = "Web Dashboard"
 	_ = mgr.Close(3 * time.Second)
 
 	p, m := e2e4StartProbeUI(t, dataDir, true, ggui.Sz(1280, 840))
-	m.SetLocalProxyPorts(e2e4FreeLoopbackPort(t), e2e4FreeLoopbackPort(t))
-	m.SetLocalProxy(true)
-	m.Go("ext:t3-web/main")
+	ggui.RunAction(func(u ggui.UI) { m.SetLocalProxyPorts(u, e2e4FreeLoopbackPort(t), e2e4FreeLoopbackPort(t)) })
+	ggui.RunAction(func(u ggui.UI) { m.SetLocalProxy(u, true) })
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, "ext:t3-web/main") })
 	e2e4WaitSemantics(t, p, 10*time.Second, func(sem *ggui.SemTree) bool {
 		return e2e4SemContains(sem, "webui-view-ready") && e2e4SemContains(sem, "Open in Browser")
 	})
@@ -2128,8 +2125,8 @@ title = "T3 Bad URL"
 	e2e4WaitSemantics(t, p, 10*time.Second, func(sem *ggui.SemTree) bool {
 		return e2e4SemContains(sem, "t3-cmd") || e2e4SemContains(sem, "Main")
 	})
-	m.PaletteQuery.Set("")
-	m.PaletteOpen.Set(true)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteQuery, "") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
 	e2e4WaitSemantics(t, p, 5*time.Second, func(sem *ggui.SemTree) bool {
 		_, ok := sem.Find(ggui.RoleMenuItem, "T3 Open Docs")
 		return ok
@@ -2187,7 +2184,7 @@ chrome = "toolbar"
 	_ = mgr.Close(3 * time.Second)
 
 	p, m := e2e4StartProbeUI(t, dataDir, true, ggui.Sz(1280, 840))
-	m.Go("ext:t3-chrome/main")
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, "ext:t3-chrome/main") })
 	sem := e2e4WaitSemantics(t, p, 10*time.Second, func(s *ggui.SemTree) bool {
 		return e2e4SemContains(s, "Lifted Refresh") && e2e4SemContains(s, "Confirm Action")
 	})
@@ -2645,7 +2642,7 @@ func main() {
 
 	// Verify PageExtension shows error/logs card safely without crashing UI.
 	p, m := e2e4StartProbeUI(t, dataDir, true, ggui.Sz(1280, 840))
-	m.Go("ext:t3-crash/main")
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, "ext:t3-crash/main") })
 	e2e4WaitSemantics(t, p, 5*time.Second, func(sem *ggui.SemTree) bool {
 		return e2e4SemContains(sem, "Reload") || e2e4SemContains(sem, "Logs") || e2e4SemContains(sem, "failed")
 	})
@@ -2855,7 +2852,7 @@ func main() {
 	}
 
 	p, m := e2e4StartProbeUIWithManager(t, dataDir, mgr, true, ggui.Sz(1000, 700))
-	m.Go("ext:t3-stop/main")
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, "ext:t3-stop/main") })
 	e2e4WaitSemantics(t, p, 10*time.Second, func(sem *ggui.SemTree) bool {
 		return e2e4SemContains(sem, "ready|eph=") && !e2e4SemContains(sem, "ready|eph=pending") && !e2e4SemContains(sem, "ready|eph=err:")
 	})
@@ -2993,8 +2990,8 @@ func main() {
 
 	// Verify ui.Model ShowSandbox / ShowContainer routing + CloseTerminals -> CloseExtensions order.
 	p, m := e2e4StartProbeUI(t, dataDir, true, ggui.Sz(1280, 840))
-	m.ShowSandbox("sb-1", 0)
-	if got := ggui.Peek(m.Page); got != ui.PageSandboxes {
+	ggui.RunAction(func(u ggui.UI) { m.ShowSandbox(u, "sb-1", 0) })
+	if got := p.Read(m.Page); got != ui.PageSandboxes {
 		t.Fatalf("ShowSandbox page = %q, want %q", got, ui.PageSandboxes)
 	}
 	m.CloseTerminals()

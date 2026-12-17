@@ -59,18 +59,20 @@ func LoadBlocked(img DockerImageRow, rows []Row) string {
 // LoadIntoCluster saves img from the Docker Engine and imports it into
 // each running node of the cluster, where its pods run it without pulling
 // it.
-func (m *Model) LoadIntoCluster(img DockerImageRow) {
-	rows := ggui.Peek(m.Rows)
+func (m *Model) LoadIntoCluster(u ggui.UI, img DockerImageRow) {
+	rows := snapshot(m.Rows)
 	if why := LoadBlocked(img, rows); why != "" {
-		m.toastError(tr("Could not load %s", img.Ref()), errors.New(why))
+		m.toastError(u, tr("Could not load %s", img.Ref()), errors.New(why))
 		return
 	}
 	nodes, _ := loadTargets(rows)
 	ref := img.Ref()
 	title := tr("Loading %s into the cluster", ref)
-	toast := m.Toasts.Push(ui.Toast(title, tr("Saving it from the Docker Engine…")).Loading())
-	step := func(text string) { m.post(func() { m.Toasts.Update(toast, ui.Toast(title, text).Loading()) }) }
-	host := m.dockerBackendHost()
+	toast := m.Toasts.Push(u, ui.Toast(title, tr("Saving it from the Docker Engine…")).Loading())
+	step := func(text string) {
+		m.post(func(u ggui.UI) { m.Toasts.Update(u, toast, ui.Toast(title, text).Loading()) })
+	}
+	host := compute(func(r ggui.Read) string { return m.dockerBackendHost(r) })
 	m.async(func(ctx context.Context) error {
 		archive, err := saveDockerImage(ctx, host, img.Target())
 		if err != nil {
@@ -85,12 +87,12 @@ func (m *Model) LoadIntoCluster(img DockerImageRow) {
 			}
 		}
 		return errors.Join(errs...)
-	}, func(err error) {
+	}, func(u ggui.UI, err error) {
 		if err != nil {
-			m.Toasts.Update(toast, ui.Toast(tr("Could not load %s", ref), err.Error()).Error())
+			m.Toasts.Update(u, toast, ui.Toast(tr("Could not load %s", ref), err.Error()).Error())
 			return
 		}
-		m.Toasts.Update(toast, ui.Toast(tr("Loaded %s", ref),
+		m.Toasts.Update(u, toast, ui.Toast(tr("Loaded %s", ref),
 			trn(len(nodes), "Into the cluster's %d node. Pods run it as %s without pulling it, unless their pull policy is Always, as a :latest tag's is by default.",
 				"Into the cluster's %d nodes. Pods run it as %s without pulling it, unless their pull policy is Always, as a :latest tag's is by default.", ref)).Success())
 	})

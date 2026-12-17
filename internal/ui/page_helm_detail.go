@@ -47,21 +47,21 @@ func helmStatusLabel(rel kubeapi.HelmRelease, pr helmProgress) ggui.Widget {
 // over the releases: what Helm has of it, what its install does and wrote,
 // the objects it made, the values it was given and the chart's notes.
 func helmDetail(m *Model) ggui.Widget {
-	key := ggui.Derived(func() string {
-		if !m.helmOpen() {
+	key := ggui.Derived(func(r ggui.Read) string {
+		if !m.helmOpen(r) {
 			return ""
 		}
-		return m.HelmOpen.Get()
+		return r.Get(m.HelmOpen)
 	})
 	return entering(key, func(k string) ggui.Widget {
 		if k == "" {
 			return ggui.Empty()
 		}
-		rel := ggui.Derived(func() kubeapi.HelmRelease {
-			r, _ := chosenHelm(m.HelmReleases.Get().Items, k)
+		rel := ggui.Derived(func(rd ggui.Read) kubeapi.HelmRelease {
+			r, _ := chosenHelm(rd.Get(m.HelmReleases).Items, k)
 			return r
 		}).WithEqual(kubeapi.HelmRelease.Equal)
-		progress := ggui.Derived(func() helmProgress { return helmProgressOf(rel.Get(), m.Pods.Get().Items) })
+		progress := ggui.Derived(func(r ggui.Read) helmProgress { return helmProgressOf(r.Get(rel), r.Get(m.Pods).Items) })
 		type head struct {
 			rel kubeapi.HelmRelease
 			pr  helmProgress
@@ -104,18 +104,18 @@ func helmHeader(m *Model, rel kubeapi.HelmRelease, pr helmProgress) ggui.Widget 
 		return strings.Join(parts, " · ")
 	})).Size(13).NoWrap().Ellipsis()
 	var actions []ggui.Widget
-	items := []ggui.Widget{}
+	items := []ui.MenuEntry{}
 	if rel.ManagedByK3s {
 		actions = append(actions,
-			ui.Button(tr("Configure…"), func() { m.OpenHelmUpgrade(rel) }).Outline().Icon(glyph(lucide.SlidersHorizontal, 14)),
-			ui.Button(tr("Uninstall"), func() { m.AskUninstallHelm(rel) }).Outline().Icon(glyph(lucide.Trash, 14)).Disabled(rel.Status == "uninstalling"),
+			ui.Button(tr("Configure…"), func(u ggui.UI) { m.OpenHelmUpgrade(u, rel) }).Outline().Leading(glyph(lucide.SlidersHorizontal, 14)),
+			ui.Button(tr("Uninstall"), func(u ggui.UI) { m.AskUninstallHelm(u, rel) }).Outline().Leading(glyph(lucide.Trash, 14)).Disabled(rel.Status == "uninstalling"),
 		)
-		items = append(items, ui.MenuItem(tr("View YAML"), func() { m.OpenResourceYAML("HelmChart", rel.ChartNamespace, rel.Name) }))
+		items = append(items, ui.MenuItem(tr("View YAML"), func(u ggui.UI) { m.OpenResourceYAML(u, "HelmChart", rel.ChartNamespace, rel.Name) }))
 	}
 	if rel.JobName != "" {
-		items = append(items, ui.MenuItem(tr("View install job pods"), func() { m.ShowHelmInstallPods(rel) }))
+		items = append(items, ui.MenuItem(tr("View install job pods"), func(u ggui.UI) { m.ShowHelmInstallPods(u, rel) }))
 	}
-	items = append(items, ui.MenuItem(tr("Copy name"), func() { m.Copy(rel.Name, rel.Name) }))
+	items = append(items, ui.MenuItem(tr("Copy name"), func(u ggui.UI) { m.Copy(u, rel.Name, rel.Name) }))
 	actions = append(actions, moreMenu(tr("More actions for %s", rel.Name), items...))
 	return sheetHead(rel.Name, helmStatusLabel(rel, pr), meta, actions...)
 }
@@ -128,7 +128,7 @@ func helmOverview(m *Model, rel ggui.Readable[kubeapi.HelmRelease], progress ggu
 		pr  helmProgress
 		st  HelmDetailState
 	}
-	all := ggui.Derived(func() shown { return shown{rel.Get(), progress.Get(), detail.Get()} }).WithEqual(nil)
+	all := ggui.Derived(func(r ggui.Read) shown { return shown{r.Get(rel), r.Get(progress), r.Get(detail)} }).WithEqual(nil)
 	return ggui.View(all, func(s shown) ggui.Widget {
 		r, d := s.rel, s.st.Detail
 		text := func(v string) string {
@@ -162,7 +162,7 @@ func helmOverview(m *Model, rel ggui.Readable[kubeapi.HelmRelease], progress ggu
 			}
 			parts = append(parts, kv("", widget.Row(
 				widget.Flexible(widget.Text(why).Size(13).Color(colorGray)),
-				ui.Button(tr("Show the install"), func() { m.HelmTab.Set(HelmTabInstall) }).Outline().Size(ui.ButtonExtraSmall),
+				ui.Button(tr("Show the install"), func(u ggui.UI) { u.Set(m.HelmTab, HelmTabInstall) }).Outline().Size(ui.ButtonExtraSmall),
 			).Gap(12).Align(widget.AlignCenter)))
 		}
 		chart, version := text(d.Chart), d.ChartVersion
@@ -207,7 +207,7 @@ func helmOverview(m *Model, rel ggui.Readable[kubeapi.HelmRelease], progress ggu
 		if len(d.Resources) > 0 {
 			parts = append(parts, kv(tr("Made"), widget.Row(
 				widget.Flexible(widget.Text(helmResourceCounts(d.Resources)).Size(13)),
-				ui.Button(tr("Show all"), func() { m.HelmTab.Set(HelmTabResources) }).Ghost().Size(ui.ButtonExtraSmall),
+				ui.Button(tr("Show all"), func(u ggui.UI) { u.Set(m.HelmTab, HelmTabResources) }).Ghost().Size(ui.ButtonExtraSmall),
 			).Gap(12).Align(widget.AlignCenter)))
 		}
 		managed := tr("k3s's helm-controller, from a HelmChart resource")
@@ -218,7 +218,7 @@ func helmOverview(m *Model, rel ggui.Readable[kubeapi.HelmRelease], progress ggu
 		if d.Home != "" {
 			home := d.Home
 			parts = append(parts, kv(tr("Home page"), widget.Row(
-				ui.Button(home, func() { m.Open(home) }).Link().Size(ui.ButtonSmall),
+				ui.Button(home, func(u ggui.UI) { m.Open(u, home) }).Link().Size(ui.ButtonSmall),
 			)))
 		}
 		return widget.Padding(widget.Column(parts...).Gap(10).Stretch(), 8, 0)
@@ -351,12 +351,12 @@ func helmInstallView(m *Model, rel ggui.Readable[kubeapi.HelmRelease], progress 
 			return widget.Text(helmStepText(s.rel, s.pr)).Size(12.5).Color(colorDim)
 		})
 	}
-	problem := ggui.Derived(func() helmProblem {
+	problem := ggui.Derived(func(r ggui.Read) helmProblem {
 		// What an install that worked wrote before it did is no problem.
-		if pr := progress.Get(); pr.Stage == helmDone && rel.Get().Status == "deployed" {
+		if pr := r.Get(progress); pr.Stage == helmDone && r.Get(rel).Status == "deployed" {
 			return helmProblem{}
 		}
-		logs := m.HelmLog.Get()
+		logs := r.Get(m.HelmLog)
 		lines := make([]string, len(logs.Lines))
 		for i, l := range logs.Lines {
 			lines[i] = l.Text
@@ -377,7 +377,7 @@ func helmInstallView(m *Model, rel ggui.Readable[kubeapi.HelmRelease], progress 
 		case p.OldKube:
 			return helmOldKubeAlert(m, p, version)
 		case p.Says != "":
-			return helmValuesAlert(m, rel.Get(), p)
+			return helmValuesAlert(m, snapshot(rel), p)
 		}
 		msg := p.Error
 		if len(msg) > 320 {
@@ -387,7 +387,7 @@ func helmInstallView(m *Model, rel ggui.Readable[kubeapi.HelmRelease], progress 
 	})
 	logs := engineLogsView(m, m.HelmLog,
 		tr("The last %d lines of the install job, as kubectl logs shows them.", helmLogTail), tr("The install job has written nothing yet."),
-		tip(iconButton(lucide.Hexagon, tr("Show the install job's pods"), func() { m.ShowHelmInstallPods(rel.Get()) }), tr("The job's pods")),
+		tip(iconButton(lucide.Hexagon, tr("Show the install job's pods"), func(u ggui.UI) { m.ShowHelmInstallPods(u, u.Peek(rel)) }), tr("The job's pods")),
 		tip(iconButton(lucide.RefreshCw, tr("Refresh the install's lines"), m.LoadHelmLog), tr("Refresh")))
 	return widget.Box(widget.Column(steps, alert, widget.Expanded(logs)).Gap(8).Stretch()).Pad(10, 0, 8, 0)
 }
@@ -415,7 +415,7 @@ func helmValuesAlert(m *Model, rel kubeapi.HelmRelease, p helmProblem) ggui.Widg
 	}
 	return widget.Row(
 		widget.Expanded(alert),
-		ui.Button(tr("Edit values…"), func() { m.FixHelmValues(rel, p.Missing) }).Size(ui.ButtonSmall).Icon(glyph(lucide.SlidersHorizontal, 14)),
+		ui.Button(tr("Edit values…"), func(u ggui.UI) { m.FixHelmValues(u, rel, p.Missing) }).Size(ui.ButtonSmall).Leading(glyph(lucide.SlidersHorizontal, 14)),
 	).Gap(10).Align(widget.AlignCenter)
 }
 
@@ -436,7 +436,7 @@ func helmOldKubeAlert(m *Model, p helmProblem, version string) ggui.Widget {
 	text += " " + tr("Change the cluster's Kubernetes version, then install the chart again.")
 	return widget.Row(
 		widget.Expanded(ui.Alert(tr("This chart needs a newer Kubernetes"), text).Destructive().Icon(icons.Alert)),
-		ui.Button(tr("Change version…"), m.OpenClusterVersion).Outline().Size(ui.ButtonSmall).Icon(glyph(lucide.ShipWheel, 14)),
+		ui.Button(tr("Change version…"), m.OpenClusterVersion).Outline().Size(ui.ButtonSmall).Leading(glyph(lucide.ShipWheel, 14)),
 	).Gap(10).Align(widget.AlignCenter)
 }
 
@@ -490,8 +490,8 @@ func helmValues(m *Model, rel ggui.Readable[kubeapi.HelmRelease], detail ggui.Re
 		applied bool
 		managed bool
 	}
-	values := ggui.Derived(func() shown {
-		r, d := rel.Get(), detail.Get().Detail
+	values := ggui.Derived(func(rd ggui.Read) shown {
+		r, d := rd.Get(rel), rd.Get(detail).Detail
 		if strings.TrimSpace(d.Values) != "" {
 			return shown{d.Values, true, r.ManagedByK3s}
 		}
@@ -505,10 +505,10 @@ func helmValues(m *Model, rel ggui.Readable[kubeapi.HelmRelease], detail ggui.Re
 		var actions []ggui.Widget
 		if s.text != "" {
 			text := s.text
-			actions = append(actions, ui.Button(tr("Copy"), func() { m.Copy(text, tr("Values")) }).Outline().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.Copy, 13)))
+			actions = append(actions, ui.Button(tr("Copy"), func(u ggui.UI) { m.Copy(u, text, tr("Values")) }).Outline().Size(ui.ButtonExtraSmall).Leading(glyph(lucide.Copy, 13)))
 		}
 		if s.managed {
-			actions = append(actions, ui.Button(tr("Change…"), func() { m.OpenHelmUpgrade(rel.Get()) }).Outline().Size(ui.ButtonExtraSmall).Icon(glyph(lucide.SlidersHorizontal, 13)))
+			actions = append(actions, ui.Button(tr("Change…"), func(u ggui.UI) { m.OpenHelmUpgrade(u, u.Peek(rel)) }).Outline().Size(ui.ButtonExtraSmall).Leading(glyph(lucide.SlidersHorizontal, 13)))
 		}
 		if s.text == "" {
 			caption = tr("No values are set: the chart runs with its own.")
@@ -517,7 +517,7 @@ func helmValues(m *Model, rel ggui.Readable[kubeapi.HelmRelease], detail ggui.Re
 		if s.text == "" {
 			return widget.Box(toolbar).Pad(10, 0, 8, 0)
 		}
-		body := widget.Box(widget.Scroll(widget.Box(yamlText(s.text)).Pad(8, 10))).Radius(8).Fill(uitheme.Muted).Border(1, colorBorder)
+		body := widget.Box(widget.Scroll(widget.Box(yamlText(s.text)).Pad(8, 10))).Radius(8).Fill(uitheme.Muted).Outline(1, colorBorder)
 		return widget.Box(widget.Column(toolbar, widget.Expanded(body)).Gap(8).Stretch()).Pad(10, 0, 8, 0)
 	})
 }
@@ -539,6 +539,6 @@ func helmNotes(detail ggui.Readable[HelmDetailState]) ggui.Widget {
 		}
 		return widget.Box(widget.Box(widget.Scroll(
 			widget.Box(ui.Mono(v[1]).Size(12).Selectable()).Pad(8, 10),
-		)).Radius(8).Fill(uitheme.Muted).Border(1, colorBorder)).Pad(10, 0, 8, 0)
+		)).Radius(8).Fill(uitheme.Muted).Outline(1, colorBorder)).Pad(10, 0, 8, 0)
 	})
 }

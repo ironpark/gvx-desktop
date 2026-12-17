@@ -70,7 +70,7 @@ func TestLoadIntoCluster(t *testing.T) {
 	m.controlOf = func(id string) (sandbox.Control, bool) { return importControl{id: id, mu: &mu, got: got}, true }
 
 	img := DockerImageRow{ID: "sha256:1", Repository: "acme/app", Tag: "dev"}
-	if why := LoadBlocked(img, ggui.Peek(m.Rows)); why == "" {
+	if why := LoadBlocked(img, snapshot(m.Rows)); why == "" {
 		t.Error("loadable with no cluster")
 	}
 	if why := LoadBlocked(DockerImageRow{ID: "sha256:2", Repository: "<none>", Tag: "<none>", Dangling: true}, nil); why == "" {
@@ -79,16 +79,16 @@ func TestLoadIntoCluster(t *testing.T) {
 
 	server := recipes.WithNodeNetwork(recipes.KubernetesNode())
 	agent := recipes.KubernetesAgentNode(server, 1, "t")
-	m.saveSpecs([]sandbox.Spec{server, agent})
-	m.StartSandbox(server.ID)
+	ggui.RunAction(func(u ggui.UI) { m.saveSpecs(u, []sandbox.Spec{server, agent}) })
+	ggui.RunAction(func(u ggui.UI) { m.StartSandbox(u, server.ID) })
 	until(t, p, "the cluster to be up, as the model shows it", func() bool {
-		nodes, _ := loadTargets(ggui.Peek(m.Rows))
+		nodes, _ := loadTargets(snapshot(m.Rows))
 		return len(nodes) == 2
 	})
-	if why := LoadBlocked(img, ggui.Peek(m.Rows)); why != "" {
+	if why := LoadBlocked(img, snapshot(m.Rows)); why != "" {
 		t.Fatalf("not loadable: %s", why)
 	}
-	m.LoadIntoCluster(img)
+	ggui.RunAction(func(u ggui.UI) { m.LoadIntoCluster(u, img) })
 	until(t, p, "both nodes to import it", func() bool { mu.Lock(); defer mu.Unlock(); return len(got) == 2 })
 	for _, id := range []string{server.ID, agent.ID} {
 		if want := "ctr -n k8s.io images import -|docker save of acme/app:dev"; got[id] != want {

@@ -81,12 +81,14 @@ func TestImagesPageSortAndUnusedFilter(t *testing.T) {
 		m = NewModel(st, dir)
 		m.Offline = true
 		m.Attach(p)
-		m.DockerImages.Set(Listing[dockerapi.Image]{Loaded: true, Items: []dockerapi.Image{
-			{ID: "sha256:aaaa111122223333", RepoTags: []string{"nginx:alpine"}, Size: 50 << 20, Created: now.Add(-25 * time.Hour).Unix()},
-			{ID: "sha256:bbbb111122223333", RepoTags: []string{"<none>:<none>"}, Size: 200 << 20, Created: now.Add(-3 * time.Hour).Unix()},
-			{ID: "sha256:cccc111122223333", RepoTags: []string{"alpine:3.20"}, Size: 8 << 20, Created: now.Add(-72 * time.Hour).Unix()},
-		}})
-		m.GoImages(ImagesGVX)
+		ggui.RunAction(func(u ggui.UI) {
+			u.Set(m.DockerImages, Listing[dockerapi.Image]{Loaded: true, Items: []dockerapi.Image{
+				{ID: "sha256:aaaa111122223333", RepoTags: []string{"nginx:alpine"}, Size: 50 << 20, Created: now.Add(-25 * time.Hour).Unix()},
+				{ID: "sha256:bbbb111122223333", RepoTags: []string{"<none>:<none>"}, Size: 200 << 20, Created: now.Add(-3 * time.Hour).Unix()},
+				{ID: "sha256:cccc111122223333", RepoTags: []string{"alpine:3.20"}, Size: 8 << 20, Created: now.Add(-72 * time.Hour).Unix()},
+			}})
+		})
+		ggui.RunAction(func(u ggui.UI) { m.GoImages(u, ImagesGVX) })
 	})
 	defer p.Close()
 	p.Frame()
@@ -149,7 +151,7 @@ func TestImagesPageSortAndUnusedFilter(t *testing.T) {
 	}
 
 	// Filtered empty state + Clear filter restores rows.
-	m.ImageQuery.Set("does-not-exist")
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ImageQuery, "does-not-exist") })
 	p.Frame()
 	p.Tap("Clear filter")
 	p.Frame()
@@ -178,13 +180,15 @@ func TestVolumesPageSortAndScopeTabs(t *testing.T) {
 		m = NewModel(st, dir)
 		m.Offline = true
 		m.Attach(p)
-		m.EngineVolumeUsers.Set(map[string][]string{"gvx-buildkit": {"gvx-desktop"}})
-		m.Volumes.Set(Listing[rungv.Volume]{Loaded: true, Items: []rungv.Volume{
-			{Name: "act-cache", Driver: "ext4lite", Size: "16.8 MB", InUse: false, CreatedAt: now.Add(-5 * 24 * time.Hour).Format(time.RFC3339)},
-			{Name: "k3s", Driver: "ext4lite", Size: "302 MB", InUse: false, CreatedAt: now.Add(-2 * 24 * time.Hour).Format(time.RFC3339)},
-			{Name: "gvx-buildkit", Driver: "ext4lite", Size: "27.04 GB", InUse: true, CreatedAt: now.Add(-25 * time.Hour).Format(time.RFC3339)},
-		}})
-		m.Go(PageVolumes)
+		ggui.RunAction(func(u ggui.UI) { u.Set(m.EngineVolumeUsers, map[string][]string{"gvx-buildkit": {"gvx-desktop"}}) })
+		ggui.RunAction(func(u ggui.UI) {
+			u.Set(m.Volumes, Listing[rungv.Volume]{Loaded: true, Items: []rungv.Volume{
+				{Name: "act-cache", Driver: "ext4lite", Size: "16.8 MB", InUse: false, CreatedAt: now.Add(-5 * 24 * time.Hour).Format(time.RFC3339)},
+				{Name: "k3s", Driver: "ext4lite", Size: "302 MB", InUse: false, CreatedAt: now.Add(-2 * 24 * time.Hour).Format(time.RFC3339)},
+				{Name: "gvx-buildkit", Driver: "ext4lite", Size: "27.04 GB", InUse: true, CreatedAt: now.Add(-25 * time.Hour).Format(time.RFC3339)},
+			}})
+		})
+		ggui.RunAction(func(u ggui.UI) { m.Go(u, PageVolumes) })
 	})
 	defer p.Close()
 	p.Frame()

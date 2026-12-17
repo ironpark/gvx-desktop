@@ -68,8 +68,8 @@ func usageSeries(points []UsagePoint, metric string, span time.Duration) chartSe
 		div, unit := byteScale(most)
 		s.Unit = unit + "/s"
 		s.Config = chart.Config{
-			{Key: "rx", Label: tr("Received"), ColorIndex: 2},
-			{Key: "tx", Label: tr("Sent"), ColorIndex: 1},
+			{Key: "rx", Label: tr("Received"), ColorIndex: 1},
+			{Key: "tx", Label: tr("Sent"), UseColorIndex: true}, // the first of the theme's chart colors
 		}
 		for _, p := range points {
 			s.Data = append(s.Data, chart.Datum{Label: label(p), Values: map[string]float64{"rx": p.Rx / div, "tx": p.Tx / div}})
@@ -81,13 +81,13 @@ func usageSeries(points []UsagePoint, metric string, span time.Duration) chartSe
 		}
 		div, unit := byteScale(most)
 		s.Unit = unit
-		s.Config = chart.Config{{Key: "v", Label: tr("Memory"), ColorIndex: 3}}
+		s.Config = chart.Config{{Key: "v", Label: tr("Memory"), ColorIndex: 2}}
 		for _, p := range points {
 			s.Data = append(s.Data, chart.Datum{Label: label(p), Values: map[string]float64{"v": float64(p.Memory) / div}})
 		}
 	default:
 		s.Unit = "%"
-		s.Config = chart.Config{{Key: "v", Label: tr("CPU"), ColorIndex: 1}}
+		s.Config = chart.Config{{Key: "v", Label: tr("CPU"), UseColorIndex: true}}
 		for _, p := range points {
 			s.Data = append(s.Data, chart.Datum{Label: label(p), Values: map[string]float64{"v": p.CPU}})
 		}
@@ -114,7 +114,7 @@ func usageChart(m *Model, key, metric, style string, span time.Duration, height 
 		if len(s.Data) < 2 {
 			return widget.Box(widget.Center(widget.Text(tr("Collecting samples…")).Size(12).Color(colorDim))).Height(height)
 		}
-		var c *chart.Widget
+		var c *chart.CartesianChartWidget
 		switch style {
 		case ChartLine:
 			c = chart.Line(s.Data, s.Config).Curve(chart.CurveMonotone).Dots(false).StrokeWidth(1.5)

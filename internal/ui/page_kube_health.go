@@ -10,12 +10,12 @@ import (
 // in the cluster while anything is: what a pod that does not start would
 // otherwise be the first sign of. Nothing shows of a cluster that is well.
 func clusterProblemsCard(m *Model) ggui.Widget {
-	problems := ggui.Derived(func() []ClusterProblem {
-		l := m.Pods.Get()
-		if !m.PodsOpen.Get() || !l.Loaded || l.Err != "" {
+	problems := ggui.Derived(func(r ggui.Read) []ClusterProblem {
+		l := r.Get(m.Pods)
+		if !r.Get(m.PodsOpen) || !l.Loaded || l.Err != "" {
 			return nil
 		}
-		return clusterProblems(m.KubeNodes.Get(), l.Items, m.Now.Get())
+		return clusterProblems(r.Get(m.KubeNodes), l.Items, r.Get(m.Now))
 	}).WithEqual(problemsEqual)
 	return ggui.View(problems, func(list []ClusterProblem) ggui.Widget {
 		if len(list) == 0 {
@@ -49,9 +49,9 @@ func problemRow(m *Model, p ClusterProblem) ggui.Widget {
 	case p.Kind == problemNoCPU:
 		action = smallButton(tr("Restart cluster"), m.AskRestartCluster)
 	case len(p.Pods) == 1:
-		action = smallButton(tr("Open pod"), func() { m.ShowProblemPods(p) })
+		action = smallButton(tr("Open pod"), func(u ggui.UI) { m.ShowProblemPods(u, p) })
 	default:
-		action = smallButton(tr("Show pods"), func() { m.ShowProblemPods(p) })
+		action = smallButton(tr("Show pods"), func(u ggui.UI) { m.ShowProblemPods(u, p) })
 	}
 	return widget.Column(
 		hairline(),

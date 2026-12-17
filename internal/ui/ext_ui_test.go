@@ -268,16 +268,14 @@ func extUINewProbe(t *testing.T, dataDir string, mgr *ext.Manager, size ggui.Siz
 	}
 	var m *Model
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.Provide(ggui.ReducedMotionKey, true, Build(m))
+		return testTheme(ggui.Provide(ggui.ReducedMotionKey, true, Build(m)))
 	}, size)
 	p.Setup(func() {
-		preset := uitheme.Preset{Base: uitheme.BaseZinc, Accent: uitheme.AccentBlue}
-		uitheme.Bind(ggui.Const(false), preset.Dark(), preset.Light())
 		m = NewModel(st, dataDir)
 		m.Offline = true
 		m.Attach(p)
 		if mgr != nil {
-			m.SetExtensionManager(mgr)
+			ggui.RunAction(func(u ggui.UI) { m.SetExtensionManager(u, mgr) })
 		}
 		if setupFn != nil {
 			setupFn(m)
@@ -295,13 +293,16 @@ func extUINewBlockProbe(t *testing.T, wFn func() ggui.Widget, size ggui.Size) *g
 	t.Cleanup(func() { SetLanguage(LangEnglish) })
 	SetLanguage(LangEnglish)
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.Provide(ggui.ReducedMotionKey, true, wFn())
+		return testTheme(ggui.Provide(ggui.ReducedMotionKey, true, wFn()))
 	}, size)
-	p.Setup(func() {
-		preset := uitheme.Preset{Base: uitheme.BaseZinc, Accent: uitheme.AccentBlue}
-		uitheme.Bind(ggui.Const(false), preset.Dark(), preset.Light())
-	})
 	return p
+}
+
+// testTheme is child in the light theme these tests have always been drawn
+// in.
+func testTheme(child ggui.Widget) ggui.Widget {
+	preset := uitheme.Preset{Base: uitheme.BaseZinc, Accent: uitheme.AccentBlue}
+	return uitheme.ProvideStatic(preset.Light(), child)
 }
 
 func extUISettle(t *testing.T, p *ggui.Probe, cond func() bool, what string) {
@@ -346,7 +347,7 @@ func extUITapSem(t *testing.T, p *ggui.Probe, role ggui.Role, nameSubstr string)
 		p.Click(ggui.Pt(n.Rect.Origin.X+n.Rect.Size.W/2, n.Rect.Origin.Y+n.Rect.Size.H/2))
 		return
 	}
-	p.PerformAction(n.ID, ggui.Action{Kind: ggui.ActionPress})
+	p.PerformAction(n.ID, ggui.SemanticsAction{Kind: ggui.ActionPress})
 }
 
 // ---- Tests --------------------------------------------------------------
@@ -422,7 +423,7 @@ func TestExtRenderAllKindsAndFeatures(t *testing.T) {
 
 	var gotEvents []uiblock.Event
 	p := extUINewBlockProbe(t, func() ggui.Widget {
-		return RenderUIBlock("acme-ext", "main", parsed.Root, func(ev uiblock.Event) {
+		return RenderUIBlock("acme-ext", "main", parsed.Root, func(_ ggui.UI, ev uiblock.Event) {
 			gotEvents = append(gotEvents, ev)
 		})
 	}, ggui.Sz(1280, 840))
@@ -485,7 +486,7 @@ func TestExtRenderEmptyStateAndChosenListRow(t *testing.T) {
 	}
 	var got []uiblock.Event
 	p := extUINewBlockProbe(t, func() ggui.Widget {
-		return RenderUIBlock("acme-ext", "main", parsed.Root, func(ev uiblock.Event) { got = append(got, ev) })
+		return RenderUIBlock("acme-ext", "main", parsed.Root, func(_ ggui.UI, ev uiblock.Event) { got = append(got, ev) })
 	}, ggui.Sz(900, 500))
 	defer p.Close()
 	p.Frame()
@@ -578,7 +579,7 @@ func TestExtRenderSubmitDoesNotDoubleFireCommit(t *testing.T) {
 		},
 	}
 	p := extUINewBlockProbe(t, func() ggui.Widget {
-		return RenderUIBlock("submit-ext", "main", root, func(ev uiblock.Event) {
+		return RenderUIBlock("submit-ext", "main", root, func(_ ggui.UI, ev uiblock.Event) {
 			events = append(events, ev)
 		})
 	}, ggui.Sz(640, 480))
@@ -601,11 +602,11 @@ func TestExtRenderSubmitDoesNotDoubleFireCommit(t *testing.T) {
 func TestExtBlockFormPreservationLocalsAndLiftToolbar(t *testing.T) {
 	form := newBlockForm()
 	form.redraw()
-	f1 := form.field("/name", "v1")
-	f1.Set("edited")
+	f1 := call(func(u ggui.UI) *ggui.StateValue[string] { return form.field(u, "/name", "v1") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(f1, "edited") })
 	// Locals should never appear in values().
-	loc := form.local("/split", "0.5")
-	loc.Set("0.7")
+	loc := call(func(u ggui.UI) *ggui.StateValue[string] { return form.local(u, "/split", "0.5") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(loc, "0.7") })
 
 	vals := form.values()
 	if len(vals) != 1 || vals["/name"] != "edited" {
@@ -617,11 +618,11 @@ func TestExtBlockFormPreservationLocalsAndLiftToolbar(t *testing.T) {
 
 	// Same given keeps user edit; changed given overwrites.
 	form.redraw()
-	if got := ggui.Peek(form.field("/name", "v1")); got != "edited" {
+	if got := snapshot(call(func(u ggui.UI) *ggui.StateValue[string] { return form.field(u, "/name", "v1") })); got != "edited" {
 		t.Fatalf("expected user edit preserved on unchanged given, got %q", got)
 	}
 	form.redraw()
-	if got := ggui.Peek(form.field("/name", "v2")); got != "v2" {
+	if got := snapshot(call(func(u ggui.UI) *ggui.StateValue[string] { return form.field(u, "/name", "v2") })); got != "v2" {
 		t.Fatalf("expected changed given to overwrite user edit, got %q", got)
 	}
 
@@ -823,7 +824,7 @@ title = "Disabled: HiddenCmd"
 	extUITapSem(t, p, ggui.RoleTab, "Demo View")
 	extUISettle(t, p, func() bool {
 		sem := p.Semantics()
-		return ggui.Peek(m.Page) == ExtensionPage("demo-run", "main") &&
+		return snapshot(m.Page) == ExtensionPage("demo-run", "main") &&
 			extUISemHasText(sem, "BodyViewText") &&
 			extUISemHasText(sem, "ToolbarBtn") &&
 			extUISemHasText(sem, "Dev · Unsandboxed") &&
@@ -831,15 +832,15 @@ title = "Disabled: HiddenCmd"
 	}, "PageExtension rendered with toolbar, Dev badge, and Open in Browser")
 
 	// Disabled extension page shows disabled card.
-	m.Go(ExtensionPage("demo-dis", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ExtensionPage("demo-dis", "main")) })
 	extUISettle(t, p, func() bool {
 		sem := p.Semantics()
 		return extUISemHasText(sem, "Extension disabled") && extUISemHasText(sem, "Enable")
 	}, "disabled extension card rendered")
 
 	// Command palette shows runnable command and omits disabled command.
-	m.PaletteQuery.Set("")
-	m.PaletteOpen.Set(true)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteQuery, "") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
 	extUISettle(t, p, func() bool {
 		return extUISemHasText(p.Semantics(), "Demo: Copy Marker")
 	}, "runnable extension command in palette")
@@ -852,7 +853,7 @@ title = "Disabled: HiddenCmd"
 	}, "palette command executed Copy")
 
 	// Extensions page shows controls, masked secret, and logs.
-	m.Go(PageExtensions)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageExtensions) })
 	extUISettle(t, p, func() bool {
 		sem := p.Semantics()
 		return extUISemHasText(sem, "Developer Mode") &&
@@ -878,7 +879,7 @@ func TestExtModelKeepImagesLocalProxyHostEventsAndShutdown(t *testing.T) {
 
 	// KeepImages + LocalProxyRoutes merge + HostEvents + Keychain notice.
 	m, p := extUINewProbe(t, dataDir, mgr, ggui.Sz(1000, 700), func(mod *Model) {
-		mod.Specs.Set([]sandbox.Spec{{ID: "s1", Name: "s1", Image: "alpine:3.20"}})
+		ggui.RunAction(func(u ggui.UI) { u.Set(mod.Specs, []sandbox.Spec{{ID: "s1", Name: "s1", Image: "alpine:3.20"}}) })
 	})
 	defer p.Close()
 
@@ -889,7 +890,7 @@ func TestExtModelKeepImagesLocalProxyHostEventsAndShutdown(t *testing.T) {
 	})
 	m2, p2 := extUINewProbe(t, dataDir2, mgrFallback, ggui.Sz(1000, 700), nil)
 	defer p2.Close()
-	m2.Go(PageExtensions)
+	ggui.RunAction(func(u ggui.UI) { m2.Go(u, PageExtensions) })
 	extUISettle(t, p2, func() bool {
 		return extUISemHasText(p2.Semantics(), "Secret Service unavailable")
 	}, "keychain fallback notice shown on Extensions page")
@@ -911,8 +912,8 @@ func main() {
 	_ = app.Run(context.Background())
 }
 `, extUIMinimalViewTOML+"\n[contributes.web_ui]\nport = 8080\npath = \"/ui\"\n", ext.PermLocalProxy)
-	m.syncLocalProxy(false)
-	lpState := ggui.Peek(m.LocalProxy)
+	ggui.RunAction(func(u ggui.UI) { m.syncLocalProxy(u, false) })
+	lpState := snapshot(m.LocalProxy)
 	wantHost := localproxy.BuildHost("proxy-ext")
 	if !slices.ContainsFunc(lpState.Routes, func(r localproxy.Route) bool { return r.Host == wantHost }) {
 		t.Fatalf("expected LocalProxy routes to contain %q, got %+v", wantHost, lpState.Routes)
@@ -920,7 +921,7 @@ func main() {
 
 	// SetExtensionManager(nil) and CloseExtensions are nil-safe, idempotent, and fast.
 	var nilModel *Model
-	nilModel.SetExtensionManager(nil)
+	ggui.RunAction(func(u ggui.UI) { nilModel.SetExtensionManager(u, nil) })
 	nilModel.CloseExtensions(8 * time.Second)
 
 	start := time.Now()
@@ -929,16 +930,18 @@ func main() {
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("CloseExtensions took too long: %v", elapsed)
 	}
-	m.SetExtensionManager(nil)
+	ggui.RunAction(func(u ggui.UI) { m.SetExtensionManager(u, nil) })
 
 	// Host events sent on followExtensions without panicking.
 	m3, p3 := extUINewProbe(t, dataDir, mgr, ggui.Sz(900, 600), func(mod *Model) {
 		mod.followExtensions()
 	})
 	defer p3.Close()
-	m3.UpdateSettings(func(s *store.Settings) {
-		s.Theme = "dark"
-		s.Language = LangKorean
+	ggui.RunAction(func(u ggui.UI) {
+		m3.UpdateSettings(u, func(s *store.Settings) {
+			s.Theme = "dark"
+			s.Language = LangKorean
+		})
 	})
 	p3.Frame()
 }
@@ -991,7 +994,7 @@ icon = "box"
 	defer p.Close()
 
 	// Waiting card.
-	m.Go(ExtensionPage("wait-sbx", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ExtensionPage("wait-sbx", "main")) })
 	extUISettle(t, p, func() bool {
 		sem := p.Semantics()
 		return extUISemHasText(sem, "Approval required") && extUISemHasText(sem, "Allow & Build")
@@ -1011,7 +1014,7 @@ icon = "box"
 	wg.Wait()
 
 	// Extensions page Developer Mode switch persists store.Settings.DeveloperMode.
-	m.Go(PageExtensions)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageExtensions) })
 	extUISettle(t, p, func() bool {
 		return extUISemHasText(p.Semantics(), "Developer Mode")
 	}, "Extensions Developer Mode visible")
@@ -1031,7 +1034,7 @@ func TestExtensionsWaitForTheEngine(t *testing.T) {
 	m, p := extUINewProbe(t, dataDir, nil, ggui.Sz(1280, 860), func(mod *Model) {
 		mod.Offline = false
 		mod.sup = &sandbox.Supervisor{DataDir: dataDir}
-		mod.UpdateSettings(func(s *store.Settings) { s.Extensions = true })
+		ggui.RunAction(func(u ggui.UI) { mod.UpdateSettings(u, func(s *store.Settings) { s.Extensions = true }) })
 		mod.followExtensions()
 	})
 	defer p.Close()
@@ -1040,7 +1043,7 @@ func TestExtensionsWaitForTheEngine(t *testing.T) {
 	if m.extMgrPtr.Load() != nil {
 		t.Fatal("extensions started before rungvx was looked for")
 	}
-	m.Engine.Set(Engine{Path: "/opt/gvx/rungvx", Checked: true})
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.Engine, Engine{Path: "/opt/gvx/rungvx", Checked: true}) })
 	extUISettle(t, p, func() bool { return m.extMgrPtr.Load() != nil }, "extensions start once rungvx was looked for")
 }
 
@@ -1063,7 +1066,7 @@ func TestExtLabsToggleAndSidebarMenuBetweenLabsAndSettings(t *testing.T) {
 	// 2. Enable Extensions in Labs -> persists store.Settings.Extensions, starts manager,
 	//    and shows Extensions menu after Labs in sidebar footer. Settings are
 	//    not in the sidebar: the header's button opens them.
-	m.Go(PageLabs)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageLabs) })
 	extUISettle(t, p, func() bool {
 		_, ok := extUIFindSemNode(p.Semantics(), ggui.RoleSwitch, "Enable extensions")
 		return ok
@@ -1097,20 +1100,20 @@ func TestExtLabsToggleAndSidebarMenuBetweenLabsAndSettings(t *testing.T) {
 	extUISettle(t, p, func() bool {
 		sem := p.Semantics()
 		_, install := extUIFindSemNode(sem, ggui.RoleButton, "Install extension…")
-		return ggui.Peek(m.Page) == PageExtensions &&
+		return snapshot(m.Page) == PageExtensions &&
 			extUISemHasText(sem, "Developer Mode") && install
 	}, "PageExtensions opened from sidebar")
 	// Its button opens the dialog that installs one, from a Git repository first.
-	m.OpenExtInstall()
+	ggui.RunAction(func(u ggui.UI) { m.OpenExtInstall(u) })
 	extUISettle(t, p, func() bool {
 		return extUISemHasText(p.Semantics(), "Install from Git repository")
 	}, "the install dialog opened")
-	m.ExtInstallOpen.Set(false)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.ExtInstallOpen, false) })
 
 	// 4. Settings page no longer embeds Developer Mode / Extensions install section.
-	m.Go(PageSettings)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageSettings) })
 	extUISettle(t, p, func() bool {
-		return ggui.Peek(m.Page) == PageSettings && extUISemHasText(p.Semantics(), "Appearance")
+		return snapshot(m.Page) == PageSettings && extUISemHasText(p.Semantics(), "Appearance")
 	}, "PageSettings rendered")
 	if extUISemHasText(p.Semantics(), "Install from Git repository") {
 		t.Fatalf("expected Extensions install UI moved out of Settings page:\n%s", p.Semantics())
@@ -1118,12 +1121,12 @@ func TestExtLabsToggleAndSidebarMenuBetweenLabsAndSettings(t *testing.T) {
 
 	// 5. Disabling Extensions while on PageExtensions closes owned manager, hides sidebar item,
 	//    and navigates back to PageLabs.
-	m.Go(PageExtensions)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageExtensions) })
 	p.Frame()
-	m.SetExtensionsEnabled(false)
+	ggui.RunAction(func(u ggui.UI) { m.SetExtensionsEnabled(u, false) })
 	extUISettle(t, p, func() bool {
 		_, hasExtTab := extUIFindSemNode(p.Semantics(), ggui.RoleTab, "Extensions")
-		return ggui.Peek(m.Page) == PageLabs && !hasExtTab && m.extMgrPtr.Load() == nil
+		return snapshot(m.Page) == PageLabs && !hasExtTab && m.extMgrPtr.Load() == nil
 	}, "Extensions disabled, redirected to Labs, and sidebar menu hidden")
 }
 
@@ -1135,7 +1138,7 @@ func TestExtModelStartUsesFakeKeychainUnderTesting(t *testing.T) {
 	defer p.Close()
 	m.Offline = false
 	m.sup = &sandbox.Supervisor{DataDir: dataDir}
-	m.initExtensions()
+	ggui.RunAction(func(u ggui.UI) { m.initExtensions(u) })
 	defer m.CloseExtensions(2 * time.Second)
 
 	mgr := m.extMgrPtr.Load()
@@ -1245,14 +1248,16 @@ func main() {
 	})
 	defer p.Close()
 
-	m.Go(ExtensionPage("ev-ext", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ExtensionPage("ev-ext", "main")) })
 	extUISettle(t, p, func() bool {
 		return extUISemHasText(p.Semantics(), "ev:")
 	}, "initial event view rendered")
 
-	m.UpdateSettings(func(s *store.Settings) {
-		s.Theme = "dark"
-		s.Language = LangKorean
+	ggui.RunAction(func(u ggui.UI) {
+		m.UpdateSettings(u, func(s *store.Settings) {
+			s.Theme = "dark"
+			s.Language = LangKorean
+		})
 	})
 	extUISettle(t, p, func() bool {
 		return extUISemHasText(p.Semantics(), "ev:dark:ko")
@@ -1342,7 +1347,7 @@ func main() {
 	m, p := extUINewProbe(t, dataDir, mgr, ggui.Sz(1000, 700), nil)
 	defer p.Close()
 
-	m.Go(ExtensionPage("submit-only-ext", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ExtensionPage("submit-only-ext", "main")) })
 	extUISettle(t, p, func() bool {
 		return extUISemHasText(p.Semantics(), "OtherBtn")
 	}, "submit-only-ext main view rendered")
@@ -1442,11 +1447,11 @@ func TestExtConcurrentSetExtensionManagerAndCloseNoRaceNoLeak(t *testing.T) {
 			for i := range 15 {
 				switch (id + i) % 4 {
 				case 0:
-					m.SetExtensionManager(mgr1)
+					ggui.RunAction(func(u ggui.UI) { m.SetExtensionManager(u, mgr1) })
 				case 1:
-					m.SetExtensionManager(mgr2)
+					ggui.RunAction(func(u ggui.UI) { m.SetExtensionManager(u, mgr2) })
 				case 2:
-					m.SetExtensionManager(nil)
+					ggui.RunAction(func(u ggui.UI) { m.SetExtensionManager(u, nil) })
 				case 3:
 					m.CloseExtensions(50 * time.Millisecond)
 				}
@@ -1469,7 +1474,7 @@ func TestExtConcurrentSetExtensionManagerAndCloseNoRaceNoLeak(t *testing.T) {
 	}
 finished:
 	m.CloseExtensions(time.Second)
-	m.SetExtensionManager(nil)
+	ggui.RunAction(func(u ggui.UI) { m.SetExtensionManager(u, nil) })
 	p.Frame()
 
 	deadline := time.Now().Add(2 * time.Second)
@@ -1581,7 +1586,7 @@ icon = "box"
 	defer p.Close()
 	defer close(release)
 
-	m.Go(PageExtensions)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageExtensions) })
 	extUISettle(t, p, func() bool {
 		sem := p.Semantics()
 		return extUISemHasText(sem, "Card Ext A") && extUISemHasText(sem, "Build Ext B")
@@ -1611,7 +1616,7 @@ icon = "box"
 
 	// 1. Open "Logs" on Card A (index 0).
 	logsBtnA := findNthByY(ggui.RoleButton, "Logs", 0)
-	p.PerformAction(logsBtnA.ID, ggui.Action{Kind: ggui.ActionPress})
+	p.PerformAction(logsBtnA.ID, ggui.SemanticsAction{Kind: ggui.ActionPress})
 	extUISettle(t, p, func() bool {
 		return extUISemHasText(p.Semantics(), "No logs recorded yet.")
 	}, "Card A Logs panel expanded")
@@ -1620,12 +1625,12 @@ icon = "box"
 	if n, ok := extUIFindSemNode(p.Semantics(), ggui.RoleTextField, "CardA Endpoint"); !ok {
 		t.Fatalf("missing CardA Endpoint:\n%s", p.Semantics())
 	} else {
-		p.PerformAction(n.ID, ggui.Action{Kind: ggui.ActionSetValue, Text: "http://uncommitted-draft"})
+		p.PerformAction(n.ID, ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "http://uncommitted-draft"})
 	}
 	if n, ok := extUIFindSemNode(p.Semantics(), ggui.RoleTextField, "CardA Secret"); !ok {
 		t.Fatalf("missing CardA Secret:\n%s", p.Semantics())
 	} else {
-		p.PerformAction(n.ID, ggui.Action{Kind: ggui.ActionSetValue, Text: "uncommitted-secret-draft"})
+		p.PerformAction(n.ID, ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: "uncommitted-secret-draft"})
 	}
 	p.Frame()
 	secBeforeNode, ok := extUIFindSemNode(p.Semantics(), ggui.RoleTextField, "CardA Secret")
@@ -1696,7 +1701,7 @@ func TestExtGraphCanvasPanZoomHitTestAndEdgeCases(t *testing.T) {
 	form.redraw()
 
 	p := extUINewBlockProbe(t, func() ggui.Widget {
-		return renderUIBlockTree("graph-ext", "main", root, root, form, func(ev uiblock.Event) {
+		return renderUIBlockTree("graph-ext", "main", root, root, form, func(_ ggui.UI, ev uiblock.Event) {
 			events = append(events, ev)
 		})
 	}, ggui.Sz(800, 400))
@@ -1753,7 +1758,9 @@ func TestExtGraphCanvasPanZoomHitTestAndEdgeCases(t *testing.T) {
 	// 4. Ctrl/Meta/Shift + PointerScroll zooms within [0.35, 3.0] and guards NaN/Inf.
 	canvas := &extGraphCanvas{state: st}
 	for range 30 {
-		if !canvas.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerScroll, Mods: ggui.Mods{Ctrl: true}, Scroll: ggui.Pt(0, -10)}) {
+		if !call(func(u ggui.UI) bool {
+			return canvas.HandlePointer(u, ggui.PointerEvent{Kind: ggui.PointerScroll, Mods: ggui.Mods{Ctrl: true}, Scroll: ggui.Pt(0, -10)})
+		}) {
 			t.Fatal("expected Ctrl+PointerScroll to be consumed")
 		}
 	}
@@ -1761,13 +1768,19 @@ func TestExtGraphCanvasPanZoomHitTestAndEdgeCases(t *testing.T) {
 		t.Fatalf("expected max zoom clamp 3.0, got %v", st.zoom)
 	}
 	for range 40 {
-		canvas.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerScroll, Mods: ggui.Mods{Meta: true}, Scroll: ggui.Pt(0, 10)})
+		ggui.RunAction(func(u ggui.UI) {
+			canvas.HandlePointer(u, ggui.PointerEvent{Kind: ggui.PointerScroll, Mods: ggui.Mods{Meta: true}, Scroll: ggui.Pt(0, 10)})
+		})
 	}
 	if st.zoom != 0.35 {
 		t.Fatalf("expected min zoom clamp 0.35, got %v", st.zoom)
 	}
-	canvas.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerScroll, Mods: ggui.Mods{Shift: true}, Scroll: ggui.Pt(0, math.NaN())})
-	canvas.HandlePointer(ggui.PointerEvent{Kind: ggui.PointerScroll, Mods: ggui.Mods{Ctrl: true}, Scroll: ggui.Pt(0, math.Inf(1))})
+	ggui.RunAction(func(u ggui.UI) {
+		canvas.HandlePointer(u, ggui.PointerEvent{Kind: ggui.PointerScroll, Mods: ggui.Mods{Shift: true}, Scroll: ggui.Pt(0, math.NaN())})
+	})
+	ggui.RunAction(func(u ggui.UI) {
+		canvas.HandlePointer(u, ggui.PointerEvent{Kind: ggui.PointerScroll, Mods: ggui.Mods{Ctrl: true}, Scroll: ggui.Pt(0, math.Inf(1))})
+	})
 	if math.IsNaN(st.zoom) || math.IsInf(st.zoom, 0) {
 		t.Fatalf("NaN/Inf scroll poisoned zoom: %v", st.zoom)
 	}
@@ -1853,7 +1866,7 @@ func TestExtDagNodeVirtualScrollAnd1000PlusRows(t *testing.T) {
 					},
 				},
 			}
-			return renderUIBlockTree("dag-ext", "main", root, root, form, func(ev uiblock.Event) {
+			return renderUIBlockTree("dag-ext", "main", root, root, form, func(_ ggui.UI, ev uiblock.Event) {
 				events = append(events, ev)
 			})
 		})
@@ -1876,10 +1889,10 @@ func TestExtDagNodeVirtualScrollAnd1000PlusRows(t *testing.T) {
 	}
 	p.Frame()
 	ds := form.dags["/dg"]
-	if ds == nil || ggui.Peek(ds.offset) <= 0 {
+	if ds == nil || snapshot(ds.offset) <= 0 {
 		t.Fatalf("expected positive dag scroll offset after scrolling, got %v", ds)
 	}
-	offsetBeforeUpdate := ggui.Peek(ds.offset)
+	offsetBeforeUpdate := snapshot(ds.offset)
 
 	// Find a currently visible scrolled row (>0) in semantics and click it.
 	var clickedID, clickedLabel string
@@ -1902,14 +1915,14 @@ func TestExtDagNodeVirtualScrollAnd1000PlusRows(t *testing.T) {
 	}
 
 	// 3. Tree update preserves scroll offset.
-	rowsSig.Set(makeRows(1200))
+	ggui.RunAction(func(u ggui.UI) { u.Set(rowsSig, makeRows(1200)) })
 	p.Frame()
-	if got := ggui.Peek(ds.offset); got != offsetBeforeUpdate {
+	if got := snapshot(ds.offset); got != offsetBeforeUpdate {
 		t.Fatalf("expected scroll offset %v preserved across update, got %v", offsetBeforeUpdate, got)
 	}
 
 	// 4. Shrinking 1200 -> 5 rows clamps scroll offset cleanly without panic.
-	rowsSig.Set(makeRows(5))
+	ggui.RunAction(func(u ggui.UI) { u.Set(rowsSig, makeRows(5)) })
 	p.Frame()
 	p.Frame()
 	if !extUISemHasText(p.Semantics(), "Row 0") {
@@ -2068,7 +2081,7 @@ icon = "box"
 	defer p.Close()
 
 	// 1. Navigate to Extension A and confirm KindDialog opens.
-	m.Go(ExtensionPage("ext-a-dlg", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ExtensionPage("ext-a-dlg", "main")) })
 	extUISettle(t, p, func() bool {
 		sem := p.Semantics()
 		_, hasDlg := extUIFindSemNode(sem, ggui.RoleDialog, "ConfirmAction")
@@ -2091,7 +2104,7 @@ icon = "box"
 	<-started
 	tickCh <- "Step 2/3 : RUN echo build"
 	extUISettle(t, p, func() bool {
-		info, ok := findExtensionInfo(ggui.Peek(m.Extensions), "ext-b-build")
+		info, ok := findExtensionInfo(snapshot(m.Extensions), "ext-b-build")
 		return ok && info.State == ext.StateBuilding
 	}, "Extension B entered StateBuilding in m.Extensions")
 	close(release)
@@ -2101,7 +2114,7 @@ icon = "box"
 		t.Fatalf("AllowAndBuild(ext-c-bin): %v", err)
 	}
 	extUISettle(t, p, func() bool {
-		info, ok := findExtensionInfo(ggui.Peek(m.Extensions), "ext-c-bin")
+		info, ok := findExtensionInfo(snapshot(m.Extensions), "ext-c-bin")
 		return ok && info.State == ext.StateRunning
 	}, "Extension C entered StateRunning in m.Extensions")
 
@@ -2158,7 +2171,7 @@ func main() {
 
 	m, p := extUINewProbe(t, dataDir, mgr, ggui.Sz(1200, 800), nil)
 	defer p.Close()
-	m.Go(ExtensionPage("sess-drop", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ExtensionPage("sess-drop", "main")) })
 	extUISettle(t, p, func() bool {
 		return extUISemHasText(p.Semantics(), "v1-banner")
 	}, "v1 view rendered")
@@ -2175,7 +2188,7 @@ func main() {
 		t.Fatal("expected non-nil form on active session")
 	}
 
-	m.UninstallExtension("sess-drop", true)
+	ggui.RunAction(func(u ggui.UI) { m.UninstallExtension(u, "sess-drop", true) })
 	extUISettle(t, p, func() bool {
 		m.extMu.Lock()
 		_, stillPresent := m.extViews["sess-drop/main"]
@@ -2214,7 +2227,7 @@ func main() {
 	_ = app.Run(context.Background())
 }`
 	extUIInstallBinary(t, mgr, "sess-drop", "Session Drop", srcV2, "")
-	m.Go(ExtensionPage("sess-drop", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ExtensionPage("sess-drop", "main")) })
 	extUISettle(t, p, func() bool {
 		return extUISemHasText(p.Semantics(), "v2-fresh")
 	}, "v2 fresh view rendered")
@@ -2249,7 +2262,7 @@ func TestExtUI_MarkdownOnLinkValidation(t *testing.T) {
 		Text:   "[cred](https://user:pass@evil.example/a) [ctrl](https://evil.example/%00) [js](javascript:alert(1)) [ok](https://example.com/docs) [upper](HTTPS://example.com/upper)",
 	}
 	p := extUINewBlockProbe(t, func() ggui.Widget {
-		return RenderUIBlock("md-ext", "main", node, func(ev uiblock.Event) {
+		return RenderUIBlock("md-ext", "main", node, func(_ ggui.UI, ev uiblock.Event) {
 			sent = append(sent, ev)
 		})
 	}, ggui.Sz(600, 300))
@@ -2270,8 +2283,10 @@ func TestExtUI_MarkdownOnLinkValidation(t *testing.T) {
 	} {
 		opened = nil
 		sent = nil
-		handleExtMarkdownLink(tc.dest, true, func(val string) {
-			sent = append(sent, uiblock.Event{Node: "md", Kind: uiblock.EventChange, Value: val})
+		ggui.RunAction(func(u ggui.UI) {
+			handleExtMarkdownLink(u, tc.dest, true, func(_ ggui.UI, val string) {
+				sent = append(sent, uiblock.Event{Node: "md", Kind: uiblock.EventChange, Value: val})
+			})
 		})
 		if (len(opened) > 0) != tc.wantOpen {
 			t.Fatalf("dest=%q opened=%v, wantOpen=%v", tc.dest, opened, tc.wantOpen)
@@ -2283,14 +2298,18 @@ func TestExtUI_MarkdownOnLinkValidation(t *testing.T) {
 	// Without PermUIOpenURL, external http(s) links must be blocked while local anchors still work.
 	opened = nil
 	sent = nil
-	handleExtMarkdownLinkWithPerm("https://example.com/docs", false, true, func(val string) {
-		sent = append(sent, uiblock.Event{Node: "md", Kind: uiblock.EventChange, Value: val})
+	ggui.RunAction(func(u ggui.UI) {
+		handleExtMarkdownLinkWithPerm(u, "https://example.com/docs", false, true, func(_ ggui.UI, val string) {
+			sent = append(sent, uiblock.Event{Node: "md", Kind: uiblock.EventChange, Value: val})
+		})
 	})
 	if len(opened) != 0 || len(sent) != 0 {
 		t.Fatalf("unpermitted external markdown link should be blocked: opened=%v sent=%v", opened, sent)
 	}
-	handleExtMarkdownLinkWithPerm("#local-anchor", false, true, func(val string) {
-		sent = append(sent, uiblock.Event{Node: "md", Kind: uiblock.EventChange, Value: val})
+	ggui.RunAction(func(u ggui.UI) {
+		handleExtMarkdownLinkWithPerm(u, "#local-anchor", false, true, func(_ ggui.UI, val string) {
+			sent = append(sent, uiblock.Event{Node: "md", Kind: uiblock.EventChange, Value: val})
+		})
 	})
 	if len(opened) != 0 || len(sent) != 1 {
 		t.Fatalf("local anchor without PermUIOpenURL: opened=%v sent=%v", opened, sent)
@@ -2310,7 +2329,7 @@ func TestExtUI_InitExtensionsDoesNotCancelManagerContext(t *testing.T) {
 	defer p.Close()
 	defer m.CloseExtensions(2 * time.Second)
 
-	m.initExtensions()
+	ggui.RunAction(func(u ggui.UI) { m.initExtensions(u) })
 	extUISettle(t, p, func() bool {
 		return m.extMgrPtr.Load() != nil
 	}, "owned extension manager initialized")
@@ -2320,8 +2339,10 @@ func TestExtUI_InitExtensionsDoesNotCancelManagerContext(t *testing.T) {
 	p.Frame()
 
 	errCh := make(chan error, 1)
-	m.InstallGitExtension("https://127.0.0.1:1/owner/repo", "", func(err error) {
-		errCh <- err
+	ggui.RunAction(func(u ggui.UI) {
+		m.InstallGitExtension(u, "https://127.0.0.1:1/owner/repo", "", func(_ ggui.UI, err error) {
+			errCh <- err
+		})
 	})
 
 	var gotErr error
@@ -2400,7 +2421,7 @@ chrome = "toolbar"
 			defer p.Close()
 			p.Frame()
 
-			m.Go(ExtensionPage("wide-tb", "main"))
+			ggui.RunAction(func(u ggui.UI) { m.Go(u, ExtensionPage("wide-tb", "main")) })
 			extUISettle(t, p, func() bool {
 				sem := p.Semantics()
 				return extUISemHasText(sem, "LeftPaneMarker") && extUISemHasText(sem, "RightPaneMarker")
@@ -2567,7 +2588,7 @@ description = "한국어 설정 설명"
 	defer p.Close()
 	p.Frame()
 
-	m.Go(ExtensionPage("stable-tb", "main"))
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, ExtensionPage("stable-tb", "main")) })
 	extUISettle(t, p, func() bool {
 		return extUISemHasText(p.Semantics(), "Active:Tab A")
 	}, "Tab A rendered")
@@ -2594,20 +2615,20 @@ description = "한국어 설정 설명"
 	}
 
 	// Switch app language to Korean -> verify manifest [i18n.ko] translates sidebar, header, settings, and palette!
-	m.UpdateSettings(func(s *store.Settings) { s.Language = LangKorean })
+	ggui.RunAction(func(u ggui.UI) { m.UpdateSettings(u, func(s *store.Settings) { s.Language = LangKorean }) })
 	extUISettle(t, p, func() bool {
 		sem := p.Semantics()
 		return extUISemHasText(sem, "한국어 뷰") && extUISemHasText(sem, "한국어 확장")
 	}, "Korean manifest name and view title rendered")
 
-	m.PaletteQuery.Set("")
-	m.PaletteOpen.Set(true)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteQuery, "") })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
 	extUISettle(t, p, func() bool {
 		return extUISemHasText(p.Semantics(), "한국어 명령")
 	}, "Korean manifest command rendered in palette")
-	m.PaletteOpen.Set(false)
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, false) })
 
-	m.Go(PageExtensions)
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageExtensions) })
 	extUISettle(t, p, func() bool {
 		sem := p.Semantics()
 		return extUISemHasText(sem, "한국어 확장 설명") &&
@@ -2689,7 +2710,7 @@ func TestExtUI_FormSelectStretchesAndClickableCardTaps(t *testing.T) {
 	form := newBlockForm()
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		form.redraw()
-		w := renderUIBlockTree("test-ext", "main", tree.Root, tree.Root, form, func(ev uiblock.Event) {
+		w := renderUIBlockTree("test-ext", "main", tree.Root, tree.Root, form, func(_ ggui.UI, ev uiblock.Event) {
 			if ev.Kind == uiblock.EventTap {
 				tappedNode = ev.Node
 			}
@@ -2744,7 +2765,7 @@ func TestExtRenderDialogSizeLargeIsWider(t *testing.T) {
 			t.Fatalf("uiblock.Read: %v", err)
 		}
 		p := extUINewBlockProbe(t, func() ggui.Widget {
-			return RenderUIBlock("acme-ext", "main", parsed.Root, func(uiblock.Event) {})
+			return RenderUIBlock("acme-ext", "main", parsed.Root, func(ggui.UI, uiblock.Event) {})
 		}, ggui.Sz(1100, 700))
 		defer p.Close()
 		p.Frame()
@@ -2908,9 +2929,11 @@ func TestExtensionSandboxIsListedUnderSystem(t *testing.T) {
 	// Opened, it is the extension's view that shows.
 	m, p := extUINewProbe(t, t.TempDir(), nil, ggui.Sz(1000, 700), nil)
 	defer p.Close()
-	m.Extensions.Set([]ext.ExtensionInfo{{ID: "demo", Name: "Demo Ext", RuntimeType: ext.RuntimeSandbox, Views: []ext.ViewInfo{{ID: "main"}}}})
-	m.OpenUnit(got.key())
-	page, sel := ggui.Peek(m.Page), ggui.Peek(m.Selected)
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.Extensions, []ext.ExtensionInfo{{ID: "demo", Name: "Demo Ext", RuntimeType: ext.RuntimeSandbox, Views: []ext.ViewInfo{{ID: "main"}}}})
+	})
+	ggui.RunAction(func(u ggui.UI) { m.OpenUnit(u, got.key()) })
+	page, sel := snapshot(m.Page), snapshot(m.Selected)
 	if page != ExtensionPage("demo", "main") {
 		t.Fatalf("opening the row went to %q, want the extension's view", page)
 	}
@@ -2919,9 +2942,11 @@ func TestExtensionSandboxIsListedUnderSystem(t *testing.T) {
 	}
 
 	// The page draws the row, with System unfolded.
-	m.Go(PageSandboxes)
-	m.SourceFolded.Set(map[string]bool{})
-	m.ExtStates.Set(map[string]sandbox.State{ext.SandboxID("demo"): {Status: sandbox.Running}})
+	ggui.RunAction(func(u ggui.UI) { m.Go(u, PageSandboxes) })
+	ggui.RunAction(func(u ggui.UI) { u.Set(m.SourceFolded, map[string]bool{}) })
+	ggui.RunAction(func(u ggui.UI) {
+		u.Set(m.ExtStates, map[string]sandbox.State{ext.SandboxID("demo"): {Status: sandbox.Running}})
+	})
 	shown := false
 	p.OnInspect(func(f *inspect.Frame) {
 		f.DescribeAll()

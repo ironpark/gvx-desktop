@@ -23,8 +23,8 @@ func servicesView(m *Model) ggui.Widget {
 		stage int
 		err   string
 	}
-	state := ggui.Derived(func() viewState {
-		l := m.Services.Get()
+	state := ggui.Derived(func(r ggui.Read) viewState {
+		l := r.Get(m.Services)
 		switch {
 		case !l.Loaded:
 			return viewState{stage: 0}
@@ -45,19 +45,19 @@ func servicesView(m *Model) ggui.Widget {
 }
 
 func servicesSection(m *Model) ggui.Widget {
-	st := ggui.Derived(func() kubeEmptyState {
-		all := m.Services.Get().Items
-		ns, q := m.KubeNamespace.Get(), m.ServiceQuery.Get()
-		mine := userServices(all, m.SystemPods.Get())
+	st := ggui.Derived(func(r ggui.Read) kubeEmptyState {
+		all := r.Get(m.Services).Items
+		ns, q := r.Get(m.KubeNamespace), r.Get(m.ServiceQuery)
+		mine := userServices(all, r.Get(m.SystemPods))
 		return kubeEmptyState{
 			visible:  len(filterServices(namespaceServices(mine, ns), q)),
 			hidden:   len(all) - len(mine),
 			filtered: strings.TrimSpace(q) != "" || ns != "",
 		}
 	})
-	note := kubeEmpty(m, st, func() {
-		m.ServiceQuery.Set("")
-		m.KubeNamespace.Set("")
+	note := kubeEmpty(m, st, func(u ggui.UI) {
+		u.Set(m.ServiceQuery, "")
+		u.Set(m.KubeNamespace, "")
 	}, func() kubeEmptyWords {
 		return kubeEmptyWords{
 			icon:    lucide.Waypoints,
@@ -75,19 +75,19 @@ func servicesSection(m *Model) ggui.Widget {
 
 // clusterSpecOf follows the spec of the cluster's sandbox.
 func clusterSpecOf(m *Model) ggui.Readable[sandbox.Spec] {
-	return ggui.Derived(func() sandbox.Spec {
-		m.ActiveCluster.Get()
-		r, _ := m.activeClusterRow(m.Rows.Get())
+	return ggui.Derived(func(rd ggui.Read) sandbox.Spec {
+		rd.Get(m.ActiveCluster)
+		r, _ := m.activeClusterRow(rd, rd.Get(m.Rows))
 		return r.Spec
 	}).WithEqual(sandbox.Spec.Equal)
 }
 
 func servicesTable(m *Model) ggui.Widget {
-	visible := ggui.Derived(func() []kubeapi.Service {
-		items := userServices(m.Services.Get().Items, m.SystemPods.Get())
-		items = namespaceServices(items, m.KubeNamespace.Get())
-		items = filterServices(items, m.ServiceQuery.Get())
-		return sortServicesBy(items, m.ServiceSort.Get())
+	visible := ggui.Derived(func(r ggui.Read) []kubeapi.Service {
+		items := userServices(r.Get(m.Services).Items, r.Get(m.SystemPods))
+		items = namespaceServices(items, r.Get(m.KubeNamespace))
+		items = filterServices(items, r.Get(m.ServiceQuery))
+		return sortServicesBy(items, r.Get(m.ServiceSort))
 	}).WithEqual(nil)
 	spec := clusterSpecOf(m)
 	type S = kubeapi.Service
@@ -128,9 +128,9 @@ func servicesTable(m *Model) ggui.Widget {
 				ports []NodePortReach
 				proxy string
 			}
-			info := ggui.Derived(func() reachInfo {
-				svc := r.Get()
-				lp := m.LocalProxy.Get()
+			info := ggui.Derived(func(rd ggui.Read) reachInfo {
+				svc := rd.Get(r)
+				lp := rd.Get(m.LocalProxy)
 				proxyURL := ""
 				if lp.Running {
 					key := svc.Namespace() + "/" + svc.Name()
@@ -141,7 +141,7 @@ func servicesTable(m *Model) ggui.Widget {
 						}
 					}
 				}
-				return reachInfo{ports: nodePortReach(svc, spec.Get()), proxy: proxyURL}
+				return reachInfo{ports: nodePortReach(svc, rd.Get(spec)), proxy: proxyURL}
 			}).WithEqual(nil)
 			return ggui.View(info, func(ri reachInfo) ggui.Widget {
 				if len(ri.ports) > 0 {
@@ -152,7 +152,7 @@ func servicesTable(m *Model) ggui.Widget {
 						ui.Mono(strings.TrimPrefix(ri.proxy, "https://")).Size(12).Color(colorLink).NoWrap().Ellipsis(),
 						glyph(lucide.ExternalLink, 12).Color(colorLink),
 					).Gap(4).Align(widget.AlignCenter)
-					return tip(ui.ButtonWith(label, func() { m.Open(ri.proxy) }).Ghost().Size(ui.ButtonExtraSmall).Pad(2, 4).
+					return tip(ui.ButtonWith(label, func(u ggui.UI) { m.Open(u, ri.proxy) }).Ghost().Size(ui.ButtonExtraSmall).Pad(2, 4).
 						Name(tr("Open %s", ri.proxy)), tr("Open %s", ri.proxy))
 				}
 				return dimText("—").Size(13)
@@ -178,11 +178,11 @@ func servicesTable(m *Model) ggui.Widget {
 	actions := func(r ggui.Readable[S]) ggui.Widget {
 		return ggui.View(r, func(s S) ggui.Widget {
 			why := forwardable(s)
-			forward := iconButton(lucide.ArrowLeftRight, tr("Forward a port to %s", s.Name()), func() { m.AskForwardService(s) }).Disabled(why != "")
+			forward := iconButton(lucide.ArrowLeftRight, tr("Forward a port to %s", s.Name()), func(u ggui.UI) { m.AskForwardService(u, s) }).Disabled(why != "")
 			if why == "" {
 				why = tr("Forward a port…")
 			}
-			return widget.Row(tip(forward, why), serviceMenu(m, s, ggui.Peek(spec))).Gap(2)
+			return widget.Row(tip(forward, why), serviceMenu(m, s, snapshot(spec))).Gap(2)
 		})
 	}
 	return sortableFlatTable(visible, S.Key, S.Name, cols, m.ServiceSort, m.ToggleServiceSort, actions, nil)
@@ -203,7 +203,7 @@ func nodePortCell(m *Model, list []NodePortReach) ggui.Widget {
 			ui.Mono(r.Address).Size(12).Color(colorLink).NoWrap(),
 			glyph(lucide.ExternalLink, 12).Color(colorLink),
 		).Gap(4).Align(widget.AlignCenter)
-		first = tip(ui.ButtonWith(label, func() { m.Open(url) }).Ghost().Size(ui.ButtonExtraSmall).Pad(2, 4).
+		first = tip(ui.ButtonWith(label, func(u ggui.UI) { m.Open(u, url) }).Ghost().Size(ui.ButtonExtraSmall).Pad(2, 4).
 			Name(tr("Open %s", url)), tr("Open %s", url))
 	} else {
 		first = tip(widget.Row(
@@ -219,10 +219,10 @@ func nodePortCell(m *Model, list []NodePortReach) ggui.Widget {
 
 // serviceMenu is what can be done with a service.
 func serviceMenu(m *Model, s kubeapi.Service, spec sandbox.Spec) ggui.Widget {
-	link := ggui.Peek(m.KubeLink.View)
-	items := []ggui.Widget{
-		ui.MenuItem(tr("Forward a port…"), func() { m.AskForwardService(s) }).Disabled(forwardable(s) != ""),
-		ui.MenuItem(tr("View YAML"), func() { m.OpenResourceYAML("Service", s.Namespace(), s.Name()) }),
+	link := snapshot(m.KubeLink.View)
+	items := []ui.MenuEntry{
+		ui.MenuItem(tr("Forward a port…"), func(u ggui.UI) { m.AskForwardService(u, s) }).Disabled(forwardable(s) != ""),
+		ui.MenuItem(tr("View YAML"), func(u ggui.UI) { m.OpenResourceYAML(u, "Service", s.Namespace(), s.Name()) }),
 	}
 	for _, r := range nodePortReach(s, spec) {
 		if r.Address == "" {
@@ -230,21 +230,21 @@ func serviceMenu(m *Model, s kubeapi.Service, spec sandbox.Spec) ggui.Widget {
 		}
 		url, addr := r.URL(), r.Address
 		items = append(items,
-			ui.MenuItem(tr("Open %s", url), func() { m.Open(url) }),
-			ui.MenuItem(tr("Copy address %s", addr), func() { m.Copy(addr, addr) }),
+			ui.MenuItem(tr("Open %s", url), func(u ggui.UI) { m.Open(u, url) }),
+			ui.MenuItem(tr("Copy address %s", addr), func(u ggui.UI) { m.Copy(u, addr, addr) }),
 		)
 	}
 	items = append(items,
 		ui.MenuSeparator(),
-		ui.MenuItem(tr("Copy name"), func() { m.Copy(s.Name(), s.Name()) }),
-		ui.MenuItem(tr("Copy kubectl describe command"), func() {
-			m.Copy(kubectlCommand(link, "describe", "service", "-n", s.Namespace(), s.Name()), "kubectl describe")
+		ui.MenuItem(tr("Copy name"), func(u ggui.UI) { m.Copy(u, s.Name(), s.Name()) }),
+		ui.MenuItem(tr("Copy kubectl describe command"), func(u ggui.UI) {
+			m.Copy(u, kubectlCommand(link, "describe", "service", "-n", s.Namespace(), s.Name()), "kubectl describe")
 		}),
 	)
 	if len(s.Spec.Ports) > 0 && forwardable(s) == "" {
 		p := s.Spec.Ports[0].Port
 		f := PortForward{Target: kubeapi.Target{Namespace: s.Namespace(), Service: s.Name(), Port: p}, Local: defaultLocal(p)}
-		items = append(items, ui.MenuItem(tr("Copy kubectl port-forward command"), func() { m.Copy(kubectlForward(link, f), "kubectl port-forward") }))
+		items = append(items, ui.MenuItem(tr("Copy kubectl port-forward command"), func(u ggui.UI) { m.Copy(u, kubectlForward(link, f), "kubectl port-forward") }))
 	}
 	return moreMenu(tr("More actions for %s", s.Name()), items...)
 }
