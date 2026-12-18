@@ -999,6 +999,7 @@ var simplifiedChinese = &i18n.Catalog{
 		"Check for updates automatically":                "自动检查更新",
 		"Check for updates in Settings to see it again.": "在设置中检查更新即可再次看到。",
 		"Check for Updates…":                             "检查更新…",
+		"Close Window":                                   "关闭窗口",
 		"Chocolatey installed this copy: quit the app and update it from a terminal opened as administrator.": "此副本由 Chocolatey 安装：请退出应用，并在以管理员身份打开的终端中更新。",
 		"Copy command":                      "复制命令",
 		"Could not check for updates":       "无法检查更新",

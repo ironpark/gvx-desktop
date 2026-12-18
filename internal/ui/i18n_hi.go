@@ -993,6 +993,7 @@ var hindi = &i18n.Catalog{
 		"Check for updates automatically":                "अपडेट अपने-आप जाँचें",
 		"Check for updates in Settings to see it again.": "इसे फिर से देखने के लिए सेटिंग्स में अपडेट जाँचें।",
 		"Check for Updates…":                             "अपडेट जाँचें…",
+		"Close Window":                                   "विंडो बंद करें",
 		"Chocolatey installed this copy: quit the app and update it from a terminal opened as administrator.": "यह कॉपी Chocolatey से इंस्टॉल हुई है: ऐप बंद करें और व्यवस्थापक के रूप में खोले गए टर्मिनल से इसे अपडेट करें।",
 		"Copy command":                      "कमांड कॉपी करें",
 		"Could not check for updates":       "अपडेट नहीं जाँचे जा सके",

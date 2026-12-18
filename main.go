@@ -208,6 +208,26 @@ func quit(u ggui.UI, app *ggui.App, m *ui.Model) {
 	}
 }
 
+// closeChord is ⌘W on macOS. Elsewhere a menu's chords are the window's
+// shortcuts, and Ctrl+W there belongs to the terminal, which deletes a
+// word with it.
+func closeChord() string {
+	if runtime.GOOS == "darwin" {
+		return "cmd+w"
+	}
+	return ""
+}
+
+// closeWindow is ⌘W, which does what the window's close button does: it
+// hides the app to the tray, or where closing does not, asks to quit.
+func closeWindow(u ggui.UI, app *ggui.App, m *ui.Model) {
+	if hidesOnClose(u.Peek(m.Settings)) {
+		app.HideToTray()
+		return
+	}
+	quit(u, app, m)
+}
+
 func trayAvailable() bool { return runtime.GOOS == "darwin" || runtime.GOOS == "windows" }
 
 // hidesOnClose reports whether closing the window hides it and leaves the
@@ -338,6 +358,8 @@ func installMenus(r ggui.Read, app *ggui.App, m *ui.Model) {
 			ggui.MenuSeparator(),
 			ggui.MenuAction(ui.T("Settings…"), "cmd+,", act(func(u ggui.UI) { m.Go(u, ui.PageSettings) })),
 			ggui.MenuAction(ui.T("Check for Updates…"), "", act(func(u ggui.UI) { m.CheckAppUpdate(u, false) })),
+			ggui.MenuSeparator(),
+			ggui.MenuAction(ui.T("Close Window"), closeChord(), act(func(u ggui.UI) { closeWindow(u, app, m) })),
 		),
 		ggui.EditMenu(ggui.EditActions{}),
 		ggui.Menu(ui.T("Sandbox"),

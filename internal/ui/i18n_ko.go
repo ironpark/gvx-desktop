@@ -1001,6 +1001,7 @@ var korean = &i18n.Catalog{
 		"Check for updates automatically":                "자동으로 업데이트 확인",
 		"Check for updates in Settings to see it again.": "설정에서 업데이트를 확인하면 다시 볼 수 있습니다.",
 		"Check for Updates…":                             "업데이트 확인…",
+		"Close Window":                                   "창 닫기",
 		"Chocolatey installed this copy: quit the app and update it from a terminal opened as administrator.": "Chocolatey로 설치한 앱입니다. 앱을 종료한 뒤 관리자 권한으로 연 터미널에서 업데이트하세요.",
 		"Copy command":                      "명령 복사",
 		"Could not check for updates":       "업데이트를 확인하지 못했습니다",

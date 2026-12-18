@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **⌘W closes the window on macOS** (#26): the File menu has a Close Window item on ⌘W, which does what the window's close button does: it hides the app to the menu bar, or, with that setting off, asks to quit.
 - **Docker's embedded DNS address on user networks** (#27): a container on a user or Compose network now has a DNS server at `127.0.0.11:53` (UDP and TCP), as under Docker, so configs that name it, such as nginx's `resolver 127.0.0.11`, resolve the other containers' names instead of failing with `Connection refused`. It relays to the same DNS server `/etc/resolv.conf` names.
 - **Container hostnames in lower case** (#27): a container's `hostname` is now one of its names on its networks, as Docker's resolver has it, found in any case, and a hostname with capitals is also in its own `/etc/hosts` in lower case. A Node `fetch("http://platypus:3000")` from a container whose hostname is `Platypus`, which lowers the host as URLs do, no longer fails with `ENOTFOUND` on Alpine images.
 

@@ -995,6 +995,7 @@ var japanese = &i18n.Catalog{
 		"Check for updates automatically":                "自動的にアップデートを確認",
 		"Check for updates in Settings to see it again.": "設定でアップデートを確認すると再び表示されます。",
 		"Check for Updates…":                             "アップデートを確認…",
+		"Close Window":                                   "ウインドウを閉じる",
 		"Chocolatey installed this copy: quit the app and update it from a terminal opened as administrator.": "このコピーは Chocolatey でインストールされています。アプリを終了し、管理者として開いたターミナルからアップデートしてください。",
 		"Copy command":                      "コマンドをコピー",
 		"Could not check for updates":       "アップデートを確認できませんでした",

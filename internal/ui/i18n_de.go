@@ -999,6 +999,7 @@ var german = &i18n.Catalog{
 		"Check for updates automatically":                "Automatisch nach Updates suchen",
 		"Check for updates in Settings to see it again.": "Suchen Sie in den Einstellungen nach Updates, um sie wieder anzuzeigen.",
 		"Check for Updates…":                             "Nach Updates suchen…",
+		"Close Window":                                   "Fenster schließen",
 		"Chocolatey installed this copy: quit the app and update it from a terminal opened as administrator.": "Diese Kopie wurde mit Chocolatey installiert: Beenden Sie die App und aktualisieren Sie sie in einem als Administrator geöffneten Terminal.",
 		"Copy command":                      "Befehl kopieren",
 		"Could not check for updates":       "Konnte nicht nach Updates suchen",
