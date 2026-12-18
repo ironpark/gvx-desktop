@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-18
+
 ### Changed
 
 - **UI framework**: upgraded `ggui` to `v0.32.0`, with `ggfx` `v0.14.0` and `ggwd` `v0.10.0`, and moved the app to its new API. The page behind a dialog, a sheet or the command palette is dimmed and no longer blurred, and a dialog's buttons sit on the dialog's own surface in place of a band.
@@ -17,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **⌘W closes the window on macOS** (#26): the File menu has a Close Window item on ⌘W, which does what the window's close button does: it hides the app to the menu bar, or, with that setting off, asks to quit.
 - **Docker's embedded DNS address on user networks** (#27): a container on a user or Compose network now has a DNS server at `127.0.0.11:53` (UDP and TCP), as under Docker, so configs that name it, such as nginx's `resolver 127.0.0.11`, resolve the other containers' names instead of failing with `Connection refused`. It relays to the same DNS server `/etc/resolv.conf` names.
 - **Container hostnames in lower case** (#27): a container's `hostname` is now one of its names on its networks, as Docker's resolver has it, found in any case, and a hostname with capitals is also in its own `/etc/hosts` in lower case. A Node `fetch("http://platypus:3000")` from a container whose hostname is `Platypus`, which lowers the host as URLs do, no longer fails with `ENOTFOUND` on Alpine images.
+- **Large transfers between containers on Windows** (#27): a container on a user or Compose network sent nothing larger than about 2 KB to another one on Windows, where WireGuard takes no larger messages, so a bulk transfer stalled with nothing received and interactive database transactions hung (`idle in transaction`, Prisma `P2028`). The links between containers use a 1420-byte MTU on Windows.
 
 ## [0.16.0] - 2026-12-14
 
@@ -452,7 +455,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Initial release of GVX Desktop for Apple silicon macOS with Homebrew cask distribution.
 - Sandbox management, image registry search (Docker Hub & Quay), `ext4lite`/`hostfs` volumes, checkpoint snapshots, `rungv` installer/updater, and English & Korean UI.
 
-[Unreleased]: https://github.com/ironpark/gvx-desktop/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/ironpark/gvx-desktop/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/ironpark/gvx-desktop/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/ironpark/gvx-desktop/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/ironpark/gvx-desktop/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/ironpark/gvx-desktop/compare/v0.14.0...v0.14.1
