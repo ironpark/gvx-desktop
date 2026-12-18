@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -144,7 +145,14 @@ func TestContainersOnUserNetworksJoinTheOverlay(t *testing.T) {
 	if acfg := cfgOf(specs[api.ID]); acfg.User != "app" || specs[api.ID].User != overlay.NetinitUser {
 		t.Fatalf("api config = %+v, sandbox user %q", acfg, specs[api.ID].User)
 	}
-	if !strings.Contains(specs[web.ID].ExtraArgs, "-host-dns 127.0.0.1:") || !strings.Contains(specs[web.ID].ExtraArgs, "-tune net.nat.mtu=60080") || wcfg.MTU != 60000 {
+	args := specs[web.ID].ExtraArgs
+	wantMTU := 60000
+	validTune := strings.Contains(args, "-tune net.nat.mtu=60080")
+	if runtime.GOOS == "windows" {
+		wantMTU = 1420
+		validTune = !strings.Contains(args, "net.nat.mtu=")
+	}
+	if !strings.Contains(args, "-host-dns 127.0.0.1:") || !validTune || wcfg.MTU != wantMTU {
 		t.Fatalf("web extra args = %q, mtu %d", specs[web.ID].ExtraArgs, wcfg.MTU)
 	}
 	if dcfg := cfgOf(specs[db.ID]); !slices.Equal(dcfg.Addresses, []string{"10.89.1.50/24"}) {

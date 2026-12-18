@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -46,7 +47,17 @@ type router struct {
 // 200 MB went across at 47 MB/s with 1420, 160-180 MB/s with 8920 and
 // 260 MB/s with 60000. The sandbox's eth0 needs NATOverhead more (rungv
 // -tune net.nat.mtu).
-var LinkMTU = 60000
+var LinkMTU = defaultLinkMTU()
+
+func defaultLinkMTU() int {
+	// Windows wireguard-go limits encrypted messages to 2016 bytes on
+	// both the hub and rungv. Keep packets within the standard NAT MTU
+	// until both ends support jumbo packets (#27).
+	if runtime.GOOS == "windows" {
+		return BaseMTU
+	}
+	return 60000
+}
 
 // BaseMTU is the link MTU for a sandbox whose eth0 keeps rungv's 1500.
 const BaseMTU = 1420
