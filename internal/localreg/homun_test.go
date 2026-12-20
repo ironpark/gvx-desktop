@@ -163,6 +163,8 @@ func doHTTP(h http.Handler, method, target string, body []byte, contentType stri
 	return rec
 }
 
+var errBlobSweptByGC = errors.New("blob swept by concurrent GC")
+
 func TestHomunLocalRegStatefulLinearizable(t *testing.T) {
 	repos := []string{"app/api", "app/web"}
 	tags := []string{"v1", "v2", "latest"}
@@ -218,52 +220,65 @@ func TestHomunLocalRegStatefulLinearizable(t *testing.T) {
 		return dgst, nil
 	}
 
-	pushRule := stateful.StaticRuleErr("PushImage", 5, pushGen,
-		func(srv *Server, a pushArgs) (string, error) {
-			h := srv.Handler()
-			cfgData := payloads[0]
-			layerData := payloads[a.layerIdx]
-			cfgDgst, err := uploadBlob(h, a.repo, cfgData, false)
-			if err != nil {
-				return "", err
-			}
-			layerDgst, err := uploadBlob(h, a.repo, layerData, a.useChunk)
-			if err != nil {
-				return "", err
-			}
-			man := buildTestManifest(cfgDgst, len(cfgData), layerDgst, len(layerData))
-			rec := doHTTP(h, http.MethodPut, "/v2/"+a.repo+"/manifests/"+a.tag, man, "application/vnd.oci.image.manifest.v1+json")
-			if rec.Code != http.StatusCreated {
-				return "", fmt.Errorf("put manifest %d: %s", rec.Code, rec.Body.String())
-			}
-			return rec.Header().Get("Docker-Content-Digest"), nil
-		},
-		func(m *regModel, a pushArgs, gotDigest string, err error) error {
-			if err != nil {
-				return fmt.Errorf("PushImage(%s:%s): %v", a.repo, a.tag, err)
-			}
-			cfgData := payloads[0]
-			layerData := payloads[a.layerIdx]
-			cfgDgst := sha256Digest(cfgData)
-			layerDgst := sha256Digest(layerData)
-			man := buildTestManifest(cfgDgst, len(cfgData), layerDgst, len(layerData))
-			wantDigest := sha256Digest(man)
-			if gotDigest != wantDigest {
-				return fmt.Errorf("manifest digest=%q, want %q", gotDigest, wantDigest)
-			}
-			m.blobs[cfgDgst] = cfgData
-			m.blobs[layerDgst] = layerData
-			if m.tagDigest[a.repo] == nil {
-				m.tagDigest[a.repo] = map[string]string{}
-			}
-			m.tagDigest[a.repo][a.tag] = wantDigest
-			if m.manifests[a.repo] == nil {
-				m.manifests[a.repo] = map[string]string{}
-			}
-			m.manifests[a.repo][a.tag] = layerDgst
-			return nil
-		},
-	)
+	makePushRule := func(allowConcurrentGCAbsent bool) stateful.ActionSpec[*Server, regModel] {
+		return stateful.StaticRuleErr("PushImage", 5, pushGen,
+			func(srv *Server, a pushArgs) (string, error) {
+				h := srv.Handler()
+				cfgData := payloads[0]
+				layerData := payloads[a.layerIdx]
+				cfgDgst, err := uploadBlob(h, a.repo, cfgData, false)
+				if err != nil {
+					return "", err
+				}
+				layerDgst, err := uploadBlob(h, a.repo, layerData, a.useChunk)
+				if err != nil {
+					return "", err
+				}
+				man := buildTestManifest(cfgDgst, len(cfgData), layerDgst, len(layerData))
+				rec := doHTTP(h, http.MethodPut, "/v2/"+a.repo+"/manifests/"+a.tag, man, "application/vnd.oci.image.manifest.v1+json")
+				if rec.Code == http.StatusBadRequest && strings.Contains(rec.Body.String(), "BLOB_UNKNOWN") {
+					return "", fmt.Errorf("%w: %s", errBlobSweptByGC, rec.Body.String())
+				}
+				if rec.Code != http.StatusCreated {
+					return "", fmt.Errorf("put manifest %d: %s", rec.Code, rec.Body.String())
+				}
+				return rec.Header().Get("Docker-Content-Digest"), nil
+			},
+			func(m *regModel, a pushArgs, gotDigest string, err error) error {
+				if allowConcurrentGCAbsent && errors.Is(err, errBlobSweptByGC) {
+					// Per localreg's documented contract (see TestConcurrentPushGCListRace),
+					// concurrent GC/DeleteTag may reclaim unreferenced blobs between blob PUT
+					// and manifest PUT, leaving all existing tags unchanged.
+					return nil
+				}
+				if err != nil {
+					return fmt.Errorf("PushImage(%s:%s): %v", a.repo, a.tag, err)
+				}
+				cfgData := payloads[0]
+				layerData := payloads[a.layerIdx]
+				cfgDgst := sha256Digest(cfgData)
+				layerDgst := sha256Digest(layerData)
+				man := buildTestManifest(cfgDgst, len(cfgData), layerDgst, len(layerData))
+				wantDigest := sha256Digest(man)
+				if gotDigest != wantDigest {
+					return fmt.Errorf("manifest digest=%q, want %q", gotDigest, wantDigest)
+				}
+				m.blobs[cfgDgst] = cfgData
+				m.blobs[layerDgst] = layerData
+				if m.tagDigest[a.repo] == nil {
+					m.tagDigest[a.repo] = map[string]string{}
+				}
+				m.tagDigest[a.repo][a.tag] = wantDigest
+				if m.manifests[a.repo] == nil {
+					m.manifests[a.repo] = map[string]string{}
+				}
+				m.manifests[a.repo][a.tag] = layerDgst
+				return nil
+			},
+		)
+	}
+	pushRuleSeq := makePushRule(false)
+	pushRuleParallel := makePushRule(true)
 
 	type tagRef struct {
 		repo string
@@ -372,7 +387,7 @@ func TestHomunLocalRegStatefulLinearizable(t *testing.T) {
 			return New(Config{Dir: dir}), newRegModel()
 		},
 		Actions: []stateful.ActionSpec[*Server, regModel]{
-			pushRule, getManifestRule, deleteTagRule, listRule, gcRule,
+			pushRuleSeq, getManifestRule, deleteTagRule, listRule, gcRule,
 		},
 		CheckInvariant: func(srv *Server, m regModel) error {
 			// Every tagged manifest's blobs must remain readable even after GC!
@@ -399,7 +414,7 @@ func TestHomunLocalRegStatefulLinearizable(t *testing.T) {
 				return New(Config{Dir: dir}), newRegModel()
 			},
 			Actions: []stateful.ActionSpec[*Server, regModel]{
-				pushRule, getManifestRule, deleteTagRule, listRule, gcRule,
+				pushRuleParallel, getManifestRule, deleteTagRule, listRule, gcRule,
 			},
 		},
 		Workers:          3,
