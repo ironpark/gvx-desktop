@@ -1,6 +1,9 @@
 package ui
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // yamlWithPaths returns a YAML text of block mappings with each of paths
 // in it: a path of keys with dots between, as helm's --set names a value.
@@ -48,7 +51,11 @@ func yamlWithPath(text string, keys []string) string {
 	// A key of the path that holds something other than a mapping cannot
 	// have the rest under it: the text stays, and says what to set.
 	beside := func() string {
-		return join(append(lines, "# "+strings.Join(keys, ".")+`: ""`))
+		comment := "# " + strings.Join(keys, ".") + `: ""`
+		if slices.ContainsFunc(lines, func(l string) bool { return strings.TrimSpace(l) == comment }) {
+			return text
+		}
+		return join(append(lines, comment))
 	}
 
 	// Each key of the path is looked for among the keys right under the

@@ -246,7 +246,7 @@ func (e *Engine) allocSubnetLocked(want, wantGateway string) (subnetAlloc, error
 		gw := p.Addr().Next()
 		if wantGateway != "" {
 			g, err := netip.ParseAddr(wantGateway)
-			if err != nil || !p.Contains(g) {
+			if err != nil || !p.Contains(g) || g == p.Addr() || g == lastAddr(p) {
 				return subnetAlloc{}, errInvalid("invalid gateway %q for subnet %s", wantGateway, p)
 			}
 			gw = g
