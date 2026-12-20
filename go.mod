@@ -9,14 +9,14 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/ebitengine/purego v0.11.3
 	github.com/gobwas/glob v1.1.0
-	github.com/ironpark/ggfx v0.14.0
-	github.com/ironpark/ggui v0.32.0
+	github.com/ironpark/ggfx v0.15.1
+	github.com/ironpark/ggui v0.33.2
 	github.com/ironpark/ggui/icons/lucide v0.0.0-20261217095647-8da0119b3f2a
 	github.com/ironpark/ggwd v0.10.0
 	github.com/ironpark/gostty v0.1.0
 	github.com/ironpark/gvx-desktop-vm v0.2.0
 	github.com/ironpark/keychain v0.1.1
-	github.com/ironpark/svgx v0.2.1
+	github.com/ironpark/svgx v0.4.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	golang.org/x/net v0.63.0
@@ -24,7 +24,7 @@ require (
 	golang.zx2c4.com/wireguard v0.0.0-20261024220952-b3bc704ef0ee
 	google.golang.org/protobuf v1.36.11
 	sigs.k8s.io/yaml v1.4.0
-	z.gfire.dev/gvx v0.39.10012026120704
+	z.gfire.dev/gvx v0.42.10012026121400
 )
 
 require (

@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **UI framework**: upgraded `ggui` to `v0.33.2`, with `ggfx` `v0.15.1` and `svgx` `v0.4.0`, for their fixes to scrolling, menus, selects, comboboxes, tables and partial repaints.
+- **Build tool**: release builds use the `ggui` command `v0.26.0`.
+- **gvx SDK**: upgraded `z.gfire.dev/gvx` to `v0.42`.
+
 ## [0.17.0] - 2026-12-18
 
 ### Changed
