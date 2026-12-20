@@ -88,9 +88,15 @@ type Config struct {
 	// running answers EmbeddedDNSAddr from, over UDP and TCP: rungv's DNS
 	// relay, as DNS names it. "" starts no relay.
 	EmbeddedDNS string `json:"embeddedDNS,omitempty"`
+	// Packet says the link is a packet-link NIC that rungv made (rungv
+	// --link-nic), which carries the container's packets to the app as
+	// they are. netinit gives it the addresses and routes, and no
+	// WireGuard: the config has no keys and no Endpoint.
+	Packet bool `json:"packet,omitempty"`
 }
 
-// HasLink reports whether c makes a WireGuard link.
+// HasLink reports whether c sets up a link: a WireGuard link, or with
+// Packet the NIC rungv made.
 func (c Config) HasLink() bool { return len(c.Addresses) > 0 }
 
 // Encode returns c as the value of EnvVar.
@@ -112,7 +118,7 @@ func Decode(s string) (Config, error) {
 	if err := json.Unmarshal(b, &c); err != nil {
 		return c, fmt.Errorf("decode %s: %w", EnvVar, err)
 	}
-	if c.HasLink() && (len(c.PrivateKey) != 32 || len(c.HubPublicKey) != 32) {
+	if c.HasLink() && !c.Packet && (len(c.PrivateKey) != 32 || len(c.HubPublicKey) != 32) {
 		return c, errors.New("decode " + EnvVar + ": keys must be 32 bytes")
 	}
 	return c, nil

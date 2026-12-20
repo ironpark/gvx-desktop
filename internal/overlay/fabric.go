@@ -66,9 +66,10 @@ type Fabric struct {
 	router atomic.Pointer[router]
 }
 
-// peer is a container that joined: either a running gvx sandbox with a
-// WireGuard link (dns != nil, direct == nil) or a direct L3 peer such as a
-// micro-VM connected over vsock (direct != nil, dns == nil).
+// peer is a container that joined: a running gvx sandbox with a
+// WireGuard link (dns != nil, direct == nil), a direct L3 peer such as a
+// micro-VM connected over vsock (direct != nil, dns == nil), or a gvx
+// sandbox with a packet-link NIC (direct != nil, dns != nil, link).
 type peer struct {
 	priv     []byte
 	pub      []byte
@@ -79,6 +80,7 @@ type peer struct {
 	dns      *dnsServer
 	direct   *DirectPeer
 	isolated bool
+	link     bool // a packet-link NIC (JoinLink)
 }
 
 // view is what packets and queries are checked against, rebuilt on every
@@ -275,13 +277,28 @@ func (f *Fabric) Join(id string, addrs []netip.Prefix, opts JoinOptions) (guestc
 // direct DNS exchanges (such as a micro-VM over vsock) without starting a
 // WireGuard UDP peer or per-container host DNS listener.
 func (f *Fabric) JoinDirect(id string, addrs []netip.Prefix, opts JoinOptions) (*DirectPeer, guestcfg.Config, error) {
-	if len(addrs) == 0 {
-		return nil, guestcfg.Config{}, errors.New("overlay: no addresses")
-	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	dp, cfg, _, err := f.joinDirectLocked(id, addrs, opts, false)
+	return dp, cfg, err
+}
+
+// JoinLink attaches a gvx sandbox whose packets come over a packet-link NIC
+// (rungv --link-nic): a direct peer, as JoinDirect's, that ServeLink
+// connects to the NIC's socket, and a DNS server, as Join's, for rungv
+// -host-dns. The guest's configuration has Packet set and no keys.
+func (f *Fabric) JoinLink(id string, addrs []netip.Prefix, opts JoinOptions) (*DirectPeer, guestcfg.Config, netip.AddrPort, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.joinDirectLocked(id, addrs, opts, true)
+}
+
+func (f *Fabric) joinDirectLocked(id string, addrs []netip.Prefix, opts JoinOptions, link bool) (*DirectPeer, guestcfg.Config, netip.AddrPort, error) {
+	if len(addrs) == 0 {
+		return nil, guestcfg.Config{}, netip.AddrPort{}, errors.New("overlay: no addresses")
+	}
 	if f.closed {
-		return nil, guestcfg.Config{}, errors.New("overlay: closed")
+		return nil, guestcfg.Config{}, netip.AddrPort{}, errors.New("overlay: closed")
 	}
 	var prevGen uint64
 	if old, ok := f.peers[id]; ok {
@@ -289,6 +306,18 @@ func (f *Fabric) JoinDirect(id string, addrs []netip.Prefix, opts JoinOptions) (
 	}
 	f.leaveLocked(id)
 
+	var dns *dnsServer
+	if link {
+		up := f.up
+		if opts.Isolated {
+			up = nil
+		}
+		var err error
+		dns, err = startDNS(func(name string) []netip.Addr { return f.resolve(id, name) }, up)
+		if err != nil {
+			return nil, guestcfg.Config{}, netip.AddrPort{}, err
+		}
+	}
 	live, strs, routes := expandAddrs(addrs)
 	mtu := opts.MTU
 	if mtu <= 0 {
@@ -307,16 +336,24 @@ func (f *Fabric) JoinDirect(id string, addrs []netip.Prefix, opts JoinOptions) (
 		prefixes: slices.Clone(addrs),
 		live:     live,
 		direct:   dp,
+		dns:      dns,
 		isolated: opts.Isolated,
+		link:     link,
 	}
 	f.rebuildLocked()
 
-	return dp, guestcfg.Config{
+	cfg := guestcfg.Config{
 		Addresses: strs,
 		Routes:    routes,
 		MTU:       mtu,
 		Isolated:  opts.Isolated,
-	}, nil
+		Packet:    link,
+	}
+	var dnsAddr netip.AddrPort
+	if dns != nil {
+		dnsAddr = dns.addr
+	}
+	return dp, cfg, dnsAddr, nil
 }
 
 func (f *Fabric) deliverDirect(dst netip.Addr, pkt []byte) bool {
@@ -386,6 +423,7 @@ func (f *Fabric) SetAddrs(id string, addrs []netip.Prefix) (cfg guestcfg.Config,
 			Routes:    routes,
 			MTU:       p.mtu,
 			Isolated:  p.isolated,
+			Packet:    p.link,
 		}, p.gen, true, nil
 	}
 	if f.hub == nil {
@@ -455,6 +493,9 @@ func (f *Fabric) leaveLocked(id string) bool {
 	delete(f.peers, id)
 	if p.direct != nil {
 		p.direct.close()
+		if p.dns != nil {
+			go p.dns.close()
+		}
 		return true
 	}
 	if f.hub != nil {

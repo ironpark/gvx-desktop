@@ -61,7 +61,9 @@ func WithNetinit(spec sandbox.Spec, cfg guestcfg.Config, binDir string, dns neti
 		if dns.IsValid() {
 			extra = append(extra, "-host-dns", dns.String())
 		}
-		if cfg.HasLink() && cfg.MTU > 0 {
+		// A WireGuard link's packets go out through eth0, which needs room
+		// for them; a packet-link NIC's do not.
+		if cfg.HasLink() && !cfg.Packet && cfg.MTU > 0 {
 			if nat := cfg.MTU + NATOverhead; nat > 1500 {
 				extra = append(extra, "-tune", "net.nat.mtu="+strconv.Itoa(nat))
 			}

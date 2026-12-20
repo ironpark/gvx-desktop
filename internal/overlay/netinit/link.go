@@ -16,9 +16,13 @@ import (
 )
 
 func parseLinkConfig(cfg guestcfg.Config) (endpoint netip.AddrPort, addrs, routes []netip.Prefix, mtu int, err error) {
-	endpoint, err = netip.ParseAddrPort(cfg.Endpoint)
-	if err != nil || !endpoint.Addr().Is4() {
-		return netip.AddrPort{}, nil, nil, 0, fmt.Errorf("hub endpoint %q is not an IPv4 address and port", cfg.Endpoint)
+	// A packet-link NIC has no hub to reach: its packets go to the app as
+	// they are.
+	if !cfg.Packet {
+		endpoint, err = netip.ParseAddrPort(cfg.Endpoint)
+		if err != nil || !endpoint.Addr().Is4() {
+			return netip.AddrPort{}, nil, nil, 0, fmt.Errorf("hub endpoint %q is not an IPv4 address and port", cfg.Endpoint)
+		}
 	}
 	for _, a := range cfg.Addresses {
 		p, err := netip.ParsePrefix(a)
@@ -42,7 +46,9 @@ func parseLinkConfig(cfg guestcfg.Config) (endpoint netip.AddrPort, addrs, route
 }
 
 // setupLink makes the WireGuard link of cfg with rtnetlink and the
-// wireguard generic netlink family, as ip(8) and wg(8) would.
+// wireguard generic netlink family, as ip(8) and wg(8) would. With Packet
+// the link is the packet-link NIC rungv made, which gets the addresses and
+// routes only.
 func setupLink(cfg guestcfg.Config) error {
 	endpoint, addrs, routes, mtu, err := parseLinkConfig(cfg)
 	if err != nil {
@@ -54,6 +60,14 @@ func setupLink(cfg guestcfg.Config) error {
 		return err
 	}
 	defer rt.close()
+
+	if cfg.Packet {
+		iface, err := net.InterfaceByName(guestcfg.LinkName)
+		if err != nil {
+			return fmt.Errorf("find link %s, which rungv makes with -link-nic: %w", guestcfg.LinkName, err)
+		}
+		return addressLink(rt, uint32(iface.Index), addrs, routes)
+	}
 
 	// ip link add gvx0 mtu N type wireguard
 	var b attrs
@@ -77,7 +91,12 @@ func setupLink(cfg guestcfg.Config) error {
 	if err := configureWireGuard(index, cfg, endpoint, addrs, routes); err != nil {
 		return err
 	}
+	return addressLink(rt, index, addrs, routes)
+}
 
+// addressLink gives the link at index the container's addresses, brings it
+// up and routes what the addresses do not cover through it.
+func addressLink(rt *nlsock, index uint32, addrs, routes []netip.Prefix) error {
 	// ip addr add A/N dev gvx0
 	for _, p := range addrs {
 		if err := addAddr(rt, index, p); err != nil {

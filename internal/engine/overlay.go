@@ -1,8 +1,9 @@
 package engine
 
 // Containers on user networks reach each other through the overlay
-// (internal/overlay): a WireGuard link in each sandbox, made by netinit,
-// to a hub in the app, and a DNS server per container. See
+// (internal/overlay): a packet-link NIC in each sandbox (rungvx v0.42), or
+// with an older rungv a WireGuard link made by netinit to a hub in the
+// app, and a DNS server per container. See
 // docs/design/sandbox-engine.md, "Networks between containers".
 
 import (
@@ -13,15 +14,19 @@ import (
 	"maps"
 	"net"
 	"net/netip"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ironpark/gvx-desktop/internal/overlay"
 	"github.com/ironpark/gvx-desktop/internal/overlay/guest"
 	"github.com/ironpark/gvx-desktop/internal/overlay/guestcfg"
+	"github.com/ironpark/gvx-desktop/internal/rungv"
 	"github.com/ironpark/gvx-desktop/internal/sandbox"
 )
 
@@ -35,6 +40,8 @@ type overlayState struct {
 	fab     *overlay.Fabric
 	netinit map[string]bool     // containers whose active run started with netinit
 	applyMu map[string]*refLock // per-container serialization for live apply (ref-counted)
+
+	links atomic.Uint64 // packet-link sockets made, for their names
 
 	binOnce sync.Once
 	binPath string
@@ -204,25 +211,47 @@ func (e *Engine) joinOverlay(c *Container, spec sandbox.Spec) sandbox.Spec {
 		dns    netip.AddrPort
 		joined bool
 	)
+	var runArgs []string // more rungv run flags for the networks
 	if len(addrs) > 0 {
-		cfg, dns, err = e.fabric().Join(c.ID, addrs, overlay.JoinOptions{Isolated: isolated, MTU: e.linkMTU()})
-		if err != nil {
-			e.logf("engine: container %s starts without its networks: %v", shortHex(c.ID), err)
-			cfg, dns = guestcfg.Config{}, netip.AddrPort{}
-		} else {
-			joined = true
+		cfg, dns, runArgs, joined = e.joinLink(c.ID, addrs, isolated)
+		if !joined {
+			cfg, dns, err = e.fabric().Join(c.ID, addrs, overlay.JoinOptions{Isolated: isolated, MTU: e.linkMTU()})
+			if err != nil {
+				e.logf("engine: container %s starts without its networks: %v", shortHex(c.ID), err)
+				cfg, dns = guestcfg.Config{}, netip.AddrPort{}
+			} else {
+				joined = true
+			}
+		}
+		if joined {
 			cfg.Isolated = isolated
 			if !mountsResolvConf(spec.Mounts) {
 				cfg.DNS = overlay.DNSRelay
 			}
 			// docker's embedded DNS server, which configs name by its
-			// address (nginx's "resolver 127.0.0.11"), is a relay to the same.
-			cfg.EmbeddedDNS = net.JoinHostPort(overlay.DNSRelay, "53")
+			// address (nginx's "resolver 127.0.0.11"): rungv serves it
+			// from its DNS relay (-dns-stub, rungvx v0.42), or a relay
+			// netinit leaves running asks the same.
+			if e.runFlag("dns-stub") {
+				runArgs = append(runArgs, "-dns-stub", guestcfg.EmbeddedDNSAddr)
+			} else {
+				cfg.EmbeddedDNS = net.JoinHostPort(overlay.DNSRelay, "53")
+			}
 		}
 	}
 	cfg.Hosts = hosts
 	if !cfg.HasLink() && len(cfg.Hosts) == 0 {
 		return spec
+	}
+	if len(runArgs) > 0 {
+		extra, err := rungv.SplitArgs(spec.ExtraArgs)
+		if err != nil {
+			e.leaveOverlay(c.ID)
+			e.logf("engine: container %s starts without its networks and extra hosts: %v", shortHex(c.ID), err)
+			return spec
+		}
+		spec = spec.Clone()
+		spec.ExtraArgs = rungv.FormatArgs(append(extra, runArgs...))
 	}
 	out, err := overlay.WithNetinit(spec, cfg, bin, dns)
 	if err != nil {
@@ -237,6 +266,74 @@ func (e *Engine) joinOverlay(c *Container, spec sandbox.Spec) sandbox.Spec {
 		e.syncOverlay()
 	}
 	return out
+}
+
+// joinLink joins c to the overlay through a packet-link NIC, when rungv
+// makes one (-link-nic, rungvx v0.42): the container's packets then go to
+// the app as they are, without WireGuard, its encryption, or the NAT on
+// the way. It returns the guest's configuration, the address of the
+// container's DNS server and the rungv run flags for the NIC, or false to
+// join with WireGuard.
+func (e *Engine) joinLink(id string, addrs []netip.Prefix, isolated bool) (guestcfg.Config, netip.AddrPort, []string, bool) {
+	if !e.runFlag("link-nic") {
+		return guestcfg.Config{}, netip.AddrPort{}, nil, false
+	}
+	sock := e.linkSocket(id)
+	if sock == "" {
+		return guestcfg.Config{}, netip.AddrPort{}, nil, false
+	}
+	peer, cfg, dns, err := e.fabric().JoinLink(id, addrs, overlay.JoinOptions{Isolated: isolated, MTU: overlay.PacketLinkMTU})
+	if err != nil {
+		e.logf("engine: container %s: packet link: %v", shortHex(id), err)
+		return guestcfg.Config{}, netip.AddrPort{}, nil, false
+	}
+	if err := overlay.ServeLink(sock, peer, e.logf); err != nil {
+		e.leaveOverlay(id)
+		e.logf("engine: container %s: packet link: %v", shortHex(id), err)
+		return guestcfg.Config{}, netip.AddrPort{}, nil, false
+	}
+	return cfg, dns, overlay.LinkNICArgs(sock, cfg.MTU), true
+}
+
+// maxLinkSocket is the longest socket path the engine gives a packet-link
+// NIC: sockaddr_un holds 104 bytes on macOS, with the terminating NUL.
+const maxLinkSocket = 100
+
+// linkSocket is a new path for the socket of id's packet-link NIC: in the
+// engine's run directory, or where that path would be too long for a
+// socket, in the short private directory the control sockets use; "" when
+// neither can be had. Each start has a path of its own: the socket of the
+// start before is taken away as that start's link closes, which may be
+// after this one listens.
+func (e *Engine) linkSocket(id string) string {
+	name := id
+	if len(name) > 16 {
+		name = name[:16]
+	}
+	name = fmt.Sprintf("%s-%d.link", name, e.ovl.links.Add(1))
+	dir := filepath.Join(e.path(), "run")
+	if len(filepath.Join(dir, name)) > maxLinkSocket {
+		short, err := sandbox.ShortSocketDir()
+		if err != nil {
+			e.logf("engine: container %s: packet link: %v", shortHex(id), err)
+			return ""
+		}
+		if sock := filepath.Join(short, name); len(sock) <= maxLinkSocket {
+			return sock
+		}
+		return ""
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		e.logf("engine: container %s: packet link: %v", shortHex(id), err)
+		return ""
+	}
+	return filepath.Join(dir, name)
+}
+
+// runFlag reports whether the engine's rungv takes the run flag name.
+func (e *Engine) runFlag(name string) bool {
+	r, ok := e.runner.(interface{ HasRunFlag(string) bool })
+	return ok && r.HasRunFlag(name)
 }
 
 // mountsResolvConf reports whether one of mounts puts something at

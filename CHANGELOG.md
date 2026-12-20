@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Networks between containers without WireGuard**: with rungvx v0.42 or later, a container on a user or Compose network gets a packet-link NIC (`-link-nic`), whose packets come to the app over a Unix socket as they are, with no WireGuard encryption or NAT on the way: 500 MB went from one container to another in about 4.9 s on macOS, against about 5.4 s before. On Windows, where WireGuard took no packet over about 2 KB and the links had a 1420-byte MTU, they now have 60000 bytes as on macOS and Linux. With an older rungvx, containers still link with WireGuard.
+- **Docker's embedded DNS address from rungvx**: with rungvx v0.42 or later, rungvx itself answers `127.0.0.11:53` (`-dns-stub`), so a container on a user network no longer runs a DNS relay of netinit's, which took about 15 MB of memory and showed in `docker top`.
 - **UI framework**: upgraded `ggui` to `v0.33.2`, with `ggfx` `v0.15.1` and `svgx` `v0.4.0`, for their fixes to scrolling, menus, selects, comboboxes, tables and partial repaints.
 - **Build tool**: release builds use the `ggui` command `v0.26.0`.
 - **gvx SDK**: upgraded `z.gfire.dev/gvx` to `v0.42`.

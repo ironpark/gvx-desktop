@@ -59,6 +59,11 @@ func defaultLinkMTU() int {
 	return 60000
 }
 
+// PacketLinkMTU is the MTU of a packet-link NIC (rungv -link-nic), on
+// every host: its packets reach the app over a Unix socket, which carries
+// them whatever their size, with no WireGuard or NAT on the way.
+const PacketLinkMTU = 60000
+
 // BaseMTU is the link MTU for a sandbox whose eth0 keeps rungv's 1500.
 const BaseMTU = 1420
 

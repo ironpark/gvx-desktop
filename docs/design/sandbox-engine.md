@@ -602,9 +602,10 @@ States, events and port parsing. The `supervisor_test.go` tests keep passing unc
 
 Every sandbox has a NAT of its own (guest `10.0.2.15`, host loopback `10.0.2.2`), so
 containers cannot reach each other through it. Containers on a **user network** do through
-an overlay: a WireGuard link in each sandbox whose one peer is a hub in the app. The NAT stays
-as it was, so the internet, published ports and `host.docker.internal` do not go through the
-hub. Containers on the builtin bridge only (plain `docker run`) do not join it, as they have
+an overlay: with rungvx v0.42 or later a packet-link NIC in each sandbox whose packets come
+to the app over a Unix socket, and with an older rungv a WireGuard link whose one peer is a
+hub in the app. The NAT stays as it was, so the internet, published ports and
+`host.docker.internal` do not go through the overlay. Containers on the builtin bridge only (plain `docker run`) do not join it, as they have
 no names on Docker either.
 
 - **Addresses.** A user network gets a subnet at create: the client's
@@ -622,6 +623,25 @@ no names on Docker either.
   relay `10.0.2.3` unless a mount covers `/etc/resolv.conf` or `/etc`), runs the sandbox as
   root (`0:0`), and adds `-host-dns 127.0.0.1:<port>` and `-tune net.nat.mtu=<MTU+80>`. The container's record and inspect
   are untouched.
+- **Packet links** (rungvx v0.42, `-link-nic`; `link.go`). When rungv takes `-link-nic`, a
+  container joins with `Fabric.JoinLink` instead: a direct peer, as a micro-VM's, and a DNS
+  server, as above. The engine listens on a socket of its own for each start
+  (`<data>/engine/run/<id16>-<n>.link`, or `/tmp/gvxd-<euid>/` when that path is too long
+  for `sockaddr_un`; mode 0600) and adds `-link-nic name=gvx0,socket=<path>,mtu=60000`.
+  rungv dials the socket before host lockdown, and gives the guest a `gvx0` that is up with
+  no addresses. Each frame is a 4-byte big-endian length and an IP packet, as `-net=link`
+  has it; the app writes the fabric's packets for the container in batches and passes the
+  container's to the fabric, which drops those not from its own addresses. `GVX_NET` then
+  has `packet: true` and no keys or endpoint, and netinit gives the existing `gvx0` the
+  addresses and routes without WireGuard. No `-tune net.nat.mtu` is needed, as the packets
+  do not go through eth0. The socket goes when the container leaves. The MTU is 60000 on
+  every host, Windows included, where wireguard-go takes no message over 2016 bytes and a
+  WireGuard link has 1420.
+- **Docker's embedded DNS address.** With rungvx v0.42 the engine adds
+  `-dns-stub 127.0.0.11:53`, and rungv answers there from the relay that answers
+  `10.0.2.3`. With an older rungv, netinit leaves a relay of its own running
+  (`--gvx-dns-relay`, started before it drops to the user) that binds `127.0.0.11:53` over
+  UDP and TCP and asks `10.0.2.3`.
 - **netinit** (`internal/overlay/netinit`, static Linux binary, no dependencies) runs as root:
   it creates `gvx0` with rtnetlink (`IFLA_LINKINFO` without `NLA_F_NESTED`, which gVisor
   refuses), sets the key and the hub peer through the `wireguard` generic netlink family,
@@ -642,7 +662,8 @@ no names on Docker either.
   back, and the device sends it to the destination's peer. WireGuard checks that a source
   address belongs to the peer that sent it.
 - **DNS** (`dns.go`): rungv's guest relay at `10.0.2.3` sends every query to the container's
-  server. It answers, with TTL 10, the names (container name, aliases, short ID) of the
+  server. It answers, with TTL 10 and in any case, the names (container name, aliases, short
+ID, hostname) of the
   running containers that share a network with the asker, and an empty answer for their
   other types. Every other query goes to the host's servers (`/etc/resolv.conf`; the
   adapters' servers on Windows), or to Go's resolver for A/AAAA when there are none.

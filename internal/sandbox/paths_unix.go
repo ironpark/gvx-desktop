@@ -60,3 +60,11 @@ func removeTokenFile(path string) {
 		_ = os.Remove(path)
 	}
 }
+
+// ShortSocketDir is a directory for Unix sockets whose path under the data
+// directory would be too long for sockaddr_un: /tmp/gvxd-EUID, made private
+// to the user, as the control sockets use.
+func ShortSocketDir() (string, error) {
+	dir := fmt.Sprintf("/tmp/gvxd-%d", currentEUID())
+	return dir, ensurePrivateSocketDir(dir)
+}

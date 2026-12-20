@@ -2,7 +2,10 @@
 
 package sandbox
 
-import "os"
+import (
+	"os"
+	"path/filepath"
+)
 
 func currentEUID() int { return 0 }
 
@@ -33,4 +36,12 @@ func removeTokenFile(path string) {
 	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
 		_ = os.Remove(path)
 	}
+}
+
+// ShortSocketDir is a directory for Unix sockets whose path under the data
+// directory would be too long: gvxd in the user's temporary directory, as
+// the control sockets use.
+func ShortSocketDir() (string, error) {
+	dir := filepath.Join(os.TempDir(), "gvxd")
+	return dir, ensurePrivateSocketDir(dir)
 }

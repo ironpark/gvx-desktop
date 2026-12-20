@@ -1409,6 +1409,10 @@ func kvValue(v string, quote bool) string {
 	return `"` + strings.ReplaceAll(v, `"`, `""`) + `"`
 }
 
+// KVValue is v as a value of a comma-separated key=value spec of rungv
+// v0.39 or later, quoted as kvValue quotes it.
+func KVValue(v string) string { return kvValue(v, true) }
+
 func volumeSpec(src, dst string, ro bool) string {
 	v := src + ":" + dst
 	if ro {

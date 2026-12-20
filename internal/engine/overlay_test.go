@@ -1,7 +1,11 @@
 package engine
 
 import (
+	"bytes"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -82,6 +86,8 @@ func TestWithOverlayRunsNetinitInFront(t *testing.T) {
 
 func TestContainersOnUserNetworksJoinTheOverlay(t *testing.T) {
 	te := newTestEngine(t)
+	// A rungv before v0.42, which has no packet-link NICs: WireGuard.
+	te.fake.NoRunFlags = []string{"link-nic", "dns-stub"}
 	te.fake.addImage("alpine:latest", ImageConfig{Cmd: []string{"sh"}})
 	if st, body := te.do(t, http.MethodPost, "/networks/create", map[string]any{"Name": "gvxd-app"}); st != http.StatusCreated {
 		t.Fatalf("network create = %d %s", st, body)
@@ -337,7 +343,7 @@ func TestUserNetworksNameTheDNSRelay(t *testing.T) {
 // A rungv without -tune keeps eth0 at 1500, so the link stays at 1420.
 func TestOverlayWithoutTune(t *testing.T) {
 	te := newTestEngine(t)
-	te.fake.NoRunFlags = []string{"tune"}
+	te.fake.NoRunFlags = []string{"tune", "link-nic"}
 	te.fake.addImage("alpine:latest", ImageConfig{Cmd: []string{"sh"}})
 	te.do(t, http.MethodPost, "/networks/create", map[string]any{"Name": "gvxd-nt"})
 	_, c, raw := createTestContainer(t, te, "gvxd-nt1", map[string]any{"Image": "alpine", "HostConfig": map[string]any{"NetworkMode": "gvxd-nt"}})
@@ -460,7 +466,16 @@ func waitFor(t *testing.T, cond func() bool) {
 // address to the DNS relay: nginx's "resolver 127.0.0.11" and a Node
 // fetch("http://platypus") of a container whose hostname is Platypus (#27).
 func TestHostnameAndEmbeddedDNSOnUserNetworks(t *testing.T) {
+	// rungvx v0.42 serves 127.0.0.11 itself (-dns-stub); with an older
+	// rungv, a relay netinit leaves running does.
+	t.Run("dns-stub", func(t *testing.T) { testHostnameAndEmbeddedDNS(t, nil) })
+	t.Run("relay", func(t *testing.T) { testHostnameAndEmbeddedDNS(t, []string{"dns-stub", "link-nic"}) })
+}
+
+func testHostnameAndEmbeddedDNS(t *testing.T, noRunFlags []string) {
 	te := newTestEngine(t)
+	te.fake.NoRunFlags = noRunFlags
+	stub := !slices.Contains(noRunFlags, "dns-stub")
 	te.fake.addImage("alpine:latest", ImageConfig{Cmd: []string{"sh"}})
 	if st, body := te.do(t, http.MethodPost, "/networks/create", map[string]any{"Name": "gvxd-27"}); st != http.StatusCreated {
 		t.Fatalf("network create = %d %s", st, body)
@@ -486,8 +501,15 @@ func TestHostnameAndEmbeddedDNSOnUserNetworks(t *testing.T) {
 	})
 
 	for _, id := range []string{next, proxy} {
-		if _, cfg, ok := startedConfig(t, te, id); !ok || cfg.EmbeddedDNS != "10.0.2.3:53" {
-			t.Errorf("%s: embedded DNS = %q (netinit %v), want 10.0.2.3:53", shortHex(id), cfg.EmbeddedDNS, ok)
+		spec, cfg, ok := startedConfig(t, te, id)
+		hasStub := strings.Contains(spec.ExtraArgs, "-dns-stub 127.0.0.11:53")
+		switch {
+		case !ok:
+			t.Errorf("%s did not start with netinit", shortHex(id))
+		case stub && (!hasStub || cfg.EmbeddedDNS != ""):
+			t.Errorf("%s: extra args %q, embedded DNS relay %q; want -dns-stub and no relay", shortHex(id), spec.ExtraArgs, cfg.EmbeddedDNS)
+		case !stub && (hasStub || cfg.EmbeddedDNS != "10.0.2.3:53"):
+			t.Errorf("%s: extra args %q, embedded DNS relay %q; want a relay to 10.0.2.3:53", shortHex(id), spec.ExtraArgs, cfg.EmbeddedDNS)
 		}
 	}
 	// Extra hosts alone join no network, so there is nothing to relay to.
@@ -495,8 +517,8 @@ func TestHostnameAndEmbeddedDNSOnUserNetworks(t *testing.T) {
 		"Image": "alpine", "Cmd": []string{"sleep", "100"},
 		"HostConfig": map[string]any{"ExtraHosts": []string{"db:10.0.0.5"}},
 	})
-	if _, cfg, ok := startedConfig(t, te, hostsOnly); !ok || cfg.EmbeddedDNS != "" {
-		t.Errorf("extra hosts only: embedded DNS = %q (netinit %v), want none", cfg.EmbeddedDNS, ok)
+	if spec, cfg, ok := startedConfig(t, te, hostsOnly); !ok || cfg.EmbeddedDNS != "" || strings.Contains(spec.ExtraArgs, "-dns-stub") {
+		t.Errorf("extra hosts only: embedded DNS = %q, extra args %q (netinit %v), want none", cfg.EmbeddedDNS, spec.ExtraArgs, ok)
 	}
 
 	st, body := te.do(t, http.MethodGet, "/containers/"+next+"/json", nil)
@@ -560,4 +582,95 @@ func lookupA(t *testing.T, addr, name string) []string {
 		}
 	}
 	return out
+}
+
+// With rungvx v0.42, a container on a user network gets a packet-link NIC:
+// rungv dials a socket of the app's, whose frames carry the container's
+// packets to the others' sockets, with no WireGuard and no NAT MTU to
+// raise. The socket goes when the container stops.
+func TestContainersOnUserNetworksUsePacketLinks(t *testing.T) {
+	te := newTestEngine(t)
+	te.fake.addImage("alpine:latest", ImageConfig{Cmd: []string{"sh"}})
+	if st, body := te.do(t, http.MethodPost, "/networks/create", map[string]any{"Name": "gvxd-pl"}); st != http.StatusCreated {
+		t.Fatalf("network create = %d %s", st, body)
+	}
+	socks := map[string]string{}
+	for _, name := range []string{"gvxd-pl-web", "gvxd-pl-db"} {
+		st, c, raw := createTestContainer(t, te, name, map[string]any{
+			"Image": "alpine", "Cmd": []string{"sleep", "100"},
+			"HostConfig": map[string]any{"NetworkMode": "gvxd-pl"},
+		})
+		if st != http.StatusCreated {
+			t.Fatalf("create %s = %d %s", name, st, raw)
+		}
+		if st, b := te.do(t, http.MethodPost, "/containers/"+c.ID+"/start", nil); st != http.StatusNoContent {
+			t.Fatalf("start %s = %d %s", name, st, b)
+		}
+		spec, cfg, ok := startedConfig(t, te, c.ID)
+		if !ok || !cfg.Packet || cfg.PrivateKey != nil || cfg.Endpoint != "" || cfg.MTU != overlay.PacketLinkMTU {
+			t.Fatalf("%s: config %+v (netinit %v)", name, cfg, ok)
+		}
+		args, err := rungv.SplitArgs(spec.ExtraArgs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.Index(args, "-link-nic")
+		if i < 0 || i+1 >= len(args) || slices.Contains(args, "-tune") {
+			t.Fatalf("%s: extra args %q, want -link-nic and no -tune", name, args)
+		}
+		_, rest, _ := strings.Cut(args[i+1], "socket=")
+		sock, mtu, _ := strings.Cut(rest, ",")
+		if !strings.HasPrefix(args[i+1], "name=gvx0,") || mtu != "mtu=60000" {
+			t.Fatalf("%s: -link-nic %q", name, args[i+1])
+		}
+		socks[c.ID] = sock
+	}
+	var ids []string
+	for id := range socks {
+		ids = append(ids, id)
+	}
+	addrOf := func(id string) string {
+		_, cfg, _ := startedConfig(t, te, id)
+		p := netip.MustParsePrefix(cfg.Addresses[0])
+		return p.Addr().String()
+	}
+	a, b := ids[0], ids[1]
+	ca, err := net.Dial("unix", socks[a])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ca.Close()
+	cb, err := net.Dial("unix", socks[b])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cb.Close()
+	time.Sleep(50 * time.Millisecond)
+
+	pkt := make([]byte, 20+30000)
+	pkt[0] = 0x45
+	src, dst := netip.MustParseAddr(addrOf(a)).As4(), netip.MustParseAddr(addrOf(b)).As4()
+	copy(pkt[12:], src[:])
+	copy(pkt[16:], dst[:])
+	frame := binary.BigEndian.AppendUint32(nil, uint32(len(pkt)))
+	if _, err := ca.Write(append(frame, pkt...)); err != nil {
+		t.Fatal(err)
+	}
+	_ = cb.SetReadDeadline(time.Now().Add(5 * time.Second))
+	hdr := make([]byte, 4)
+	if _, err := io.ReadFull(cb, hdr); err != nil {
+		t.Fatalf("the other container read nothing: %v", err)
+	}
+	got := make([]byte, binary.BigEndian.Uint32(hdr))
+	if _, err := io.ReadFull(cb, got); err != nil || !bytes.Equal(got, pkt) {
+		t.Fatalf("the other container read %d bytes, %v", len(got), err)
+	}
+
+	if st, body := te.do(t, http.MethodPost, "/containers/"+b+"/stop", nil); st != http.StatusNoContent {
+		t.Fatalf("stop = %d %s", st, body)
+	}
+	waitFor(t, func() bool {
+		_, err := os.Stat(socks[b])
+		return errors.Is(err, os.ErrNotExist)
+	})
 }
