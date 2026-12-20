@@ -15,6 +15,7 @@ require (
 	github.com/ironpark/ggwd v0.10.0
 	github.com/ironpark/gostty v0.1.0
 	github.com/ironpark/gvx-desktop-vm v0.2.0
+	github.com/ironpark/homun v0.15.1
 	github.com/ironpark/keychain v0.1.1
 	github.com/ironpark/svgx v0.4.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
