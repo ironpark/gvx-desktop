@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-21
+
 ### Changed
 
 - **Networks between containers without WireGuard**: with rungvx v0.42 or later, a container on a user or Compose network gets a packet-link NIC (`-link-nic`), whose packets come to the app over a Unix socket as they are, with no WireGuard encryption or NAT on the way: 500 MB went from one container to another in about 4.9 s on macOS, against about 5.4 s before. On Windows, where WireGuard took no packet over about 2 KB and the links had a 1420-byte MTU, they now have 60000 bytes as on macOS and Linux. With an older rungvx, containers still link with WireGuard.
@@ -13,6 +15,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **UI framework**: upgraded `ggui` to `v0.33.2`, with `ggfx` `v0.15.1` and `svgx` `v0.4.0`, for their fixes to scrolling, menus, selects, comboboxes, tables and partial repaints.
 - **Build tool**: release builds use the `ggui` command `v0.26.0`.
 - **gvx SDK**: upgraded `z.gfire.dev/gvx` to `v0.42`.
+
+### Fixed
+
+- **Build history cache concurrent writes**: `buildhist.Cache` now writes via unique temporary files (`os.CreateTemp`) instead of a shared `.tmp` path, avoiding rename races when background prefetching and detail views save the same build concurrently.
+- **Custom network gateway validation**: creating a user network with an explicit IPv4 gateway now rejects the subnet's network and broadcast addresses in addition to out-of-subnet addresses.
+- **Helm values YAML path insertion idempotence**: inserting a dotted path under an existing scalar key no longer appends duplicate fallback comment lines when applied more than once.
 
 ## [0.17.0] - 2026-12-18
 
@@ -463,7 +471,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Initial release of GVX Desktop for Apple silicon macOS with Homebrew cask distribution.
 - Sandbox management, image registry search (Docker Hub & Quay), `ext4lite`/`hostfs` volumes, checkpoint snapshots, `rungv` installer/updater, and English & Korean UI.
 
-[Unreleased]: https://github.com/ironpark/gvx-desktop/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/ironpark/gvx-desktop/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/ironpark/gvx-desktop/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/ironpark/gvx-desktop/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/ironpark/gvx-desktop/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/ironpark/gvx-desktop/compare/v0.14.1...v0.15.0
