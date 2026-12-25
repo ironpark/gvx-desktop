@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **UI framework**: upgraded `ggui` to `v0.35.6`, with `ggfx` `v0.16.0`, `ggwd` `v0.11.1` and `svgx` `v0.5.0`. The text of an input field sits in the middle of its height, and the window is told at once when the screens change on macOS.
+- **Terminal**: upgraded `gostty` to `v0.2.0`, which brings the terminal emulator to ghostty `vt-1.1.0`. Resizing or scrolling a screen with many hyperlinks or combined characters no longer crashes or hangs, and on Linux arm64 the terminal library loads with glibc 2.17 or later instead of 2.29.
+- **gvx SDK**: upgraded `z.gfire.dev/gvx` to `v0.43`.
+- **MCP server**: upgraded the MCP Go SDK to `v1.9.1`.
+
 ## [0.18.0] - 2026-12-21
 
 ### Changed
