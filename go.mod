@@ -9,15 +9,15 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/ebitengine/purego v0.11.3
 	github.com/gobwas/glob v1.1.0
-	github.com/ironpark/ggfx v0.16.0
-	github.com/ironpark/ggui v0.35.6
-	github.com/ironpark/ggui/icons/lucide v0.0.0-20261225095945-9d965fef3fe4
+	github.com/ironpark/ggfx v0.18.0
+	github.com/ironpark/ggui v0.37.0
+	github.com/ironpark/ggui/icons/lucide v0.0.0-20261227120106-a499deedb995
 	github.com/ironpark/ggwd v0.11.1
 	github.com/ironpark/gostty v0.2.0
 	github.com/ironpark/gvx-desktop-vm v0.2.0
 	github.com/ironpark/homun v0.16.1
 	github.com/ironpark/keychain v0.1.1
-	github.com/ironpark/svgx v0.5.0
+	github.com/ironpark/svgx v0.5.1
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	golang.org/x/net v0.65.0
@@ -32,7 +32,7 @@ require (
 	dario.cat/mergo v1.0.1 // indirect
 	github.com/Masterminds/goutils v1.1.1 // indirect
 	github.com/ebitengine/hideconsole v1.0.0 // indirect
-	github.com/gogpu/naga v0.22.8 // indirect
+	github.com/gogpu/naga v0.22.12 // indirect
 	github.com/google/btree v1.1.2 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/uuid v1.6.0 // indirect

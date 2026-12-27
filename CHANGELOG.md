@@ -8,7 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- **UI framework**: upgraded `ggui` to `v0.35.6`, with `ggfx` `v0.16.0`, `ggwd` `v0.11.1` and `svgx` `v0.5.0`. The text of an input field sits in the middle of its height, and the window is told at once when the screens change on macOS.
+- **UI framework**: upgraded `ggui` to `v0.37.0`, with `ggfx` `v0.18.0`, `ggwd` `v0.11.1` and `svgx` `v0.5.1`. A change repaints and lays out only what it reaches, and Korean text is laid out about seven times faster. The text of an input field sits in the middle of its height, and the two-line fields of the sandbox editor are two lines tall. The window is told at once when the screens change on macOS.
+- **Build tool**: release builds use the `ggui` command `v0.26.1`.
 - **Terminal**: upgraded `gostty` to `v0.2.0`, which brings the terminal emulator to ghostty `vt-1.1.0`. Resizing or scrolling a screen with many hyperlinks or combined characters no longer crashes or hangs, and on Linux arm64 the terminal library loads with glibc 2.17 or later instead of 2.29.
 - **gvx SDK**: upgraded `z.gfire.dev/gvx` to `v0.43`.
 - **MCP server**: upgraded the MCP Go SDK to `v1.9.1`.
