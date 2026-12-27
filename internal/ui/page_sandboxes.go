@@ -616,6 +616,9 @@ func snapshotListWithSelection(m *Model, snaps ggui.Readable[[]sandbox.Snapshot]
 			if s.CPUProfile != "" {
 				desc += " · " + tr("CPU profile %s", s.CPUProfile)
 			}
+			if s.Rungvx != "" {
+				desc += " · rungvx " + shortVersion(s.Rungvx)
+			}
 			if showSandbox {
 				if name, ok := specNames[s.SandboxID]; ok {
 					title = name + " · " + title

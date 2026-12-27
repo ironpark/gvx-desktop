@@ -236,6 +236,8 @@ type proc struct {
 	state         State
 	spec          Spec
 	runName       string // the name rungvx runs it under, the spec's unless restored
+	rungvx        string // the version of rungvx it started with, "" when not known
+	restoredBy    string // the version that wrote the bundle it restored, "" when not known
 	paths         Paths
 	socketIsTCP   bool
 	done          chan struct{}
@@ -651,6 +653,7 @@ func (s *Supervisor) launch(spec Spec, restoreDir string) error {
 		}
 	}()
 	var args []string
+	restoredBy := ""
 	if restoreDir != "" {
 		// The resumed sandbox keeps the bundle directory it was restored
 		// from pre-opened, so its next snapshot rewrites that bundle.
@@ -663,13 +666,16 @@ func (s *Supervisor) launch(spec Spec, restoreDir string) error {
 		// renamed since, or come from another computer where a sandbox of
 		// its name is already.
 		if note, ok := ReadSnapshotNote(restoreDir); ok {
-			run.Name = note.RunName()
+			run.Name, restoredBy = note.RunName(), note.Rungvx
 		}
 		args = run.RestoreArgs(restoreDir, paths)
 	} else {
 		args = run.RunArgs(paths)
 	}
 
+	// An update replaces the binary under a sandbox that runs: what its
+	// snapshots are written by is the version it starts with.
+	version := client.BinaryVersion(context.Background())
 	cmd := client.Command(context.Background(), args...)
 	// A pipe of its own rather than StderrPipe: on Windows a run with a
 	// terminal is started without exec.Cmd.Start (startCmd).
@@ -750,6 +756,8 @@ func (s *Supervisor) launch(spec Spec, restoreDir string) error {
 		client:       client,
 		spec:         spec.Clone(),
 		runName:      run.Name,
+		rungvx:       version,
+		restoredBy:   restoredBy,
 		paths:        paths,
 		socketIsTCP:  paths.ControlSocket == "127.0.0.1:0",
 		done:         make(chan struct{}),
@@ -965,7 +973,7 @@ func (s *Supervisor) exited(id string, p *proc, err error) {
 		p.state.Status = Exited
 	default:
 		p.state.Status = Failed
-		tail := logs.Tail(8, Stderr)
+		tail := failureTail(logs.Tail(dumpLines, Stderr))
 		msg := ""
 		for _, t := range slices.Backward(tail) {
 			if t := strings.TrimSpace(t); t != "" && !publishRe.MatchString(t) {
@@ -978,6 +986,9 @@ func (s *Supervisor) exited(id string, p *proc, err error) {
 		}
 		p.state.Error = msg
 		p.state.Advice = rungv.Diagnose(strings.Join(tail, "\n"), code)
+		if p.restoredBy != "" && rungv.IsStateMismatch(strings.Join(tail, "\n")) {
+			p.state.Advice += " That was rungvx " + p.restoredBy + "."
+		}
 	}
 	if p.paths.ControlSocket != "" && !p.socketIsTCP {
 		removeSocketFile(p.paths.ControlSocket)
@@ -1136,7 +1147,7 @@ func (s *Supervisor) Checkpoint(ctx context.Context, id string, leaveRunning boo
 		return "", errors.New("Resume the sandbox first")
 	}
 	paths := p.paths
-	note := SnapshotNote{Spec: p.spec.Clone(), Name: p.runName}
+	note := SnapshotNote{Spec: p.spec.Clone(), Name: p.runName, Rungvx: p.rungvx}
 	canStream := p.state.CheckpointStream
 	done := p.done
 	p.checkpointing = true
@@ -1311,6 +1322,28 @@ type Snapshot struct {
 	// CPUProfile is the CPU profile the sandbox ran with when the bundle
 	// was taken, where the app noted it: "" is unknown or the host's own.
 	CPUProfile string
+	// Rungvx is the version of rungvx that wrote the bundle, "" when the
+	// app did not note it.
+	Rungvx string
+}
+
+// dumpLines is how much of stderr is searched for the start of a dump of
+// rungvx's, which takes some sixty lines.
+const dumpLines = 400
+
+// failureTail is the end of a failed run's stderr, eight lines at most,
+// that says why it failed. rungvx ends some errors, as of a checkpoint it
+// cannot read, with a dump of its goroutines, which says nothing to the
+// user: the tail ends at the error above it then.
+func failureTail(lines []string) []string {
+	for i := len(lines) - 1; i > 0; i-- {
+		if strings.HasPrefix(lines[i], "goroutine ") && strings.HasSuffix(strings.TrimSpace(lines[i]), "]:") && strings.HasPrefix(lines[i-1], "rungv") {
+			lines = slices.Clone(lines[:i])
+			lines[i-1] = strings.TrimSuffix(strings.TrimSpace(lines[i-1]), ":")
+			break
+		}
+	}
+	return lines[max(0, len(lines)-8):]
 }
 
 // Snapshots lists the complete bundles of a sandbox, newest first.
@@ -1348,8 +1381,11 @@ func (s *Supervisor) Snapshots(id string) []Snapshot {
 				snap.Size += info.Size()
 			}
 		}
-		if note, ok := ReadSnapshotNote(dir); ok && note.Spec.UsesCPUProfile() {
-			snap.CPUProfile = strings.TrimSpace(note.Spec.CPUProfile)
+		if note, ok := ReadSnapshotNote(dir); ok {
+			snap.Rungvx = note.Rungvx
+			if note.Spec.UsesCPUProfile() {
+				snap.CPUProfile = strings.TrimSpace(note.Spec.CPUProfile)
+			}
 		}
 		out = append(out, snap)
 	}

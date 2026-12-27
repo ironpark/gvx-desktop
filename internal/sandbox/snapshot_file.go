@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -50,6 +51,21 @@ type SnapshotNote struct {
 	// ImageDigest is the digest of the image the sandbox ran, when the
 	// app knew it: the bundle restores over that image's layers only.
 	ImageDigest string `json:"imageDigest,omitempty"`
+	// Rungvx is the version of the rungvx that ran the sandbox, and so
+	// wrote the bundle, "" when not known. Another version restores the
+	// bundle only when its saved state has the same types.
+	Rungvx string `json:"rungvx,omitempty"`
+}
+
+// versionRe is what a version of rungvx looks like, "(devel)" included. A
+// note and a head may be someone else's, and theirs is shown.
+var versionRe = regexp.MustCompile(`^[0-9A-Za-z.+()-]{1,64}$`)
+
+func versionOrNone(v string) string {
+	if versionRe.MatchString(v) {
+		return v
+	}
+	return ""
 }
 
 // RunName is the name rungvx restores the bundle under.
@@ -76,6 +92,7 @@ func ReadSnapshotNote(dir string) (note SnapshotNote, ok bool) {
 	if err != nil || json.Unmarshal(data, &note) != nil || note.Spec.Image == "" {
 		return SnapshotNote{}, false
 	}
+	note.Rungvx = versionOrNone(note.Rungvx)
 	return note, true
 }
 
@@ -96,10 +113,13 @@ type SnapshotHead struct {
 	Platform string `json:"platform,omitempty"`
 	// ImageDigest is the digest of the image the sandbox ran, when the
 	// app knew it: the bundle restores over that image's layers only.
-	ImageDigest string   `json:"imageDigest,omitempty"`
-	Spec        Spec     `json:"spec"`
-	Volumes     []string `json:"volumes,omitempty"`
-	Bytes       int64    `json:"bytes"` // what the bundle and the volumes take, unpacked
+	ImageDigest string `json:"imageDigest,omitempty"`
+	// Rungvx is the version of the rungvx that wrote the bundle, "" when
+	// not known.
+	Rungvx  string   `json:"rungvx,omitempty"`
+	Spec    Spec     `json:"spec"`
+	Volumes []string `json:"volumes,omitempty"`
+	Bytes   int64    `json:"bytes"` // what the bundle and the volumes take, unpacked
 }
 
 // BundleHost reads from the manifest of the bundle at dir where it was
@@ -251,6 +271,7 @@ func ReadSnapshotHead(file string) (head SnapshotHead, attaches []string, err er
 	if err != nil {
 		return SnapshotHead{}, nil, errNotSnapshot
 	}
+	head.Rungvx = versionOrNone(head.Rungvx)
 	return head, manifestAttaches(data), nil
 }
 

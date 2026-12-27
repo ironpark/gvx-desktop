@@ -48,6 +48,16 @@ func (m *Model) snapshotOwner(snap sandbox.Snapshot, note sandbox.SnapshotNote) 
 	return note.Spec.Name
 }
 
+// otherRungvx reports whether taken, the version of rungvx that wrote a
+// snapshot, is known to be another than the one a restore would run now.
+func (m *Model) otherRungvx(taken string) (now string, other bool) {
+	if taken == "" {
+		return "", false
+	}
+	now = m.Client().BinaryVersion(context.Background())
+	return now, now != "" && now != taken
+}
+
 // SnapshotFileName is the name the app proposes for a snapshot's file.
 func (m *Model) SnapshotFileName(snap sandbox.Snapshot) string {
 	name := "snapshot"
@@ -97,7 +107,7 @@ func (m *Model) ExportSnapshot(u ggui.UI, snap sandbox.Snapshot, dest string) {
 			return err
 		}
 		head = sandbox.SnapshotHead{App: AppVersion, Name: snap.Name, Taken: snap.Time, GOOS: goos, GOARCH: goarch, Platform: platform,
-			Spec: spec, RunName: note.RunName(), ImageDigest: note.ImageDigest}
+			Spec: spec, RunName: note.RunName(), ImageDigest: note.ImageDigest, Rungvx: note.Rungvx}
 		volumes := map[string]string{}
 		if len(names) > 0 {
 			have, err := client.Volumes(ctx)
@@ -369,6 +379,9 @@ func (m *Model) AskImportSnapshot(u ggui.UI, file string) {
 	if !head.Spec.UsesCPUProfile() {
 		text += "\n" + tr("It was taken with its own computer's CPU features, and restores only on a CPU that has them all.")
 	}
+	if now, other := m.otherRungvx(head.Rungvx); other {
+		text += "\n" + tr("It was taken with rungvx %s, and this computer has %s: the restore may fail.", shortVersion(head.Rungvx), shortVersion(now))
+	}
 	if len(imp.Reach) > 0 {
 		text += "\n" + tr("Once it runs, it reaches these of this computer. Import it only from someone you trust with them:") + "\n" + strings.Join(imp.Reach, "\n")
 	}
@@ -394,7 +407,7 @@ func (m *Model) ImportSnapshot(u ggui.UI, imp SnapshotImport) {
 	bundleDir := filepath.Join(m.sup.SnapshotRoot(spec.ID), bundle)
 	// The bundle restores under the name it was taken with, whatever the
 	// sandbox is called here.
-	note := sandbox.SnapshotNote{Spec: spec, Name: cmp.Or(head.RunName, head.Spec.Name), ImageDigest: head.ImageDigest}
+	note := sandbox.SnapshotNote{Spec: spec, Name: cmp.Or(head.RunName, head.Spec.Name), ImageDigest: head.ImageDigest, Rungvx: head.Rungvx}
 	client := m.Client()
 	toast := m.Toasts.Push(u, ui.Toast(tr("Importing snapshot"), tr("Reading %s…", filepath.Base(imp.File))).Loading())
 	m.asyncFor(snapshotFileTimeout, func(ctx context.Context) error {

@@ -14,6 +14,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **gvx SDK**: upgraded `z.gfire.dev/gvx` to `v0.43`.
 - **MCP server**: upgraded the MCP Go SDK to `v1.9.1`.
 
+### Fixed
+
+- **Snapshots of another rungvx**: a snapshot now keeps the version of rungvx that took it, in its exported file too, and shows it in the list. Restoring one that another version took asks first, and importing one says so, as rungvx restores it only when its saved state did not change in between: the snapshots of v0.42 do not restore with v0.43. A restore that fails for that now says so, with the version to use where it is known, instead of showing a line of a Go stack dump.
+
 ## [0.18.0] - 2026-12-21
 
 ### Changed

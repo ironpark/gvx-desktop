@@ -70,7 +70,7 @@ exit 0
 			t.Fatal(err)
 		}
 	}
-	if err := sandbox.WriteSnapshotNote(bundle, sandbox.SnapshotNote{Spec: spec, ImageDigest: "sha256:" + strings.Repeat("ab", 32)}); err != nil {
+	if err := sandbox.WriteSnapshotNote(bundle, sandbox.SnapshotNote{Spec: spec, ImageDigest: "sha256:" + strings.Repeat("ab", 32), Rungvx: "v0.42.0"}); err != nil {
 		t.Fatal(err)
 	}
 	snaps := a.sup.Snapshots(spec.ID)
@@ -86,7 +86,7 @@ exit 0
 	file += sandbox.SnapshotFileExt
 	until(t, pa, "the snapshot file to be written", func() bool { _, err := os.Stat(file); return err == nil })
 	head, _, err := sandbox.ReadSnapshotHead(file)
-	if err != nil || head.ImageDigest != "sha256:"+strings.Repeat("ab", 32) || len(head.Volumes) != 1 || head.App != AppVersion || head.RunName != "db" {
+	if err != nil || head.ImageDigest != "sha256:"+strings.Repeat("ab", 32) || len(head.Volumes) != 1 || head.App != AppVersion || head.RunName != "db" || head.Rungvx != "v0.42.0" {
 		t.Fatalf("the head of the file = %+v, %v", head, err)
 	}
 	// While a volume is written to a file no sandbox that mounts it starts,
@@ -158,7 +158,7 @@ exit 0
 		t.Errorf("the sandbox made kept restart %q, recipe %q, labels %v", made.Restart, made.Recipe, made.Labels)
 	}
 	got := b.sup.Snapshots(made.ID)
-	if len(got) != 1 || got[0].Name != "20261207-101500" || got[0].CPUProfile != "portable" {
+	if len(got) != 1 || got[0].Name != "20261207-101500" || got[0].CPUProfile != "portable" || got[0].Rungvx != "v0.42.0" {
 		t.Fatalf("the snapshots of the sandbox made = %+v", got)
 	}
 	// The bundle restores under the name it was taken with, and leaves

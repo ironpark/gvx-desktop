@@ -2312,7 +2312,8 @@ func (m *Model) LoadSnapshots(u ggui.UI) {
 	})
 }
 
-// Restore resumes a snapshot.
+// Restore resumes a snapshot, and asks first when another version of
+// rungvx took it: it restores only if that one's saved state is the same.
 func (m *Model) Restore(u ggui.UI, snap sandbox.Snapshot) {
 	spec, ok := m.spec(snap.SandboxID)
 	if !ok {
@@ -2323,6 +2324,16 @@ func (m *Model) Restore(u ggui.UI, snap sandbox.Snapshot) {
 		m.toastError(u, tr("Cannot restore"), errors.New(tr("stop %s first", spec.Name)))
 		return
 	}
+	if now, other := m.otherRungvx(snap.Rungvx); other {
+		m.Offer(u, tr("Restore with another rungvx?"),
+			tr("This snapshot was taken with rungvx %s, and this computer has %s now. One version restores the snapshots of another only when what it saves did not change between them, so this may fail. The snapshot is kept if it does.", shortVersion(snap.Rungvx), shortVersion(now)),
+			tr("Restore"), func(u ggui.UI) { m.restore(u, spec, snap) })
+		return
+	}
+	m.restore(u, spec, snap)
+}
+
+func (m *Model) restore(u ggui.UI, spec sandbox.Spec, snap sandbox.Snapshot) {
 	m.forgetRestart(spec.ID)
 	if err := m.sup.Restore(spec, snap.Dir); err != nil {
 		m.toastError(u, tr("Could not restore %s", spec.Name), err)

@@ -475,6 +475,41 @@ func (c *Client) Version(ctx context.Context) (Version, error) {
 	return ParseVersion(string(out)), nil
 }
 
+// binaryVersions holds what BinaryVersion read of each binary.
+var binaryVersions sync.Map // path → binaryVersion
+
+type binaryVersion struct {
+	modTime time.Time
+	size    int64
+	version string
+}
+
+// BinaryVersion is the version of the binary as it is now, such as
+// v0.43.10042026122500, or "" when it does not say. It runs the binary
+// only when the file is not the one it last asked.
+func (c *Client) BinaryVersion(ctx context.Context) string {
+	if c == nil || c.Path == "" {
+		return ""
+	}
+	info, err := os.Stat(c.Path)
+	if err != nil {
+		return ""
+	}
+	if v, ok := binaryVersions.Load(c.Path); ok {
+		if v := v.(binaryVersion); v.size == info.Size() && v.modTime.Equal(info.ModTime()) {
+			return v.version
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	v, err := c.Version(ctx)
+	if err != nil {
+		return ""
+	}
+	binaryVersions.Store(c.Path, binaryVersion{modTime: info.ModTime(), size: info.Size(), version: v.Version})
+	return v.Version
+}
+
 // Info mirrors gvx.SystemInfo, the JSON of rungv info.
 type Info struct {
 	OS                string            `json:"OS"`
@@ -749,6 +784,12 @@ func (c *Client) Login(ctx context.Context, server, user, password string) error
 	return nil
 }
 
+// IsStateMismatch reports a restore that failed because another version of
+// rungvx, with other types in its saved state, took the checkpoint.
+func IsStateMismatch(msg string) bool {
+	return strings.Contains(msg, "saved by a binary with different types")
+}
+
 // Diagnose turns a failure message of rungv into advice a person can act
 // on, or "" when it knows none.
 func Diagnose(msg string, exitCode int) string {
@@ -763,6 +804,8 @@ func Diagnose(msg string, exitCode int) string {
 			where = m[1]
 		}
 		return "The image keeps more at " + where + " than rungvx copies into memory at a start, which is at most half the guest's memory; the disk is not full. Raise the memory limit in the sandbox settings, or mount a volume there if the image does not need what it keeps there: a volume starts empty."
+	case IsStateMismatch(m):
+		return "Another version of rungvx took this snapshot, and this one does not read its saved state. The snapshot is kept, and restores with the version that took it."
 	case strings.Contains(m, "journal sequence mismatch"):
 		return "A volume of the sandbox was written after this snapshot was taken, and a snapshot restores only over its volumes as they were then."
 	case strings.Contains(m, "address already in use"):

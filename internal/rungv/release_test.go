@@ -324,4 +324,8 @@ func TestDiagnoseWhatRungvxSaysOtherwise(t *testing.T) {
 	if got := Diagnose(journal, 1); !strings.Contains(got, "after this snapshot was taken") {
 		t.Errorf("advice for a volume that moved on = %q", got)
 	}
+	other := "rungvx restore: the state was saved by a binary with different types (fingerprint 0x1, want 0x2)"
+	if got := Diagnose(other, 1); !strings.Contains(got, "Another version of rungvx") {
+		t.Errorf("advice for a snapshot of another version = %q", got)
+	}
 }
