@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-28
+
 ### Changed
 
 - **UI framework**: upgraded `ggui` to `v0.38.1`, with `ggfx` `v0.18.0`, `ggwd` `v0.11.1` and `svgx` `v0.5.2`. A change repaints and lays out only what it reaches, and Korean text is laid out about seven times faster. The text of an input field sits in the middle of its height, and the two-line fields of the sandbox editor are two lines tall. The window is told at once when the screens change on macOS. The command palette draws only the rows in sight.
@@ -17,7 +19,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- **Snapshots of another rungvx**: a snapshot now keeps the version of rungvx that took it, in its exported file too, and shows it in the list. Restoring one that another version took asks first, and importing one says so, as rungvx restores it only when its saved state did not change in between: the snapshots of v0.42 do not restore with v0.43. A restore that fails for that now says so, with the version to use where it is known, instead of showing a line of a Go stack dump.
+- **Snapshots of another rungvx**: a snapshot now keeps the version of rungvx that took it, in its exported file too, and shows it in the list. Restoring one that another version took asks first, and importing one says so, as rungvx restores it only when its saved state did not change in between: the snapshots of v0.42 do not restore with v0.43, nor those of v0.43 with v0.44. A restore that fails for that now says so, with the version to use where it is known, instead of showing a line of a Go stack dump.
+- **The New sandbox button in translations**: the Overview of an app without sandboxes names the button as the language does, where it had its English name.
 
 ## [0.18.0] - 2026-12-21
 
@@ -484,7 +487,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Initial release of GVX Desktop for Apple silicon macOS with Homebrew cask distribution.
 - Sandbox management, image registry search (Docker Hub & Quay), `ext4lite`/`hostfs` volumes, checkpoint snapshots, `rungv` installer/updater, and English & Korean UI.
 
-[Unreleased]: https://github.com/ironpark/gvx-desktop/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/ironpark/gvx-desktop/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/ironpark/gvx-desktop/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/ironpark/gvx-desktop/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/ironpark/gvx-desktop/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/ironpark/gvx-desktop/compare/v0.15.0...v0.16.0
