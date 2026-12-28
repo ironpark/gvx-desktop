@@ -27,6 +27,11 @@ func TestContainerStatusHealthcheck(t *testing.T) {
 		{"unhealthy", dockerapi.Container{State: "running", Status: "Up 2 minutes (unhealthy)"}, colorRed, "Unhealthy", false},
 		{"health starting", dockerapi.Container{State: "running", Status: "Up 3 seconds (health: starting)"}, colorAmber, "Starting", true},
 		{"paused", dockerapi.Container{State: "paused", Status: "Up 2 minutes (Paused)"}, colorAmber, "Paused", false},
+		{"image downloads", dockerapi.Container{State: "exited", Status: "Exited (0) 2 minutes ago", ImageState: "pulling"}, colorAmber, "Downloading image", true},
+		{"image downloads for a restart", dockerapi.Container{State: "restarting", ImageState: "pulling"}, colorAmber, "Downloading image", true},
+		{"image gone", dockerapi.Container{State: "exited", Status: "Exited (0) 2 minutes ago", ImageState: "gone"}, colorRed, "Image missing", false},
+		{"image moved", dockerapi.Container{State: "exited", ImageState: "moved"}, colorRed, "Image missing", false},
+		{"download tried again", dockerapi.Container{State: "restarting", ImageState: "failed"}, colorAmber, "Restarting", true},
 	}
 	for _, tc := range cases {
 		col, text, pulse := containerStatus(tc.c)

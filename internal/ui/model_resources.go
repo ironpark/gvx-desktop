@@ -20,6 +20,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 
 	"github.com/ironpark/gvx-desktop/internal/dockerapi"
+	"github.com/ironpark/gvx-desktop/internal/engine"
 	"github.com/ironpark/gvx-desktop/internal/recipes"
 	"github.com/ironpark/gvx-desktop/internal/registry"
 	"github.com/ironpark/gvx-desktop/internal/rungv"
@@ -922,6 +923,9 @@ func (m *Model) DockerAction(u ggui.UI, action string, ctr dockerapi.Container) 
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		if err := dockerDo(ctx, c, action, ctr.ID); err != nil {
+			if imageDownloads(ctx, c, ctr.ID) {
+				return nil // the start goes on; the container's state says so
+			}
 			return err
 		}
 		if action == "unpause" {
@@ -975,6 +979,21 @@ func dockerDo(ctx context.Context, c *dockerapi.Client, action, id string) error
 		return c.Remove(ctx, id, true)
 	}
 	return fmt.Errorf("unknown action %s", action)
+}
+
+// imageDownloads reports whether ctx ran out while the engine downloads the
+// lost image of the container id, which its start waits for. The engine goes
+// on when the request ends.
+func imageDownloads(ctx context.Context, c *dockerapi.Client, id string) bool {
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	list, err := c.Containers(ctx, true)
+	return err == nil && slices.ContainsFunc(list, func(ctr dockerapi.Container) bool {
+		return ctr.ID == id && ctr.ImageState == engine.ImagePulling
+	})
 }
 
 // AskRemoveContainer confirms and removes a container.

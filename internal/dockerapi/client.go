@@ -225,6 +225,9 @@ type Container struct {
 	Ports   []Port   `json:"Ports"`
 	Labels  map[string]string
 	Mounts  []Mount `json:"Mounts"`
+	// ImageState is what stands between the container and its image, as the
+	// sandbox engine says: "", pulling, gone, moved or failed.
+	ImageState string `json:"ImageState"`
 	// NetworkSettings holds the networks the container is on, by name.
 	NetworkSettings struct {
 		Networks map[string]Endpoint `json:"Networks"`
@@ -323,7 +326,7 @@ func (c Container) PortsText() string {
 
 // Equal makes Container comparable for signals.
 func (c Container) Equal(o Container) bool {
-	return c.ID == o.ID && c.State == o.State && c.Status == o.Status && c.Image == o.Image &&
+	return c.ID == o.ID && c.State == o.State && c.Status == o.Status && c.Image == o.Image && c.ImageState == o.ImageState &&
 		c.Name() == o.Name() && c.PortsText() == o.PortsText() && slices.Equal(c.Mounts, o.Mounts) &&
 		c.networksKey() == o.networksKey()
 }

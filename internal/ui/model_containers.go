@@ -213,7 +213,9 @@ func (m *Model) ProjectAction(u ggui.UI, action, project string, members []docke
 				if act == "start" && t.State == "paused" {
 					act = "unpause"
 				}
-				if err := dockerDo(ctx, c, act, t.ID); err != nil {
+				if err := dockerDo(ctx, c, act, t.ID); err != nil && imageDownloads(ctx, c, t.ID) {
+					return
+				} else if err != nil {
 					mu.Lock()
 					errs = append(errs, fmt.Errorf("%s: %w", t.Name(), err))
 					mu.Unlock()

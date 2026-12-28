@@ -22,6 +22,9 @@ type Container struct {
 	Created time.Time `json:"created"`
 	Image   string    `json:"image"`   // relied on: the reference the client gave
 	ImageID string    `json:"imageId"` // relied on: sha256:<64 hex>
+	// ImageOrigin is where the image came from; nil in a record of a version
+	// that did not keep it.
+	ImageOrigin *ImageOrigin `json:"imageOrigin,omitempty"`
 
 	// Config is the client's config merged with the image's: what the
 	// container runs, and what inspect shows.
@@ -55,6 +58,7 @@ type Container struct {
 	restartGen      uint64        `json:"-"`
 	backoff         time.Duration `json:"-"`
 	restartTimer    *time.Timer   `json:"-"`
+	imageState      string        `json:"-"` // ImagePulling, ...; empty: nothing amiss
 }
 
 // clone returns a deep copy of c safe to inspect without holding locks.
@@ -432,6 +436,9 @@ type containerListItem struct {
 	HostConfig      listHostConfig      `json:"HostConfig"`
 	NetworkSettings listNetworkSettings `json:"NetworkSettings"`
 	Mounts          []MountPoint        `json:"Mounts"`
+	// ImageState is the app's own: what stands between the container and its
+	// image (image_recover.go).
+	ImageState string `json:"ImageState,omitempty"`
 }
 
 type containerListPort struct {

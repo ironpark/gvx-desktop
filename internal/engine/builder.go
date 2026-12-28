@@ -617,7 +617,7 @@ func (e *Engine) ensureBuilderVolume(ctx context.Context, name string) error {
 }
 
 func (e *Engine) ensureBuilderImage(ctx context.Context) error {
-	if imgs, err := e.runner.InspectImages(ctx, BuilderImage); err == nil && len(imgs) > 0 {
+	if imgs, err := e.runner.InspectImages(ctx, BuilderImage); err == nil && len(imgs) > 0 && !e.imageLacksLayers(ctx, imgs[0].ID) {
 		return nil
 	}
 	e.logf("engine: pulling %s for sandbox builder", BuilderImage)

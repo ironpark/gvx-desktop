@@ -10,6 +10,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/icons/lucide"
 	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/gvx-desktop/internal/dockerapi"
@@ -110,6 +111,14 @@ func containerHealth(status string) string {
 // containerStatus is a container's state as a color, words, and whether it
 // is on its way to another.
 func containerStatus(c dockerapi.Container) (col color.Color, text string, changing bool) {
+	if c.State != "running" && c.State != "paused" && c.State != "removing" {
+		switch c.ImageState {
+		case engine.ImagePulling:
+			return colorAmber, tr("Downloading image"), true
+		case engine.ImageGone, engine.ImageMoved:
+			return colorRed, tr("Image missing"), false
+		}
+	}
 	switch c.State {
 	case "running":
 		switch containerHealth(c.Status) {
@@ -286,8 +295,41 @@ func containerDetail(m *Model) ggui.Widget {
 			}))),
 			headTab(tr("Terminal"), containerTerminal(m)),
 		).Line().Name(tr("Container details"))
-		return sheetFrame(m, header, tabs)
+		missing := ggui.Map(m.Container, func(c dockerapi.Container) imageNotice { return imageNotice{c.ImageState, c.Image, c.Project() != ""} })
+		return sheetFrame(m, header, tabs, ggui.View(missing, imageNotice.view))
 	})
+}
+
+// imageNotice is what to tell of a container whose image is gone.
+type imageNotice struct {
+	state, image string
+	compose      bool
+}
+
+func (n imageNotice) text() (title, body string) {
+	switch n.state {
+	case engine.ImageGone:
+		title = tr("The image of this container is gone")
+		if n.compose {
+			return title, tr("%s is no longer on this computer, and no registry has it. In the project's folder, run docker compose up -d --build to build it again.", n.image)
+		}
+		return title, tr("%s is no longer on this computer, and no registry has it. Build or load it again, then start the container.", n.image)
+	case engine.ImageMoved:
+		return tr("The image of this container is gone"),
+			tr("%s names a newer image now, which was not put in its place. Recreate the container to use the newer one.", n.image)
+	case engine.ImagePullFailed:
+		return tr("The image could not be downloaded"),
+			tr("%s is no longer on this computer. Check the network, then start the container again.", n.image)
+	}
+	return "", ""
+}
+
+func (n imageNotice) view() ggui.Widget {
+	title, body := n.text()
+	if title == "" {
+		return ggui.Empty()
+	}
+	return widget.Padding(ui.Alert(title, body).Icon(icons.Alert), 0, 0, 10, 0)
 }
 
 type runtimeBadgeView struct {

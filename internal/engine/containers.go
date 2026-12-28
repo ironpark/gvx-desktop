@@ -45,6 +45,13 @@ type containerState struct {
 	rootfsLocks map[string]*rootfsLock
 	closing     bool
 
+	// imageCtx ends with the engine, and with it the downloads of images that
+	// went missing (image_recover.go). imageLocks let the containers of one
+	// image download it once.
+	imageCtx    context.Context
+	imageCancel context.CancelFunc
+	imageLocks  keyedLocks
+
 	// Restart backoff parameters; zero values use the defaults above.
 	// Tests may set shorter values on a testEngine.
 	restartBase  time.Duration
@@ -351,7 +358,7 @@ func (e *Engine) doRestart(id string, rGen uint64) {
 		if c != nil && !e.ctr.closing && !c.State.StoppedByUser &&
 			c.State.Status != StatusRemoving && c.State.Status != StatusRunning && c.restartTimer == nil {
 			c.State.Error = err.Error()
-			if !e.scheduleRestartLocked(c, 0, true) {
+			if imageLost(err) || !e.scheduleRestartLocked(c, 0, true) {
 				c.State.Status = StatusExited
 				ended = true
 				endedGen = c.runGen
@@ -427,6 +434,7 @@ func (e *Engine) resumeContainers(ctx context.Context) {
 	var toStart []string
 	e.ctr.mu.Lock()
 	e.ctr.closing = false
+	e.ctr.imageCtx, e.ctr.imageCancel = context.WithCancel(context.Background())
 	for _, c := range e.ctr.byID {
 		switch c.HostConfig.RestartPolicy.Name {
 		case "always":
@@ -444,10 +452,29 @@ func (e *Engine) resumeContainers(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if e.restartForImage(ctx, id) {
+			continue
+		}
 		if err := e.startContainer(id); err != nil {
 			e.logf("engine: resume %s: %v", id[:min(12, len(id))], err)
 		}
 	}
+}
+
+// restartForImage leaves the start of a container whose image is gone to its
+// restart policy, and reports whether it did. A download takes minutes, or
+// waits for a network that is not up yet as the computer starts: the other
+// containers do not wait for it, and it can be stopped like any restart.
+func (e *Engine) restartForImage(ctx context.Context, id string) bool {
+	c, err := e.lookup(id)
+	if err != nil || !e.containerImageMissing(ctx, &c) {
+		return false
+	}
+	e.ctr.mu.Lock()
+	defer e.ctr.mu.Unlock()
+	cur := e.ctr.byID[id]
+	return cur != nil && !e.ctr.closing && cur.State.Status != StatusRunning &&
+		cur.State.Status != StatusRemoving && e.scheduleRestartLocked(cur, 0, true)
 }
 
 // stopContainers stops every running container in parallel, waiting up to
@@ -469,6 +496,9 @@ func (e *Engine) stopContainers(timeout time.Duration) {
 
 	e.ctr.mu.Lock()
 	e.ctr.closing = true
+	if e.ctr.imageCancel != nil {
+		e.ctr.imageCancel()
+	}
 	for _, c := range e.ctr.byID {
 		c.restartGen++
 		if c.restartTimer != nil {
@@ -595,6 +625,9 @@ func (e *Engine) startContainer(id string) error {
 }
 
 func (e *Engine) startContainerWithRestartGen(id string, restartGen uint64, isRestart bool) error {
+	if err := e.ensureContainerImage(id); err != nil {
+		return err
+	}
 	allowLAN := e.allowLANPorts()
 
 	// Serialize port probing and reservation across concurrent starts so two
@@ -1342,6 +1375,7 @@ func (e *Engine) containerCreate(w http.ResponseWriter, r *http.Request) {
 		Created:          created,
 		Image:            req.Image,
 		ImageID:          img.ID,
+		ImageOrigin:      imageOriginOf(img, specImage),
 		Config:           cfg,
 		HostConfig:       hc,
 		Networks:         map[string]EndpointSettings{},
@@ -1719,16 +1753,17 @@ func formatContainerListItem(c Container, now time.Time) containerListItem {
 		stateWord = StatusPaused
 	}
 	return containerListItem{
-		ID:      c.ID,
-		Names:   []string{"/" + c.Name},
-		Image:   c.Image,
-		ImageID: c.ImageID,
-		Command: strings.Join(argv, " "),
-		Created: c.Created.Unix(),
-		Ports:   ports,
-		Labels:  labels,
-		State:   stateWord,
-		Status:  containerStatusText(c.State, now),
+		ID:         c.ID,
+		Names:      []string{"/" + c.Name},
+		Image:      c.Image,
+		ImageID:    c.ImageID,
+		Command:    strings.Join(argv, " "),
+		Created:    c.Created.Unix(),
+		Ports:      ports,
+		Labels:     labels,
+		State:      stateWord,
+		Status:     containerStatusText(c.State, now),
+		ImageState: c.imageState,
 		HostConfig: listHostConfig{
 			NetworkMode: c.HostConfig.NetworkMode,
 		},

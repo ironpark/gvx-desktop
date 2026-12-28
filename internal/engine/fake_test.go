@@ -57,9 +57,11 @@ type fakeRunner struct {
 	shutdownCalls  []fakeShutdownCall
 	updateCalls    []fakeUpdateCall
 
-	images    map[string]ImageInspect // by every RepoTag and by ID
-	volumes   map[string]rungv.Volume
-	pulls     []string
+	images  map[string]ImageInspect // by every RepoTag and by ID
+	volumes map[string]rungv.Volume
+	pulls   []string
+	// pullFunc, when set, is what Pull does after it notes the ref.
+	pullFunc  func(ctx context.Context, ref string) error
 	pushCalls []rungv.PushOptions
 	pushFunc  func(ctx context.Context, opts rungv.PushOptions, line func(string)) error
 
@@ -522,7 +524,11 @@ func (f *fakeRunner) PushImage(ctx context.Context, opts rungv.PushOptions, line
 func (f *fakeRunner) Pull(ctx context.Context, ref, platform string, line func(string)) error {
 	f.mu.Lock()
 	f.pulls = append(f.pulls, ref)
+	fn := f.pullFunc
 	f.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, ref)
+	}
 	if strings.Contains(ref, "missing") {
 		return &rungv.Error{Args: []string{"pull", ref}, Code: 1, Stderr: "rungv pull: manifest unknown"}
 	}
