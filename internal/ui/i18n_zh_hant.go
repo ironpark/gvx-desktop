@@ -1755,7 +1755,7 @@ var traditionalChinese = &i18n.Catalog{
 		"Move earlier":                                                                                                                          "往前移",
 		"Move later":                                                                                                                            "往後移",
 		"Networks show while the Docker Engine runs.":            "Docker Engine 執行時顯示網路。",
-		"No sandboxes yet. New sandbox makes one from an image.": "還沒有沙箱。「New sandbox」可從映像檔建立一個。",
+		"No sandboxes yet. New sandbox makes one from an image.": "還沒有沙箱。「新增沙箱」可從映像檔建立一個。",
 		"No tiles on the page":                                   "頁面上沒有磚塊",
 		"Nothing failed. What does shows here.":                  "沒有失敗項目。出現後會顯示在這裡。",
 		"Nothing is published on this computer.":                 "這部電腦上沒有發佈的連接埠。",

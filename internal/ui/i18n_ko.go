@@ -1769,7 +1769,7 @@ var korean = &i18n.Catalog{
 		"Move earlier":                                                                                                                          "앞으로",
 		"Move later":                                                                                                                            "뒤로",
 		"Networks show while the Docker Engine runs.":            "네트워크는 Docker Engine이 실행 중일 때 표시됩니다.",
-		"No sandboxes yet. New sandbox makes one from an image.": "아직 샌드박스가 없습니다. New sandbox로 이미지에서 하나 만드세요.",
+		"No sandboxes yet. New sandbox makes one from an image.": "아직 샌드박스가 없습니다. “새 샌드박스”로 이미지에서 하나 만드세요.",
 		"No tiles on the page":                                   "페이지에 타일이 없습니다",
 		"Nothing failed. What does shows here.":                  "실패한 항목이 없습니다. 생기면 여기에 표시됩니다.",
 		"Nothing is published on this computer.":                 "이 컴퓨터에 게시된 포트가 없습니다.",

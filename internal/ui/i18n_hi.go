@@ -1761,7 +1761,7 @@ var hindi = &i18n.Catalog{
 		"Move earlier":                                                                                                                          "पहले",
 		"Move later":                                                                                                                            "बाद में",
 		"Networks show while the Docker Engine runs.":            "नेटवर्क तब दिखते हैं जब Docker Engine चल रहा हो।",
-		"No sandboxes yet. New sandbox makes one from an image.": "अभी कोई सैंडबॉक्स नहीं है। New sandbox से इमेज से एक बनाएँ।",
+		"No sandboxes yet. New sandbox makes one from an image.": "अभी कोई सैंडबॉक्स नहीं है। “नया सैंडबॉक्स” से किसी इमेज से एक बनाएँ।",
 		"No tiles on the page":                                   "पेज पर कोई टाइल नहीं",
 		"Nothing failed. What does shows here.":                  "कुछ विफल नहीं हुआ। जो विफल होगा वह यहाँ दिखेगा।",
 		"Nothing is published on this computer.":                 "इस कंप्यूटर पर कुछ प्रकाशित नहीं है।",

@@ -1767,7 +1767,7 @@ var german = &i18n.Catalog{
 		"Move earlier":                                                                                                                          "Nach vorn",
 		"Move later":                                                                                                                            "Nach hinten",
 		"Networks show while the Docker Engine runs.":            "Netzwerke werden angezeigt, solange die Docker Engine läuft.",
-		"No sandboxes yet. New sandbox makes one from an image.": "Noch keine Sandboxes. „New sandbox“ erstellt eine aus einem Image.",
+		"No sandboxes yet. New sandbox makes one from an image.": "Noch keine Sandboxes. „Neue Sandbox“ erstellt eine aus einem Image.",
 		"No tiles on the page":                                   "Keine Kacheln auf der Seite",
 		"Nothing failed. What does shows here.":                  "Nichts ist fehlgeschlagen. Was fehlschlägt, erscheint hier.",
 		"Nothing is published on this computer.":                 "Auf diesem Computer ist nichts veröffentlicht.",

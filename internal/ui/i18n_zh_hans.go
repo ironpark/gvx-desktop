@@ -1767,7 +1767,7 @@ var simplifiedChinese = &i18n.Catalog{
 		"Move earlier":                                                                                                                          "前移",
 		"Move later":                                                                                                                            "后移",
 		"Networks show while the Docker Engine runs.":            "Docker Engine 运行时显示网络。",
-		"No sandboxes yet. New sandbox makes one from an image.": "还没有沙盒。“New sandbox”可从镜像创建一个。",
+		"No sandboxes yet. New sandbox makes one from an image.": "还没有沙盒。“新建沙盒”可从镜像创建一个。",
 		"No tiles on the page":                                   "页面上没有磁贴",
 		"Nothing failed. What does shows here.":                  "没有失败项。出现后会显示在这里。",
 		"Nothing is published on this computer.":                 "此计算机上没有发布的端口。",

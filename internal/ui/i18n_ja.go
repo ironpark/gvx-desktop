@@ -1763,7 +1763,7 @@ var japanese = &i18n.Catalog{
 		"Move earlier":                                                                                                                          "前へ",
 		"Move later":                                                                                                                            "後ろへ",
 		"Networks show while the Docker Engine runs.":            "ネットワークは Docker Engine の実行中に表示されます。",
-		"No sandboxes yet. New sandbox makes one from an image.": "サンドボックスはまだありません。「New sandbox」でイメージから作成できます。",
+		"No sandboxes yet. New sandbox makes one from an image.": "サンドボックスはまだありません。「新しいサンドボックス」でイメージから作成できます。",
 		"No tiles on the page":                                   "ページにタイルがありません",
 		"Nothing failed. What does shows here.":                  "失敗したものはありません。発生するとここに表示されます。",
 		"Nothing is published on this computer.":                 "このコンピューターに公開されているポートはありません。",
