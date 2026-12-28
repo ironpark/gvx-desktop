@@ -178,8 +178,13 @@ type Model struct {
 	appRelease appupdate.Release // what AppUpdate tells of
 	appStaged  *appupdate.Staged // downloaded, for a restart to put in place
 	appRestart *appupdate.Staged // to finish once the app has ended
-	appChecked time.Time         // when the app's releases were last asked for, by the wall clock
-	dataDir    string
+	// When the releases of the app and of rungvx were last asked for, and
+	// what looks for them again; see update_schedule.go.
+	appChecked, rungvxChecked checkClock
+	appAsking, rungvxAsking   bool                // a check nobody asked for is on its way
+	updateChecks              bool                // the app has started, and may look by itself
+	windowFocused             ggui.Readable[bool] // whether the app's window has the focus
+	dataDir                   string
 	buildsState
 	Now *ggui.StateValue[time.Time]
 	// Lang is the language the app is worded in, from the settings or the

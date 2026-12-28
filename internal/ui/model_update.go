@@ -224,17 +224,27 @@ func (m *Model) releaseByTag(u ggui.UI, tag string) (rungv.Release, bool) {
 // CheckUpdate asks for the newest gvx of the channel. A quiet check, as
 // the one at launch, says nothing of its own; one the user asked for tells
 // them what it found.
-func (m *Model) CheckUpdate(uc ggui.UI, quiet bool) {
-	if u := uc.Peek(m.Update); u.Checking || u.Installing || m.Offline {
+func (m *Model) CheckUpdate(uc ggui.UI, quiet bool) { m.checkUpdate(uc, quiet, false) }
+
+// checkUpdate is CheckUpdate; one made behind the user's back does not show
+// as a check either, as an update cannot be started while one does, and
+// gives way to what the user started before its answer came.
+func (m *Model) checkUpdate(uc ggui.UI, quiet, behind bool) {
+	if u := uc.Peek(m.Update); u.Checking || u.Installing || m.Offline || behind && m.rungvxAsking {
 		return
 	}
+	m.rungvxChecked.start()
 	source := m.Channel(uc) == ChannelSource
 	src := m.Source(uc)
 	installed := uc.Peek(m.Engine).Version.Commit
-	uc.Update(m.Update, func(u Update) Update {
-		u.Source, u.Checking, u.Repo, u.Branch = source, true, src.DisplayRepo(), src.BranchName()
-		return u
-	})
+	if behind {
+		m.rungvxAsking = true
+	} else {
+		uc.Update(m.Update, func(u Update) Update {
+			u.Source, u.Checking, u.Repo, u.Branch = source, true, src.DisplayRepo(), src.BranchName()
+			return u
+		})
+	}
 	var rel rungv.Release
 	var rels []rungv.Release
 	var head rungv.Head
@@ -260,10 +270,20 @@ func (m *Model) CheckUpdate(uc ggui.UI, quiet bool) {
 		rels = []rungv.Release{latest}
 		return nil
 	}, func(uc ggui.UI, err error) {
+		if behind {
+			m.rungvxAsking = false
+			if u := uc.Peek(m.Update); u.Checking || u.Installing {
+				return
+			}
+		}
 		if source != (m.Channel(uc) == ChannelSource) || (source && m.Source(uc) != src) {
 			return // the channel or source changed while this was asked
 		}
 		if err != nil {
+			m.rungvxChecked.failed = true
+			if behind {
+				return // what is known stays
+			}
 			uc.Update(m.Update, func(u Update) Update { u.Checking, u.Err = false, err.Error(); return u })
 			if !quiet {
 				m.toastError(uc, tr("Could not check for a new rungvx"), err)

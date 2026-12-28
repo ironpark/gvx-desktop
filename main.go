@@ -116,6 +116,7 @@ func run(st store.Store, dir string, hidden bool) error {
 		})
 	})
 	m.Attach(app.MainWindow())
+	m.FollowFocus(app.MainWindow().Focused())
 	m.SetMenuSource(app.Menu)
 	app.Setup(func() {
 		ggui.RunAction(m.Start)

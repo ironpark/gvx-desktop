@@ -63,7 +63,7 @@ func appUpdateSettings(m *Model) ggui.Widget {
 	return settingsGroup(lucide.CircleFadingArrowUp, tr("GVX Desktop updates"),
 		appUpdateRow(m),
 		settingRow(tr("Check for updates automatically"),
-			tr("Asks GitHub for the newest release of GVX Desktop when the app starts and once a day. Nothing is installed until you say so."),
+			tr("Asks GitHub for the newest release of GVX Desktop when the app starts, every 8 hours while you use its window, and once a day otherwise. Nothing is installed until you say so."),
 			ui.Switch(auto, "").Name(tr("Check for updates automatically"))),
 	)
 }

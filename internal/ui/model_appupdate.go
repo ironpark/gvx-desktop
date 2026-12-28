@@ -16,14 +16,6 @@ import (
 	"github.com/ironpark/gvx-desktop/internal/store"
 )
 
-// The app looks for a newer version of itself a while after it starts,
-// out of the way of what starting does, and once a day after that, by the
-// wall clock, which goes on while the computer sleeps.
-const (
-	appCheckDelay = 30 * time.Second
-	appCheckEvery = 24 * time.Hour
-)
-
 // appDownloadTimeout bounds downloading an update of the app.
 const appDownloadTimeout = 30 * time.Minute
 
@@ -308,35 +300,14 @@ func releasePageFor(rel *updater.Release) string {
 	return appupdate.ReleasesURL
 }
 
-// startAppUpdates removes what an earlier update left, and looks for a
-// newer app a while after the app starts, and again once a day, while the
-// settings let it.
+// startAppUpdates removes what an earlier update left, and starts looking
+// for newer releases.
 func (m *Model) startAppUpdates(u ggui.UI) {
 	if m.Offline {
 		return
 	}
-	stop := make(chan struct{})
-	m.onCleanup(func() { close(stop) })
 	go cleanupAppUpdate(u.Peek(m.AppUpdate).Install)
-	go func() {
-		delay := time.NewTimer(appCheckDelay)
-		select {
-		case <-stop:
-			delay.Stop()
-			return
-		case <-delay.C:
-		}
-		t := time.NewTicker(time.Hour)
-		defer t.Stop()
-		for {
-			m.post(m.checkAppUpdateDaily)
-			select {
-			case <-stop:
-				return
-			case <-t.C:
-			}
-		}
-	}()
+	m.startUpdateChecks()
 }
 
 // cleanupAppUpdate removes what an update left beside the app. Windows lets
@@ -347,18 +318,6 @@ func cleanupAppUpdate(in appupdate.Install) {
 	for i := 0; i < 15 && !appupdate.RemoveReplaced(in); i++ {
 		time.Sleep(2 * time.Second)
 	}
-}
-
-// checkAppUpdateDaily looks for a newer app when it has not looked for a
-// day, and the settings let it.
-func (m *Model) checkAppUpdateDaily(u ggui.UI) {
-	if u.Peek(m.Settings).NoAppUpdateCheck || !appupdate.Comparable(AppVersion) {
-		return
-	}
-	if !m.appChecked.IsZero() && time.Now().Round(0).Sub(m.appChecked) < appCheckEvery {
-		return
-	}
-	m.CheckAppUpdate(u, true)
 }
 
 // CheckAppUpdate checks for the app's newest release. When the Sparkle 2
@@ -377,7 +336,7 @@ func (m *Model) CheckAppUpdate(u ggui.UI, quiet bool) {
 			}
 			return
 		}
-		m.appChecked = time.Now().Round(0)
+		m.appChecked.start()
 		if !quiet {
 			m.UpdateCtrl.CheckNow()
 			return
@@ -402,6 +361,8 @@ func (m *Model) checkAppUpdateSilentWithFallback() {
 			if err != nil {
 				if appupdate.IsFeedNotFound(err) {
 					m.checkAppUpdateLegacy(u, true)
+				} else {
+					m.appChecked.failed = true
 				}
 				return
 			}
@@ -436,20 +397,32 @@ var fetchLatestRelease = appupdate.Latest
 
 // checkAppUpdateLegacy asks GitHub for the app's newest release via the
 // Releases API. Used when PublicKey is not configured, on development builds,
-// or before the first release publishes appcast.xml.
+// or before the first release publishes appcast.xml. A quiet check does not
+// show as one, as an update cannot be started while one does.
 func (m *Model) checkAppUpdateLegacy(uc ggui.UI, quiet bool) {
-	if u := uc.Peek(m.AppUpdate); u.Checking || u.Downloading || m.Offline {
+	if u := uc.Peek(m.AppUpdate); u.Checking || u.Downloading || m.Offline || quiet && m.appAsking {
 		return
 	}
-	m.appChecked = time.Now().Round(0) // the wall clock alone
-	uc.Update(m.AppUpdate, func(u AppUpdate) AppUpdate { u.Checking = true; return u })
+	m.appChecked.start()
+	if quiet {
+		m.appAsking = true
+	} else {
+		uc.Update(m.AppUpdate, func(u AppUpdate) AppUpdate { u.Checking = true; return u })
+	}
 	var rel appupdate.Release
 	m.async(func(ctx context.Context) error {
 		var err error
 		rel, err = fetchLatestRelease(ctx)
 		return err
 	}, func(uc ggui.UI, err error) {
+		if quiet {
+			m.appAsking = false
+			if u := uc.Peek(m.AppUpdate); u.Checking || u.Downloading {
+				return // the user went on with it meanwhile
+			}
+		}
 		if err != nil {
+			m.appChecked.failed = true
 			uc.Update(m.AppUpdate, func(u AppUpdate) AppUpdate { u.Checking, u.Err = false, err.Error(); return u })
 			if !quiet {
 				m.toastError(uc, tr("Could not check for updates"), err)

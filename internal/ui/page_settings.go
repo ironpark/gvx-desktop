@@ -172,9 +172,9 @@ func settingsPage(m *Model) ggui.Widget {
 					gpuExtensionField(m),
 				).Gap(12).Stretch(),
 				releaseRow(m),
-				settingRow(tr("Look for a newer rungvx when the app starts"),
-					tr("Asks GitHub for the newest release of gvx. Nothing is installed until you say so."),
-					ui.Switch(checkUpdates, "").Name(tr("Look for a newer rungvx when the app starts"))),
+				settingRow(tr("Look for a newer rungvx automatically"),
+					tr("Asks GitHub for the newest release of gvx when the app starts, and every 8 hours while you use its window. Nothing is installed until you say so."),
+					ui.Switch(checkUpdates, "").Name(tr("Look for a newer rungvx automatically"))),
 			)
 		}
 		// A part is built when it is shown: what it holds follows the model, so
