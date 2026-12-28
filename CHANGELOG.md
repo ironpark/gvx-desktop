@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-28
+
+### Changed
+
+- **Images live outside the cache folder on macOS**: the app keeps images in `~/Library/Application Support/gvx/layers`, beside the volumes, where rungvx has them in `~/Library/Caches`. Cleaning tools empty that folder, and macOS may when the disk runs low, which took the images of running containers: they ran on until the next restart and then failed with `image is not in the layer cache`, and an image that was built on the computer was lost. The first start moves the images and leaves a link at the old place, so a `rungvx` in a terminal and an older GVX Desktop use the same ones. When a cleaner removes the link, only the link is gone, and the next start makes it again. Time Machine leaves the folder out, as it does the cache. A **Layer cache directory** in Settings is used as before, and so is the default of a rungvx before v0.24, and on Linux and Windows nothing moves.
+
+### Added
+
+- **Lost images come back by themselves**: a container whose image is gone from the layer cache, or misses one of its layers, downloads it again as it starts, by the digest it was made with. A record of an earlier version has no digest, so the tag is downloaded, and used only when it still names the same image; a tag that moved on is never put in its place unasked. The other containers do not wait for the download, and one that fails is tried again as the restart policy says.
+- **Containers say that their image is missing**: the list shows **Downloading image** or **Image missing**, and the details say what to do, such as building the image again. Such a container restarted for ever with the reason only in its log; now it stops, with the reason in `docker inspect` too.
+
 ## [0.19.0] - 2026-12-28
 
 ### Changed
@@ -487,7 +498,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Initial release of GVX Desktop for Apple silicon macOS with Homebrew cask distribution.
 - Sandbox management, image registry search (Docker Hub & Quay), `ext4lite`/`hostfs` volumes, checkpoint snapshots, `rungv` installer/updater, and English & Korean UI.
 
-[Unreleased]: https://github.com/ironpark/gvx-desktop/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/ironpark/gvx-desktop/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/ironpark/gvx-desktop/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/ironpark/gvx-desktop/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/ironpark/gvx-desktop/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/ironpark/gvx-desktop/compare/v0.16.0...v0.17.0
