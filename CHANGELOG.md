@@ -12,7 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Build tool**: release builds use the `ggui` command `v0.26.1`.
 - **Update checks while the app runs**: the app looks for a newer rungvx and a newer GVX Desktop again when you come back to its window, or are in it, and 8 hours have passed since it last looked. It looked for rungvx only as it started. A check that failed, as one right after the computer wakes, is made again when you come back 10 minutes later or more, and an update can be started while one is on its way.
 - **Terminal**: upgraded `gostty` to `v0.2.0`, which brings the terminal emulator to ghostty `vt-1.1.0`. Resizing or scrolling a screen with many hyperlinks or combined characters no longer crashes or hangs, and on Linux arm64 the terminal library loads with glibc 2.17 or later instead of 2.29.
-- **gvx SDK**: upgraded `z.gfire.dev/gvx` to `v0.43`.
+- **gvx SDK**: upgraded `z.gfire.dev/gvx` to `v0.44`.
 - **MCP server**: upgraded the MCP Go SDK to `v1.9.1`.
 
 ### Fixed

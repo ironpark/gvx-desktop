@@ -25,7 +25,7 @@ require (
 	golang.zx2c4.com/wireguard v0.0.0-20261024220952-b3bc704ef0ee
 	google.golang.org/protobuf v1.36.12
 	sigs.k8s.io/yaml v1.6.0
-	z.gfire.dev/gvx v0.43.10042026122500
+	z.gfire.dev/gvx v0.44.10022026122600
 )
 
 require (
