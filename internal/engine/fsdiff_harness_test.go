@@ -115,7 +115,8 @@ func TestDiffExportCommitHarness(t *testing.T) {
 	mustDocker("run", "-d", "--name", "gvxd-fs-run", "gvxd-fs-img:1", "sh", "-c", "echo more > /root/more; rm /root/new.txt; sleep 300")
 	var running map[string]string
 	for range 50 {
-		if running = diffOf("gvxd-fs-run"); running["/root/more"] == "A" {
+		// Its command makes the one file before it removes the other.
+		if running = diffOf("gvxd-fs-run"); running["/root/more"] == "A" && running["/root/new.txt"] == "D" {
 			break
 		}
 	}
