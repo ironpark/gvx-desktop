@@ -578,10 +578,7 @@ func TestLabsSupportedAndNavigation(t *testing.T) {
 	}
 
 	// Command Palette includes Labs.
-	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteQuery, "Labs") })
-	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
-	p.Frame()
-	if !semanticsContains(p, "Labs") {
+	if _, ok := paletteEntry(p, m, "Labs"); !ok {
 		t.Fatalf("Command Palette missing Labs entry:\n%s", p.Semantics())
 	}
 	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, false) })

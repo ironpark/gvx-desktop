@@ -505,17 +505,11 @@ func TestSidebarPaletteAndDockerImageMenuCleanup(t *testing.T) {
 	}
 
 	// 3. Command Palette lists "Local registry" and no longer "Start the image registry" or "Image registry".
-	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
-	p.Frame()
-	names := map[string]bool{}
-	for _, n := range p.Semantics().Nodes(ggui.RoleMenuItem) {
-		names[n.Name] = true
-	}
-	if !names["Local registry"] {
-		t.Errorf("command palette missing Local registry (have: %v)", names)
+	if _, ok := paletteEntry(p, m, "Local registry"); !ok {
+		t.Errorf("command palette missing Local registry:\n%s", p.Semantics())
 	}
 	for _, removed := range []string{"Start the image registry", "Image registry"} {
-		if names[removed] {
+		if _, ok := paletteEntry(p, m, removed); ok {
 			t.Errorf("command palette still has legacy item %q", removed)
 		}
 	}

@@ -211,15 +211,9 @@ func TestCommandPaletteHasRecipesAndSandboxes(t *testing.T) {
 	defer p.Close()
 	p.Frame()
 
-	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
-	p.Frame()
-	names := map[string]bool{}
-	for _, n := range p.Semantics().Nodes(ggui.RoleMenuItem) {
-		names[n.Name] = true
-	}
 	for _, want := range []string{"Docker", "Open Docker", "Kubernetes", "Overview", "my-api"} {
-		if !names[want] {
-			t.Errorf("command palette missing %q (have: %v)", want, names)
+		if _, ok := paletteEntry(p, m, want); !ok {
+			t.Errorf("command palette missing %q:\n%s", want, p.Semantics())
 		}
 	}
 }

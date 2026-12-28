@@ -328,15 +328,12 @@ func TestThePodsItemFollowsTheCluster(t *testing.T) {
 	p.Frame()
 
 	// The palette's entry is open too, and is greyed out with the item.
-	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
 	entry := func() ggui.SemNode {
-		for _, n := range p.Semantics().Nodes(ggui.RoleMenuItem) {
-			if n.Name == "Pods" {
-				return n
-			}
+		n, ok := paletteEntry(p, m, "Pods")
+		if !ok {
+			t.Fatalf("no Pods entry in the palette:\n%s", p.Semantics())
 		}
-		t.Fatalf("no Pods entry in the palette:\n%s", p.Semantics())
-		return ggui.SemNode{}
+		return n
 	}
 	if entry().Disabled {
 		t.Error("running: the palette's entry is disabled")

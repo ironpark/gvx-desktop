@@ -839,15 +839,14 @@ title = "Disabled: HiddenCmd"
 	}, "disabled extension card rendered")
 
 	// Command palette shows runnable command and omits disabled command.
-	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteQuery, "") })
-	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
-	extUISettle(t, p, func() bool {
-		return extUISemHasText(p.Semantics(), "Demo: Copy Marker")
-	}, "runnable extension command in palette")
-	if extUISemHasText(p.Semantics(), "Disabled: HiddenCmd") {
+	if _, ok := paletteEntry(p, m, "Disabled: HiddenCmd"); ok {
 		t.Fatalf("disabled extension command leaked into palette:\n%s", p.Semantics())
 	}
-	extUITapSem(t, p, "", "Demo: Copy Marker")
+	extUISettle(t, p, func() bool {
+		_, ok := paletteEntry(p, m, "Demo: Copy Marker")
+		return ok
+	}, "runnable extension command in palette")
+	extUITapSem(t, p, ggui.RoleMenuItem, "Demo: Copy Marker")
 	extUISettle(t, p, func() bool {
 		return slices.Contains(uiHost.snapshotCopied(), "palette-copied-ok")
 	}, "palette command executed Copy")
@@ -2621,10 +2620,10 @@ description = "한국어 설정 설명"
 		return extUISemHasText(sem, "한국어 뷰") && extUISemHasText(sem, "한국어 확장")
 	}, "Korean manifest name and view title rendered")
 
-	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteQuery, "") })
-	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
 	extUISettle(t, p, func() bool {
-		return extUISemHasText(p.Semantics(), "한국어 명령")
+		ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteQuery, "한국어 명령"); u.Set(m.PaletteOpen, true) })
+		_, ok := extUIFindSemNode(p.Semantics(), ggui.RoleMenuItem, "한국어 명령")
+		return ok
 	}, "Korean manifest command rendered in palette")
 	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, false) })
 

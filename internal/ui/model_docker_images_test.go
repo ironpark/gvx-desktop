@@ -417,9 +417,10 @@ func TestImagesPageUnified(t *testing.T) {
 	}
 
 	// 6. The command palette has one Images entry, not a "Docker images" beside it.
-	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
-	p.Frame()
-	if _, ok := p.Semantics().Find(ggui.RoleMenuItem, "Docker images"); ok {
+	if _, ok := paletteEntry(p, m, "Images"); !ok {
+		t.Errorf("command palette missing Images:\n%s", p.Semantics())
+	}
+	if _, ok := paletteEntry(p, m, "Docker images"); ok {
 		t.Errorf("command palette unexpectedly offered duplicate Docker images")
 	}
 	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, false) })

@@ -491,16 +491,12 @@ func TestTheKubernetesViews(t *testing.T) {
 	// The palette's Workloads and Services entries are greyed out with the
 	// Pods item.
 	entry := func(name string) bool {
-		for _, n := range p.Semantics().Nodes(ggui.RoleMenuItem) {
-			if n.Name == name {
-				return n.Disabled
-			}
+		n, ok := paletteEntry(p, m, name)
+		if !ok {
+			t.Fatalf("no %s entry:\n%s", name, p.Semantics())
 		}
-		t.Fatalf("no %s entry:\n%s", name, p.Semantics())
-		return false
+		return n.Disabled
 	}
-	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
-	p.Frame()
 	if entry("Workloads") || entry("Services") {
 		t.Error("running: an entry is disabled")
 	}

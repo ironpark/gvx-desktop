@@ -38,10 +38,10 @@ github.com/huandu/xstrings v1.5.0 h1:2ag3IFq9ZDANvthTwTiqSSZLjDc+BedvHPAp5tJy2TI
 github.com/huandu/xstrings v1.5.0/go.mod h1:y5/lhBue+AyNmUVz9RLU9xbLR0o4KIIExikq4ovT0aE=
 github.com/ironpark/ggfx v0.18.0 h1:VV0ZELEWNYR81RC3dz5/DCI/209rkQRBjJ7x89u0eiA=
 github.com/ironpark/ggfx v0.18.0/go.mod h1:zagvQSSorff4/616A4SNwr1IDy7RspBhYqWoKFxZg4k=
-github.com/ironpark/ggui v0.37.0 h1:X4XiYLMUBqjNe/Z9HuKMfZKfvZEWF1XTWxAwIIhEjH8=
-github.com/ironpark/ggui v0.37.0/go.mod h1:HsBNM9sXHvH8DhBHFcMA6jf9f4YbwhMMcX1yyppgHc4=
-github.com/ironpark/ggui/icons/lucide v0.0.0-20261227120106-a499deedb995 h1:JyN+QtMTJYgJ4RfgE32aZ9Hbr7dZKXbnVVa2VhmvD0k=
-github.com/ironpark/ggui/icons/lucide v0.0.0-20261227120106-a499deedb995/go.mod h1:T9JkK9JBaPn6ggouy2fu/98vDookcK31zbaOcGiza5Q=
+github.com/ironpark/ggui v0.38.0 h1:IWWnrecDd+cvcct2u1WNI15ofIy8EatkMS9txjTnksE=
+github.com/ironpark/ggui v0.38.0/go.mod h1:HsBNM9sXHvH8DhBHFcMA6jf9f4YbwhMMcX1yyppgHc4=
+github.com/ironpark/ggui/icons/lucide v0.0.0-20261228012207-05da6291d3cc h1:B3LxhaRMVWGVHjfBSUXclg8qePVBJO2Jlj31Wa613qE=
+github.com/ironpark/ggui/icons/lucide v0.0.0-20261228012207-05da6291d3cc/go.mod h1:T9JkK9JBaPn6ggouy2fu/98vDookcK31zbaOcGiza5Q=
 github.com/ironpark/ggwd v0.11.1 h1:8qO5g0+WEZdD+vQWGNdCpHACpArOoNUNs8P372LCCTg=
 github.com/ironpark/ggwd v0.11.1/go.mod h1:y+3OS5ln6BMFGctdCiM41RqW5lF3IhBAc3z2xI1sSm8=
 github.com/ironpark/gostty v0.2.0 h1:CLp+5v2+oLy9K3x3p5/PYt+sjI/ZG94aafRXDUh+bnU=
@@ -52,8 +52,8 @@ github.com/ironpark/homun v0.16.1 h1:FcHBh/Qw6fxTV8i4XTQyz854S84wKxKcWZ/RCwBXRPs
 github.com/ironpark/homun v0.16.1/go.mod h1:9nU0G+83QVNIdiuObS5MezPN37cqVbGhhs5cFnwIUNk=
 github.com/ironpark/keychain v0.1.1 h1:F1IU+HLq0b+6o0U9EiGr1PvA5d/AtJwDCAdginDWc9Y=
 github.com/ironpark/keychain v0.1.1/go.mod h1:f7mYzCXx4n0MFuzvUpBRNT0iIdNpdsCW/ivhjfBJlbE=
-github.com/ironpark/svgx v0.5.1 h1:FTT/SVSS731nckbVM4GL4xbMYqOyo4enuO5fHxqGb94=
-github.com/ironpark/svgx v0.5.1/go.mod h1:UiIUS3wvtk3bq7TGebo4R4ZMy0BLb4Js+QvNYO2oydk=
+github.com/ironpark/svgx v0.5.2 h1:Etc7+NB3Ggjf5VotdNYmdNR/AmkFs2WwQ53QALo6HiQ=
+github.com/ironpark/svgx v0.5.2/go.mod h1:UiIUS3wvtk3bq7TGebo4R4ZMy0BLb4Js+QvNYO2oydk=
 github.com/kr/pretty v0.3.1 h1:flRD4NNwYAUpkphVc1HcthR4KEIFJ65n8Mw5qdRn3LE=
 github.com/kr/pretty v0.3.1/go.mod h1:hoEshYVHaxMs3cyo3Yncou5ZscifuDolrwPKZanG3xk=
 github.com/kr/text v0.2.0 h1:5Nx0Ya0ZqY2ygV366QzturHI13Jq95ApcVaJBhpS+AY=

@@ -194,15 +194,12 @@ func TestTheContainersItemFollowsTheEngine(t *testing.T) {
 	}
 
 	// The palette's entry is open too, and is greyed out with the item.
-	ggui.RunAction(func(u ggui.UI) { u.Set(m.PaletteOpen, true) })
 	entry := func() ggui.SemNode {
-		for _, n := range p.Semantics().Nodes(ggui.RoleMenuItem) {
-			if n.Name == "Containers" {
-				return n
-			}
+		n, ok := paletteEntry(p, m, "Containers")
+		if !ok {
+			t.Fatalf("no Containers entry in the palette:\n%s", p.Semantics())
 		}
-		t.Fatalf("no Containers entry in the palette:\n%s", p.Semantics())
-		return ggui.SemNode{}
+		return n
 	}
 	if entry().Disabled {
 		t.Error("open: the palette's entry is disabled")
