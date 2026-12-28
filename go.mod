@@ -10,8 +10,8 @@ require (
 	github.com/ebitengine/purego v0.11.3
 	github.com/gobwas/glob v1.1.0
 	github.com/ironpark/ggfx v0.18.0
-	github.com/ironpark/ggui v0.38.0
-	github.com/ironpark/ggui/icons/lucide v0.0.0-20261228012207-05da6291d3cc
+	github.com/ironpark/ggui v0.38.1
+	github.com/ironpark/ggui/icons/lucide v0.0.0-20261228055010-858034dae4ae
 	github.com/ironpark/ggwd v0.11.1
 	github.com/ironpark/gostty v0.2.0
 	github.com/ironpark/gvx-desktop-vm v0.2.0

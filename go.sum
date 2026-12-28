@@ -38,10 +38,10 @@ github.com/huandu/xstrings v1.5.0 h1:2ag3IFq9ZDANvthTwTiqSSZLjDc+BedvHPAp5tJy2TI
 github.com/huandu/xstrings v1.5.0/go.mod h1:y5/lhBue+AyNmUVz9RLU9xbLR0o4KIIExikq4ovT0aE=
 github.com/ironpark/ggfx v0.18.0 h1:VV0ZELEWNYR81RC3dz5/DCI/209rkQRBjJ7x89u0eiA=
 github.com/ironpark/ggfx v0.18.0/go.mod h1:zagvQSSorff4/616A4SNwr1IDy7RspBhYqWoKFxZg4k=
-github.com/ironpark/ggui v0.38.0 h1:IWWnrecDd+cvcct2u1WNI15ofIy8EatkMS9txjTnksE=
-github.com/ironpark/ggui v0.38.0/go.mod h1:HsBNM9sXHvH8DhBHFcMA6jf9f4YbwhMMcX1yyppgHc4=
-github.com/ironpark/ggui/icons/lucide v0.0.0-20261228012207-05da6291d3cc h1:B3LxhaRMVWGVHjfBSUXclg8qePVBJO2Jlj31Wa613qE=
-github.com/ironpark/ggui/icons/lucide v0.0.0-20261228012207-05da6291d3cc/go.mod h1:T9JkK9JBaPn6ggouy2fu/98vDookcK31zbaOcGiza5Q=
+github.com/ironpark/ggui v0.38.1 h1:xyyVtMqiPIafIQSVedNB3DU2K3arCSzERD6oTl+7Idg=
+github.com/ironpark/ggui v0.38.1/go.mod h1:HsBNM9sXHvH8DhBHFcMA6jf9f4YbwhMMcX1yyppgHc4=
+github.com/ironpark/ggui/icons/lucide v0.0.0-20261228055010-858034dae4ae h1:uAg89hqy1VXSEMDWEkJ7YvhPYZ4r4zcithefiWZxvmM=
+github.com/ironpark/ggui/icons/lucide v0.0.0-20261228055010-858034dae4ae/go.mod h1:T9JkK9JBaPn6ggouy2fu/98vDookcK31zbaOcGiza5Q=
 github.com/ironpark/ggwd v0.11.1 h1:8qO5g0+WEZdD+vQWGNdCpHACpArOoNUNs8P372LCCTg=
 github.com/ironpark/ggwd v0.11.1/go.mod h1:y+3OS5ln6BMFGctdCiM41RqW5lF3IhBAc3z2xI1sSm8=
 github.com/ironpark/gostty v0.2.0 h1:CLp+5v2+oLy9K3x3p5/PYt+sjI/ZG94aafRXDUh+bnU=
