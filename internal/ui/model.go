@@ -5,9 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"net"
+	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -503,6 +506,11 @@ type Model struct {
 	// Offline keeps the model from asking the network anything, as the
 	// screens rendered with made-up state must not.
 	Offline bool
+	// ImageStoreDir is where the images are kept while the settings name no
+	// layer cache directory; empty: where rungvx keeps them. Set it before
+	// the first DetectEngine. Only the app itself does, as it moves the
+	// images of whoever runs it.
+	ImageStoreDir string
 	// Image explorer dialog state (Files, Layers, Inspect).
 	ExploreOpen      *ggui.StateValue[bool]
 	ExploreTitle     *ggui.StateValue[string]
@@ -1435,6 +1443,12 @@ func (m *Model) DetectEngine(u ggui.UI, then func(_ ggui.UI, ok bool)) {
 		if err != nil {
 			r.e.Err = tr("rungvx info failed: ") + err.Error()
 			return nil
+		}
+		if home, err := os.UserHomeDir(); err == nil {
+			// Nothing runs from the cache yet: the engine opens after this.
+			if info, err = c.KeepImages(ctx, runtime.GOOS, home, m.ImageStoreDir, info); err != nil {
+				log.Printf("rungvx: the images stay in %s: %v", info.LayerCacheDir, err)
+			}
 		}
 		r.e.Info = info
 		r.features = c.Features(ctx)

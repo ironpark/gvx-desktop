@@ -233,8 +233,12 @@ func rungvSettings(m *Model, path, cache, volume *ggui.StateValue[string]) ggui.
 			browseFile(u, m, path, func(u ggui.UI, v string) { m.UpdateSettings(u, func(s *storeSettings) { s.RungvPath = v }) })
 		}).Outline(),
 	).Gap(8))
+	cacheDefault := tr("rungvx's default")
+	if m.ImageStoreDir != "" {
+		cacheDefault = tildePath(m.ImageStoreDir)
+	}
 	cacheField := settingField(tr("Layer cache directory"), tr("Passed as -cache-dir. Named volumes default to its volumes folder unless a volume directory is set (rungvx v0.24+)."), widget.Row(
-		widget.Expanded(ui.TextField(cache).Placeholder(tr("rungvx's default")).Name(tr("Layer cache directory")).
+		widget.Expanded(ui.TextField(cache).Placeholder(cacheDefault).Name(tr("Layer cache directory")).
 			OnCommit(func(v string) {
 				ggui.RunAction(func(u ggui.UI) { m.UpdateSettings(u, func(s *storeSettings) { s.CacheDir = strings.TrimSpace(v) }) })
 			})),

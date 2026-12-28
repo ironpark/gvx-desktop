@@ -27,6 +27,7 @@ import (
 
 	"github.com/ironpark/gvx-desktop-vm/vmhelper"
 	"github.com/ironpark/gvx-desktop/internal/recipes"
+	"github.com/ironpark/gvx-desktop/internal/rungv"
 	"github.com/ironpark/gvx-desktop/internal/store"
 	"github.com/ironpark/gvx-desktop/internal/ui"
 )
@@ -79,6 +80,9 @@ func run(st store.Store, dir string, hidden bool) error {
 		m   *ui.Model
 	)
 	m = ui.NewModel(st, dir)
+	if home, err := os.UserHomeDir(); err == nil {
+		m.ImageStoreDir = rungv.ImageStoreDir(runtime.GOOS, home)
+	}
 	// A start at login stays out of the way, in the tray, when there
 	// is one to open the window from, or without a window when the app
 	// keeps running in the background with its window closed.
